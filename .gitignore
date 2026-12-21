@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+
+.tokensave/
+.claude/settings.local.json
+.claude/settings.json
+.claude/rules/
+.claude/.headroom_wrap_marker.json
+.mcp.json
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/

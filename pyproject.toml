@@ -1,0 +1,136 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/llm_resume_screening"]
+
+[project]
+name = "llm-resume-screening"
+version = "0.1.0"
+description = "LLM-assisted resume screening: ranks candidates against a vacancy, with a verbatim quote as evidence for every rating"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "mypy",
+    "pre-commit",
+    "pytest",
+    "pytest-cov",
+    "pytest-mock",
+    "ruff",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["*_test.py"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+xfail_strict = true
+markers = [
+    "unit: tests of a single unit in isolation",
+    "integration: tests of a pair of real components",
+]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+relative_files = true
+omit = ["*/__init__.py"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+    "@overload",
+    '^\s*\.\.\.$',
+]
+
+[tool.mypy]
+strict = true
+mypy_path = "src"
+explicit_package_bases = true
+
+[tool.ruff]
+line-length = 120
+indent-width = 4
+
+[tool.ruff.lint]
+select = [
+    "I",      # isort
+    "N",      # pep8-naming
+    "A",      # flake8-builtins
+    "B",      # flake8-bugbear
+    "S",      # flake8-bandit
+    "ANN",    # flake8-annotations
+    "ASYNC",  # flake8-async
+    "BLE",    # flake8-blind-except
+    "FBT",    # flake8-boolean-trap
+    "COM",    # flake8-commas
+    "C4",     # flake8-comprehensions
+    "T10",    # flake8-debugger
+    "EXE",    # flake8-executable
+    "ISC",    # flake8-implicit-str-concat
+    "ICN",    # flake8-import-conventions
+    "LOG",    # flake8-logging
+    "G",      # flake8-logging-format
+    "INP",    # flake8-no-pep420
+    "PIE",    # flake8-pie
+    "T201",   # print, derived from the flake8-print linter
+    "PYI",    # flake8-pyi
+    "PT",     # flake8-pytest-style
+    "Q",      # flake8-quotes
+    "RSE",    # flake8-raise
+    "RET",    # flake8-return
+    "SLF",    # flake8-self
+    "SIM",    # flake8-simplify
+    "SLOT",   # flake8-slots
+    "TID",    # flake8-tidy-imports
+    "TC",     # flake8-type-checking
+    "ARG",    # flake8-unused-arguments
+    "PTH",    # flake8-use-pathlib
+    "FLY",    # flynt
+    "C90",    # mccabe
+    "NPY",    # NumPy-specific rules
+    "PD",     # pandas-vet
+    "PERF",   # Perflint
+    "E", "W", # pycodestyle
+    "F",      # Pyflakes
+    "PGH",    # pygrep-hooks
+    "PL",     # Pylint
+    "UP",     # pyupgrade
+    "FURB",   # refurb
+    "RUF",    # Ruff-specific rules
+    "TRY",    # tryceratops
+]
+
+ignore = [
+    "Q000",    # replaces all single quotes to double quotes
+    "COM812",  # missing-trailing-comma, conflicts with formatter that fixes that
+    "PD901",   # "df" is the standard name for a DataFrame
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "S101",    # asserts are necessary in tests
+    "ANN",     # no annotations needed for tests and fixtures
+    "ARG",     # fixtures are requested for their side effects
+    "FBT",     # boolean arguments in parametrized tests
+    "INP001",  # test files are not modules
+    "PLR2004", # magic values in asserts
+    "SLF001",  # tests may touch private members
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 5
+
+[tool.ruff.lint.pylint]
+max-nested-blocks = 3
+
+[tool.ruff.format]
+indent-style = "space"
+line-ending = "lf"
+quote-style = "double"
