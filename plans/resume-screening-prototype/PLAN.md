@@ -66,7 +66,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
   `Settings` field names.
 - Out of scope: `UiSettings` (block `ui`).
 - Commit: `feature(config): add dependencies, test setup and backend settings`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 2: Domain models and rules
