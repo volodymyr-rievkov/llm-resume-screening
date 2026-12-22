@@ -188,7 +188,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
   100%; no `src/` change; every new test exercises two real components.
 - Out of scope: changing the CI workflow or thresholds; integration tests for later blocks.
 - Commit: `test(integration): add core pair tests to reach integration coverage`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ## llm

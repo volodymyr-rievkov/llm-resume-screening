@@ -1,6 +1,11 @@
 import pytest
 
-from llm_resume_screening.text.extraction import UnreadableFileError, extract_text
+from llm_resume_screening.text.extraction import (
+    FileTooLargeError,
+    UnreadableFileError,
+    UnsupportedFormatError,
+    extract_text,
+)
 from tests.shared.factories.files import docx_bytes, pdf_bytes
 
 MAX_BYTES = 1_000_000
@@ -25,3 +30,18 @@ def test_docx_paragraphs_then_table_cells_in_order() -> None:
 def test_garbage_bytes_are_unreadable(filename: str) -> None:
     with pytest.raises(UnreadableFileError):
         extract_text(filename, b"this is not a real file", MAX_BYTES)
+
+
+def test_pdf_over_limit_is_rejected_before_parsing() -> None:
+    with pytest.raises(FileTooLargeError):
+        extract_text("cv.pdf", pdf_bytes("Python developer"), 10)
+
+
+def test_docx_bytes_named_doc_are_unsupported() -> None:
+    with pytest.raises(UnsupportedFormatError):
+        extract_text("cv.doc", docx_bytes(["text"], []), MAX_BYTES)
+
+
+def test_undecodable_txt_is_unreadable() -> None:
+    with pytest.raises(UnreadableFileError):
+        extract_text("cv.txt", b"\x98", MAX_BYTES)
