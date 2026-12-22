@@ -86,9 +86,10 @@ async def _extract_once(
             response = ExtractionResponse.model_validate_json(raw)
         except (json.JSONDecodeError, ValidationError):
             continue
+        flattened = [(category, item) for category in Category for item in getattr(response, category.value)]
         items = [
-            _candidate((f"R{index}", item.category), item.text, item.quote, vacancy_text, settings)
-            for index, item in enumerate(response.requirements, start=1)
+            _candidate((f"R{index}", category), item.text, item.quote, vacancy_text, settings)
+            for index, (category, item) in enumerate(flattened, start=1)
         ]
         return items, used
     raise ExtractionFailedError

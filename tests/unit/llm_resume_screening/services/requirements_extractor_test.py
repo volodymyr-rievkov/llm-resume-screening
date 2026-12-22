@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from llm_resume_screening.domain.models import Category
-from llm_resume_screening.domain.rules import allowed_chars
+from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
 from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateLimitError
 from llm_resume_screening.services.requirements_extractor import (
     ExtractedRequirement,
@@ -37,21 +37,58 @@ async def _run(
     return result, client
 
 
-async def test_all_valid_one_call_keeps_llm_order(sleep):
+async def test_all_valid_one_call_flattens_in_category_order(sleep):
     result, client = await _run([extraction_json(GOOD_TWO, GOOD)], sleep)
 
     assert len(client.requests) == 1
     assert result == [
-        ExtractedRequirement(
-            category=Category.NICE_TO_HAVE, text="Docker", quote="Docker is a plus", quote_confirmed=True
-        ),
         ExtractedRequirement(
             category=Category.CRITICAL,
             text="Python experience",
             quote="Python and Django experience",
             quote_confirmed=True,
         ),
+        ExtractedRequirement(
+            category=Category.NICE_TO_HAVE, text="Docker", quote="Docker is a plus", quote_confirmed=True
+        ),
     ]
+
+
+async def test_all_three_arrays_flatten_critical_must_have_nice_with_matching_ids(sleep):
+    must_a = (MUST_HAVE, "Django", "Django experience")
+    must_b = (MUST_HAVE, "Kubernetes", "Kubernetes is required")
+    result, client = await _run(
+        [
+            extraction_json(GOOD_TWO, must_a, GOOD, must_b),
+            repair_json(("R3", "Kubernetes", "Kubernetes is nice")),
+        ],
+        sleep,
+    )
+
+    assert [(r.category, r.text) for r in result] == [
+        (Category.CRITICAL, "Python experience"),
+        (Category.MUST_HAVE, "Django"),
+        (Category.MUST_HAVE, "Kubernetes"),
+        (Category.NICE_TO_HAVE, "Docker"),
+    ]
+    assert schema_ids(client.requests[1].schema, "fixes") == ["R3"]
+    assert '"id":"R3","category":"must_have"' in client.requests[1].user
+
+
+@pytest.mark.parametrize("category", [CRITICAL, MUST_HAVE, NICE])
+async def test_an_empty_array_is_fine(sleep, category):
+    other = [c for c in (CRITICAL, MUST_HAVE, NICE) if c != category]
+    items = [(c, f"text {c}", "Python") for c in other]
+    result, _ = await _run([extraction_json(*items)], sleep)
+
+    assert [r.category.value for r in result] == other
+
+
+async def test_more_items_than_category_limits_are_all_returned(sleep):
+    items = [(CRITICAL, f"text {n}", "Python") for n in range(CATEGORY_LIMITS[Category.CRITICAL] + 3)]
+    result, _ = await _run([extraction_json(*items)], sleep)
+
+    assert len(result) == len(items)
 
 
 async def test_zero_items_is_valid(sleep):
@@ -67,7 +104,7 @@ async def test_text_and_quote_are_stripped(sleep):
     assert (result[0].text, result[0].quote, result[0].quote_confirmed) == ("Python", "Python and Django", True)
 
 
-@pytest.mark.parametrize("invalid", ["not json", json.dumps({"requirements": [{"category": "x"}]}), "{}"])
+@pytest.mark.parametrize("invalid", ["not json", json.dumps({"critical": [{"quote": "q"}]}), "{}"])
 async def test_invalid_json_then_valid_takes_two_calls(sleep, invalid):
     result, client = await _run([invalid, extraction_json(GOOD)], sleep)
 

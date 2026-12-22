@@ -464,7 +464,7 @@ when a requirement changed, update the test to the new rule and name it in the r
   integration ≥95%.
 - Out of scope: evaluation prompt and schema (Session 14); applying limits (backend 8.2).
 - Commit: `feature(extraction): group extracted requirements by category with limits in the prompt`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 14: Evaluation prompt with evidence first

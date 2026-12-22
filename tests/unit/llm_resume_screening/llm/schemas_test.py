@@ -1,9 +1,11 @@
+import json
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+from llm_resume_screening.domain.models import Category
 from llm_resume_screening.llm.schemas import (
     ExtractionResponse,
     RatingsResponse,
@@ -24,26 +26,20 @@ def _wrap(key: str, item: dict[str, Any]) -> dict[str, Any]:
     return _object({key: {"type": "array", "items": item}}, [key])
 
 
-EXPECTED_REQUIREMENTS = _wrap(
-    "requirements",
-    _object(
-        {
-            "category": {"type": "string", "enum": ["critical", "must_have", "nice_to_have"]},
-            "text": {"type": "string"},
-            "quote": {"type": "string"},
-        },
-        ["category", "text", "quote"],
-    ),
+EXTRACTED_ITEM = _object({"quote": {"type": "string"}, "text": {"type": "string"}}, ["quote", "text"])
+EXPECTED_REQUIREMENTS = _object(
+    {key: {"type": "array", "items": EXTRACTED_ITEM} for key in ["critical", "must_have", "nice_to_have"]},
+    ["critical", "must_have", "nice_to_have"],
 )
 EXPECTED_REPAIR = _wrap(
     "fixes",
     _object(
         {
             "requirement_id": {"type": "string", "enum": IDS},
-            "text": {"type": "string"},
             "quote": {"type": "string"},
+            "text": {"type": "string"},
         },
-        ["requirement_id", "text", "quote"],
+        ["requirement_id", "quote", "text"],
     ),
 )
 EXPECTED_RATINGS = _wrap(
@@ -83,7 +79,7 @@ def test_schema_equals_spec(schema, expected):
 def test_every_object_is_strict(schema, _):
     objects = list(_objects(schema))
 
-    assert len(objects) == 2
+    assert len(objects) == (4 if "critical" in schema["properties"] else 2)
     for node in objects:
         assert node["additionalProperties"] is False
         assert sorted(node["required"]) == sorted(node["properties"])
@@ -105,19 +101,42 @@ def test_id_enum_accepts_any_sequence(build):
     assert item["properties"]["requirement_id"]["enum"] == ["R2"]
 
 
+@pytest.mark.parametrize(("schema", "expected"), SCHEMAS)
+def test_property_and_required_order_follow_spec(schema, expected):
+    assert json.dumps(schema) == json.dumps(expected)
+
+
+def test_item_key_orders_put_evidence_first():
+    extraction = requirements_schema()["properties"]["critical"]["items"]
+    repair = repair_schema(IDS)["properties"]["fixes"]["items"]
+
+    assert list(extraction["properties"]) == extraction["required"] == ["quote", "text"]
+    assert list(repair["properties"]) == repair["required"] == ["requirement_id", "quote", "text"]
+
+
+def test_requirements_schema_keys_are_category_values_in_order():
+    schema = requirements_schema()
+
+    assert list(schema["properties"]) == schema["required"] == [category.value for category in Category]
+
+
 def test_schema_functions_return_fresh_dicts():
     assert requirements_schema() is not requirements_schema()
 
 
 def test_extraction_response_parses_valid_json():
-    parsed = ExtractionResponse.model_validate_json('{"requirements":[{"category":"critical","text":"t","quote":"q"}]}')
+    parsed = ExtractionResponse.model_validate_json(
+        '{"critical":[{"quote":"q","text":"t"}],"must_have":[],"nice_to_have":[]}'
+    )
 
-    assert parsed.requirements[0].category == "critical"
-    assert parsed.requirements[0].quote == "q"
+    assert parsed.critical[0].quote == "q"
+    assert parsed.critical[0].text == "t"
+    assert parsed.must_have == parsed.nice_to_have == []
+    assert list(ExtractionResponse.model_fields) == ["critical", "must_have", "nice_to_have"]
 
 
 def test_repair_response_parses_valid_json():
-    parsed = RepairResponse.model_validate_json('{"fixes":[{"requirement_id":"R1","text":"t","quote":"q"}]}')
+    parsed = RepairResponse.model_validate_json('{"fixes":[{"requirement_id":"R1","quote":"q","text":"t"}]}')
 
     assert parsed.fixes[0].requirement_id == "R1"
 
@@ -132,17 +151,19 @@ def test_ratings_response_parses_valid_json(quote):
     assert parsed.ratings[0].quote == ("q" if quote != "null" else None)
 
 
-ITEM = '{"category":"critical","text":"t","quote":"q"}'
+GROUPS_REST = '"must_have":[],"nice_to_have":[]}'
+GROUPS = '"critical":[],"must_have":[],"nice_to_have":[]'
 RATING = '{"requirement_id":"R1","rating":1,"explanation":"e","quote":null}'
 
 
 @pytest.mark.parametrize(
     ("model", "raw"),
     [
-        (ExtractionResponse, '{"requirements":[],"extra":1}'),
-        (ExtractionResponse, '{"requirements":[{"category":"critical","text":"t","quote":"q","x":1}]}'),
-        (ExtractionResponse, '{"requirements":[{"category":"urgent","text":"t","quote":"q"}]}'),
-        (ExtractionResponse, '{"requirements":[{"category":"critical","text":"t"}]}'),
+        (ExtractionResponse, "{" + GROUPS + ',"extra":1}'),
+        (ExtractionResponse, '{"critical":[],"must_have":[]}'),
+        (ExtractionResponse, '{"critical":[],"must_have":[],"nice_to_have":[],"requirements":[]}'),
+        (ExtractionResponse, '{"critical":[{"quote":"q","text":"t","category":"critical"}],' + GROUPS_REST),
+        (ExtractionResponse, '{"critical":[{"quote":"q"}],"must_have":[],"nice_to_have":[]}'),
         (ExtractionResponse, "{}"),
         (RepairResponse, '{"fixes":[{"requirement_id":"R1","text":"t"}]}'),
         (RepairResponse, '{"fixes":[{"requirement_id":"R1","text":"t","quote":"q","x":1}]}'),

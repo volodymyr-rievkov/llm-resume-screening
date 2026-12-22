@@ -132,8 +132,8 @@ async def test_provider_failures_propagate(
     "raw",
     [
         pytest.param("not json at all", id="invalid_json"),
-        pytest.param('{"requirements": [{"category": "critical"}]}', id="missing_fields"),
-        pytest.param('{"requirements": [], "extra": 1}', id="extra_key"),
+        pytest.param('{"critical": [{"quote": "q"}], "must_have": [], "nice_to_have": []}', id="missing_fields"),
+        pytest.param('{"critical": [], "must_have": [], "nice_to_have": [], "extra": 1}', id="extra_key"),
     ],
 )
 async def test_structurally_invalid_every_attempt_fails(settings: Settings, sleep: Sleep, raw: str) -> None:
@@ -244,3 +244,14 @@ async def test_blank_quote_becomes_none_and_unconfirmed(settings: Settings, slee
     result = await _run(client, settings, sleep)
 
     assert [(r.quote, r.quote_confirmed) for r in result] == [(None, False)]
+
+
+async def test_quote_with_non_breaking_hyphen_is_accepted_without_repair(settings: Settings, sleep: Sleep) -> None:
+    vacancy = "Потрібен full-stack розробник."
+    quote = "full\u2011stack розробник"
+    client = FakeLlmClient([extraction_json((CRITICAL, "Full-stack developer", quote))])
+
+    result = await _run(client, settings, sleep, vacancy)
+
+    assert len(client.requests) == 1
+    assert [(r.quote, r.quote_confirmed) for r in result] == [(quote, True)]

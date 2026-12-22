@@ -17,16 +17,8 @@ def _list_of(key: str, item: dict[str, Any]) -> dict[str, Any]:
 
 
 def requirements_schema() -> dict[str, Any]:
-    return _list_of(
-        "requirements",
-        _object(
-            {
-                "category": {"type": "string", "enum": [category.value for category in Category]},
-                "text": {"type": "string"},
-                "quote": {"type": "string"},
-            }
-        ),
-    )
+    item = _object({"quote": {"type": "string"}, "text": {"type": "string"}})
+    return _object({category.value: {"type": "array", "items": item} for category in Category})
 
 
 def repair_schema(requirement_ids: Sequence[str]) -> dict[str, Any]:
@@ -35,8 +27,8 @@ def repair_schema(requirement_ids: Sequence[str]) -> dict[str, Any]:
         _object(
             {
                 "requirement_id": {"type": "string", "enum": list(requirement_ids)},
-                "text": {"type": "string"},
                 "quote": {"type": "string"},
+                "text": {"type": "string"},
             }
         ),
     )
@@ -61,19 +53,20 @@ class _StrictModel(BaseModel):
 
 
 class ExtractedItem(_StrictModel):
-    category: Category
-    text: str
     quote: str
+    text: str
 
 
 class ExtractionResponse(_StrictModel):
-    requirements: list[ExtractedItem]
+    critical: list[ExtractedItem]
+    must_have: list[ExtractedItem]
+    nice_to_have: list[ExtractedItem]
 
 
 class RepairItem(_StrictModel):
     requirement_id: str
-    text: str
     quote: str
+    text: str
 
 
 class RepairResponse(_StrictModel):
