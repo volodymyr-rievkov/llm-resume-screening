@@ -81,7 +81,7 @@ async def _extract_once(
         schema=requirements_schema(),
     )
     for used in range(1, attempts + 1):
-        raw = await call_with_rate_limit(client, request, settings, sleep)
+        raw = await call_with_rate_limit(client, request, settings.extraction_llm, sleep)
         try:
             response = ExtractionResponse.model_validate_json(raw)
         except (json.JSONDecodeError, ValidationError):
@@ -109,7 +109,7 @@ async def _repair_once(
         schema_name=REPAIR_SCHEMA_NAME,
         schema=repair_schema([c.llm_id for c in broken]),
     )
-    raw = await call_with_rate_limit(client, request, settings, sleep)
+    raw = await call_with_rate_limit(client, request, settings.extraction_llm, sleep)
     try:
         response = RepairResponse.model_validate_json(raw)
     except (json.JSONDecodeError, ValidationError):
@@ -144,7 +144,7 @@ async def extract_requirements(
     settings: Settings,
     sleep: Sleep = asyncio.sleep,
 ) -> list[ExtractedRequirement]:
-    attempts = 1 + settings.llm_validation_retries
+    attempts = 1 + settings.extraction_llm.validation_retries
     candidates, used = await _extract_once(client, vacancy_text, settings, attempts, sleep)
     while used < attempts and (broken := [c for c in candidates if c.problems]):
         used += 1

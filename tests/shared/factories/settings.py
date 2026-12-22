@@ -9,4 +9,5 @@ class SettingsFactory(ModelFactory[Settings]):
     __model__ = Settings
     __use_defaults__ = True
 
-    llm_api_key = "test-key"
+    extraction_llm_api_key = "test-key"
+    evaluation_llm_api_key = "test-key"

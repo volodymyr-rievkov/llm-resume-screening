@@ -139,7 +139,7 @@ async def test_quote_never_found_is_accepted_unconfirmed(settings: Settings, sle
 
     drafts = await _evaluate(client, _two(), settings, sleep)
 
-    assert len(client.requests) == 1 + settings.llm_validation_retries
+    assert len(client.requests) == 1 + settings.evaluation_llm_validation_retries
     assert [(d.requirement_id, d.quote, d.evidence_confirmed) for d in drafts] == [
         (11, PYTHON_QUOTE, True),
         (12, "вигадана цитата", False),
@@ -191,12 +191,12 @@ async def test_unresolved_fatal_problem_fails_evaluation(
     settings: Settings, sleep: Sleep, bad: tuple[str, int, str, str | None] | None
 ) -> None:
     response = ratings_json(GOOD_1, *([bad] if bad else []))
-    client = FakeLlmClient([response] * (1 + settings.llm_validation_retries))
+    client = FakeLlmClient([response] * (1 + settings.evaluation_llm_validation_retries))
 
     with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
         await _evaluate(client, _two(), settings, sleep)
 
-    assert len(client.requests) == 1 + settings.llm_validation_retries
+    assert len(client.requests) == 1 + settings.evaluation_llm_validation_retries
 
 
 async def test_invalid_structure_consumes_an_attempt_and_keeps_the_request(settings: Settings, sleep: Sleep) -> None:
@@ -209,7 +209,7 @@ async def test_invalid_structure_consumes_an_attempt_and_keeps_the_request(setti
 
 
 async def test_structurally_invalid_every_attempt_fails(settings: Settings, sleep: Sleep) -> None:
-    client = FakeLlmClient(["nope"] * (1 + settings.llm_validation_retries))
+    client = FakeLlmClient(["nope"] * (1 + settings.evaluation_llm_validation_retries))
 
     with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
         await _evaluate(client, _two(), settings, sleep)
@@ -228,7 +228,7 @@ async def test_rate_limit_waits_then_succeeds(settings: Settings, sleep: Sleep, 
 
     drafts = await _evaluate(client, _requirements((11, Category.CRITICAL, 1)), settings, sleep)
 
-    assert sleeps == [4.0, settings.llm_rate_limit_default_wait_seconds]
+    assert sleeps == [4.0, settings.evaluation_llm_rate_limit_default_wait_seconds]
     assert len(drafts) == 1
 
 

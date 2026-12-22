@@ -78,7 +78,7 @@ async def test_invalid_json_then_valid_takes_two_calls(sleep, invalid):
 @pytest.mark.parametrize("retries", [0, 1, 2])
 async def test_invalid_on_every_attempt_fails_after_all_attempts(sleep, retries):
     client = FakeLlmClient(["bad"] * 5)
-    settings = SettingsFactory.build(llm_validation_retries=retries)
+    settings = SettingsFactory.build(extraction_llm_validation_retries=retries)
 
     with pytest.raises(ExtractionFailedError):
         await extract_requirements(client, VACANCY, settings, sleep)
@@ -107,7 +107,7 @@ async def test_quote_not_found_repairs_only_that_item(sleep):
 @pytest.mark.parametrize("retries", [1, 2])
 async def test_quote_never_fixed_is_kept_unconfirmed(sleep, retries):
     result, client = await _run(
-        [extraction_json(GOOD, BAD_QUOTE), *["not json"] * retries], sleep, llm_validation_retries=retries
+        [extraction_json(GOOD, BAD_QUOTE), *["not json"] * retries], sleep, extraction_llm_validation_retries=retries
     )
 
     assert len(client.requests) == 1 + retries
@@ -116,14 +116,14 @@ async def test_quote_never_fixed_is_kept_unconfirmed(sleep, retries):
 
 
 async def test_no_retries_means_no_repair(sleep):
-    result, client = await _run([extraction_json(BAD_QUOTE)], sleep, llm_validation_retries=0)
+    result, client = await _run([extraction_json(BAD_QUOTE)], sleep, extraction_llm_validation_retries=0)
 
     assert len(client.requests) == 1
     assert result[0].quote_confirmed is False
 
 
 async def test_attempts_are_shared_with_extraction(sleep):
-    result, client = await _run(["bad", extraction_json(BAD_QUOTE)], sleep, llm_validation_retries=1)
+    result, client = await _run(["bad", extraction_json(BAD_QUOTE)], sleep, extraction_llm_validation_retries=1)
 
     assert len(client.requests) == 2
     assert result[0].quote_confirmed is False
@@ -208,7 +208,7 @@ async def test_several_problems_on_one_item_all_reported(sleep):
 
 
 async def test_invalid_repair_response_consumes_attempt_and_changes_nothing(sleep):
-    result, client = await _run([extraction_json(BAD_QUOTE), "bad"], sleep, llm_validation_retries=1)
+    result, client = await _run([extraction_json(BAD_QUOTE), "bad"], sleep, extraction_llm_validation_retries=1)
 
     assert len(client.requests) == 2
     assert (result[0].quote, result[0].quote_confirmed) == ("Kubernetes is required", False)
@@ -267,3 +267,19 @@ async def test_rate_limit_waits_use_given_sleep(sleep, sleeps):
 
     assert sleeps == [7]
     assert len(result) == 1
+
+
+async def test_uses_only_extraction_profile_for_attempts_and_waits(sleep, sleeps):
+    settings = SettingsFactory.build(
+        extraction_llm_validation_retries=1,
+        evaluation_llm_validation_retries=5,
+        extraction_llm_rate_limit_default_wait_seconds=4,
+        evaluation_llm_rate_limit_default_wait_seconds=9,
+    )
+    client = FakeLlmClient([LlmRateLimitError(None), "bad", "bad", "bad"])
+
+    with pytest.raises(ExtractionFailedError):
+        await extract_requirements(client, VACANCY, settings, sleep)
+
+    assert len(client.requests) == 3
+    assert sleeps == [4]

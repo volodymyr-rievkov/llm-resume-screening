@@ -95,7 +95,7 @@ async def test_rate_limit_without_hint_waits_default_seconds(
 
     await _run(client, settings, sleep)
 
-    assert sleeps == [settings.llm_rate_limit_default_wait_seconds]
+    assert sleeps == [settings.extraction_llm_rate_limit_default_wait_seconds]
 
 
 @pytest.mark.parametrize(
@@ -125,12 +125,12 @@ async def test_provider_failures_propagate(
     ],
 )
 async def test_structurally_invalid_every_attempt_fails(settings: Settings, sleep: Sleep, raw: str) -> None:
-    client = FakeLlmClient([raw] * (1 + settings.llm_validation_retries))
+    client = FakeLlmClient([raw] * (1 + settings.extraction_llm_validation_retries))
 
     with pytest.raises(ExtractionFailedError):
         await _run(client, settings, sleep)
 
-    assert len(client.requests) == 1 + settings.llm_validation_retries
+    assert len(client.requests) == 1 + settings.extraction_llm_validation_retries
     assert {r.schema_name for r in client.requests} == {"requirements"}
 
 
@@ -178,7 +178,7 @@ async def test_length_tolerance_boundary(
 
 
 async def test_unrepaired_quote_is_kept_unconfirmed(settings: Settings, sleep: Sleep) -> None:
-    attempts = 1 + settings.llm_validation_retries
+    attempts = 1 + settings.extraction_llm_validation_retries
     client = FakeLlmClient(
         [extraction_json(BAD_QUOTE)] + [repair_json(("R1", "Still bad", "нема такого"))] * (attempts - 1)
     )
@@ -213,7 +213,7 @@ async def test_repair_ignores_unknown_and_duplicate_ids(settings: Settings, slee
 
 
 async def test_item_with_empty_text_that_stays_empty_is_dropped(settings: Settings, sleep: Sleep) -> None:
-    attempts = 1 + settings.llm_validation_retries
+    attempts = 1 + settings.extraction_llm_validation_retries
     client = FakeLlmClient(
         [extraction_json((CRITICAL, "  ", GOOD_NICE[2]), GOOD_CRITICAL)]
         + [repair_json(("R1", "", "Docker"))] * (attempts - 1)

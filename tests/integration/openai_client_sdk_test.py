@@ -35,14 +35,14 @@ def chat_reply(content: str) -> httpx.Response:
 
 
 def build_client(server: Server):
-    settings = SettingsFactory.build()
+    profile = SettingsFactory.build().extraction_llm
     http_client = httpx.AsyncClient(transport=httpx.MockTransport(server))
-    return OpenAiCompatibleClient(settings, http_client=http_client), settings
+    return OpenAiCompatibleClient(profile, http_client=http_client), profile
 
 
 async def test_request_body_carries_schema_effort_and_messages():
     server = Server(chat_reply('{"ok": true}'))
-    client, settings = build_client(server)
+    client, profile = build_client(server)
     request = LlmRequestFactory.build()
 
     result = await client.complete_json(request)
@@ -51,9 +51,9 @@ async def test_request_body_carries_schema_effort_and_messages():
     assert result == '{"ok": true}'
     assert body["response_format"]["json_schema"]["strict"] is True
     assert body["response_format"]["json_schema"]["name"] == request.schema_name
-    assert body["reasoning_effort"] == settings.llm_reasoning_effort
-    assert body["max_completion_tokens"] == settings.llm_max_output_tokens
-    assert body["model"] == settings.llm_model
+    assert body["reasoning_effort"] == profile.reasoning_effort
+    assert body["max_completion_tokens"] == profile.max_output_tokens
+    assert body["model"] == profile.model
     assert body["messages"] == [
         {"role": "system", "content": request.system},
         {"role": "user", "content": request.user},

@@ -491,7 +491,7 @@ when a requirement changed, update the test to the new rule and name it in the r
   `.env.example`; `.env.example` keys equal the `Settings` fields; gates green with unit 100% and integration ≥95%.
 - Out of scope: httpx2 and finish reasons (Session 9); behaviour changes in the services (Session 10); backend code.
 - Commit: `refactor(config): split llm settings into extraction and evaluation profiles`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 9: OpenAI client on httpx2 with finish-reason checks

@@ -164,7 +164,7 @@ async def test_quote_problem_never_fixed_is_accepted_unconfirmed(sleep, bad, quo
 
 
 async def test_no_retries_means_single_call_and_unconfirmed(sleep):
-    result, client = await _run([_response(GOOD_1, QUOTE_ABSENT)], sleep, llm_validation_retries=0)
+    result, client = await _run([_response(GOOD_1, QUOTE_ABSENT)], sleep, evaluation_llm_validation_retries=0)
 
     assert len(client.requests) == 1
     assert result[1].evidence_confirmed is False
@@ -214,7 +214,7 @@ async def test_invalid_response_after_partial_keeps_pending_and_problems(sleep):
 
 
 async def test_attempts_shared_between_full_and_partial_requests(sleep):
-    result, client = await _run([_response(GOOD_1, QUOTE_ABSENT), "bad"], sleep, llm_validation_retries=1)
+    result, client = await _run([_response(GOOD_1, QUOTE_ABSENT), "bad"], sleep, evaluation_llm_validation_retries=1)
 
     assert len(client.requests) == 2
     assert result[1].evidence_confirmed is False
@@ -329,7 +329,7 @@ async def test_rate_limit_after_all_waits_fails_with_message(sleep, sleeps):
     responses = [LlmRateLimitError(3.0)] * 3
 
     with pytest.raises(EvaluationFailedError, match=r"^Rate limit reached\. Try again later\.$"):
-        await _run(responses, sleep, llm_rate_limit_max_waits=2)
+        await _run(responses, sleep, evaluation_llm_rate_limit_max_waits=2)
 
     assert sleeps == [3.0, 3.0]
 
@@ -349,3 +349,19 @@ async def test_provider_error_fails_with_message(sleep, fail_at):
 
     with pytest.raises(EvaluationFailedError, match=r"^Provider error: boom$"):
         await _run(responses, sleep)
+
+
+async def test_uses_only_evaluation_profile_for_attempts_and_waits(sleep, sleeps):
+    settings = SettingsFactory.build(
+        extraction_llm_validation_retries=5,
+        evaluation_llm_validation_retries=1,
+        extraction_llm_rate_limit_default_wait_seconds=9,
+        evaluation_llm_rate_limit_default_wait_seconds=4,
+    )
+    client = FakeLlmClient([LlmRateLimitError(None), "bad", "bad", "bad"])
+
+    with pytest.raises(EvaluationFailedError):
+        await evaluate_resume(client, REQUIREMENTS, RESUME, settings, sleep)
+
+    assert len(client.requests) == 3
+    assert sleeps == [4]

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
-from llm_resume_screening.config import Settings
+from llm_resume_screening.config import LlmProfile, Settings
 from llm_resume_screening.domain.models import Category, RatingDraft, Requirement
 from llm_resume_screening.domain.rules import allowed_chars
 from llm_resume_screening.llm.client import LlmProviderClient, LlmProviderError, LlmRateLimitError, LlmRequest
@@ -70,6 +70,7 @@ class _Context:
     client: LlmProviderClient
     resume_text: str
     settings: Settings
+    profile: LlmProfile
     sleep: Sleep
 
 
@@ -107,7 +108,7 @@ async def _request_ratings(
         schema_name=RATINGS_SCHEMA_NAME,
         schema=ratings_schema([llm_id for llm_id, _ in pending]),
     )
-    raw = await call_with_rate_limit(ctx.client, request, ctx.settings, ctx.sleep)
+    raw = await call_with_rate_limit(ctx.client, request, ctx.profile, ctx.sleep)
     try:
         return _first_items(RatingsResponse.model_validate_json(raw))
     except (json.JSONDecodeError, ValidationError):
@@ -127,7 +128,7 @@ def _draft(requirement: Requirement, item: RatingItem, *, confirmed: bool) -> Ra
 async def _collect(ctx: _Context, ordered: list[tuple[str, Requirement]]) -> _Outcome:
     outcome = _Outcome()
     pending = ordered
-    for _ in range(1 + ctx.settings.llm_validation_retries):
+    for _ in range(1 + ctx.profile.validation_retries):
         if not pending:
             break
         if (items := await _request_ratings(ctx, pending, outcome.problems)) is not None:
@@ -160,7 +161,7 @@ async def evaluate_resume(
 ) -> list[RatingDraft]:
     ordered = _send_order(requirements)
     try:
-        outcome = await _collect(_Context(client, resume_text, settings, sleep), ordered)
+        outcome = await _collect(_Context(client, resume_text, settings, settings.evaluation_llm, sleep), ordered)
     except LlmRateLimitError as error:
         raise EvaluationFailedError(RATE_LIMIT_MESSAGE) from error
     except LlmProviderError as error:

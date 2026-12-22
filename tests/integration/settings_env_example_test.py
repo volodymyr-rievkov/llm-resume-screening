@@ -14,5 +14,8 @@ def test_env_example_keys_match_settings_fields(env_example_path: Path) -> None:
 def test_env_example_values_equal_settings_defaults(env_dir: Path, env_example_path: Path) -> None:
     settings = Settings(_env_file=env_example_path)
 
-    assert settings.model_dump(exclude={"llm_api_key"}) == SettingsFactory.build().model_dump(exclude={"llm_api_key"})
-    assert settings.llm_api_key.get_secret_value() == ""
+    keys = {"extraction_llm_api_key", "evaluation_llm_api_key"}
+
+    assert settings.model_dump(exclude=keys) == SettingsFactory.build().model_dump(exclude=keys)
+    assert settings.extraction_llm_api_key.get_secret_value() == ""
+    assert settings.evaluation_llm_api_key.get_secret_value() == ""
