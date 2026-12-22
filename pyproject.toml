@@ -11,13 +11,26 @@ version = "0.1.0"
 description = "LLM-assisted resume screening: ranks candidates against a vacancy, with a verbatim quote as evidence for every rating"
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "aiosqlite>=0.22.1",
+    "fastapi>=0.168.4",
+    "httpx>=0.29.0",
+    "openai>=3.74.1",
+    "pydantic-settings>=2.16.4",
+    "pypdf>=7.4.2",
+    "python-docx>=1.2.0",
+    "python-multipart>=0.0.37",
+    "streamlit>=1.69.0",
+    "uvicorn>=0.58.0",
+]
 
 [dependency-groups]
 dev = [
     "mypy",
+    "polyfactory>=3.5.0",
     "pre-commit",
     "pytest",
+    "pytest-asyncio>=1.5.0",
     "pytest-cov",
     "pytest-mock",
     "ruff",
@@ -25,6 +38,9 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 python_files = ["*_test.py"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 xfail_strict = true
@@ -53,6 +69,13 @@ exclude_also = [
 strict = true
 mypy_path = "src"
 explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_decorators = false
 
 [tool.ruff]
 line-length = 120
@@ -122,6 +145,10 @@ ignore = [
     "INP001",  # test files are not modules
     "PLR2004", # magic values in asserts
     "SLF001",  # tests may touch private members
+]
+"scripts/*" = [
+    "INP001",  # standalone scripts are not modules
+    "T201",    # scripts print to the console
 ]
 
 [tool.ruff.lint.mccabe]

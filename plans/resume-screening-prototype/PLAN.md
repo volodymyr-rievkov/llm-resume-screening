@@ -66,8 +66,8 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
   `Settings` field names.
 - Out of scope: `UiSettings` (block `ui`).
 - Commit: `feature(config): add dependencies, test setup and backend settings`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 2: Domain models and rules
 - Goal: all domain enums and entities, category limits and weights, and their factories.
@@ -87,8 +87,8 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Acceptance criteria: SPEC §4.1–4.2 match exactly; unit coverage 100%.
 - Out of scope: scoring.
 - Commit: `feature(domain): add domain models and category rules`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 3: Scoring
 - Goal: share, score with weight redistribution, groups, counts, ranking key.
@@ -107,8 +107,8 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Acceptance criteria: all SPEC §4.3 examples are tests and pass.
 - Out of scope: rounding (done in results, block `backend`).
 - Commit: `feature(scoring): add score, group and ranking calculations`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 4: Text cleaning and quote matching
 - Goal: `clean_text`, `count_meaningful_chars`, `normalize_for_match`, `quote_exists`.
@@ -126,8 +126,8 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Acceptance criteria: SPEC §5.2–5.3 behavior covered, 100% coverage.
 - Out of scope: file reading.
 - Commit: `feature(text): add text cleaning and quote matching`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 5: File text extraction
 - Goal: `extract_text` for TXT, MD, PDF, DOCX with typed errors.
@@ -150,8 +150,91 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Acceptance criteria: SPEC §5.1 order and error codes; integration tests pass without network.
 - Out of scope: cleaning and length checks (done by callers).
 - Commit: `feature(text): add text extraction from txt, md, pdf and docx`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
+
+### Session 6: Integration pair tests for the core block
+- Goal: raise integration-only coverage of `src` (CI `INTEGRATION_THRESHOLD`, 95% with branches) with real
+  two-component tests from SPEC §13. After Session 5 it is 74%; the gaps are the function bodies of `scoring.py`,
+  `cleaning.py`, `quotes.py`, the TXT/size/extension paths of `extraction.py` and `get_settings`.
+- Files to touch: `tests/integration/settings_env_file_test.py`, `tests/integration/extraction_cleaning_test.py`,
+  `tests/integration/cleaning_quotes_test.py`, `tests/integration/rules_scoring_test.py`,
+  `tests/integration/extraction_parsers_test.py`, `tests/integration/conftest.py` (only if a fixture is shared).
+  No `src/` changes: if a test reveals a defect, stop and report.
+- Steps: each test runs both real components, no mocks. Data from factories (`SettingsFactory`, `pdf_bytes`,
+  `docx_bytes`); `monkeypatch` for env and cwd. No network.
+- Tests to write (these test already-written code, so "red" means: run once with the assertion deliberately
+  inverted or before the test body exists, and record that it fails; say how in the report):
+  - `settings_env_file_test.py`: `Settings()` reads `LLM_API_KEY` and an overridden value (e.g. `LLM_MODEL`) from
+    a `.env` written in `tmp_path` (`monkeypatch.chdir`, the env var unset); an env var wins over the `.env` value;
+    an invalid value in `.env` (`LLM_MAX_CONCURRENCY=0`) → `ValidationError`; `get_settings()` reads the `.env` and
+    returns the same object twice (clear the cache before and after in a fixture).
+  - `extraction_cleaning_test.py`: `clean_text(extract_text(...))` for a PDF (`pdf_bytes`) gives the text stripped;
+    a DOCX with blank paragraphs and spaced table cells gives no 3+ newline runs and no doubled spaces; a `.txt`
+    with BOM, `\r\n`, tabs, a zero-width char and a soft hyphen gives the clean expected string; a cp1251 Cyrillic
+    `.txt` round-trips; `count_meaningful_chars` of the cleaned result equals the expected count (parametrize).
+  - `cleaning_quotes_test.py`: a quote taken from the raw text (with `\r\n`, extra spaces, ligature `ﬁ`) is found in
+    `clean_text(raw)` once the quote is cleaned too; curly quotes in the source vs straight in the quote → found;
+    a quote whose word was split by a soft hyphen in the raw text is found after cleaning; a different-case quote
+    is not found; an empty quote is not found.
+  - `rules_scoring_test.py`: for three candidates built from rating lists, `compute_score`, `determine_group`,
+    `count_by_category` and sorting by `ranking_key` together give the expected order, scores (`pytest.approx`)
+    and counts; empty nice-to-have redistributes the real `CATEGORY_WEIGHTS`; all categories empty →
+    `ValueError`.
+  - `extraction_parsers_test.py` (extend): real PDF bytes over `max_bytes` → `FileTooLargeError` before parsing;
+    real DOCX bytes named `.doc` → `UnsupportedFormatError`; undecodable bytes named `.txt` (e.g. `b"\x98"`) →
+    `UnreadableFileError`.
+- Acceptance criteria: `uv run pytest -m integration --cov=src --cov-branch` shows ≥95% total; unit coverage stays
+  100%; no `src/` change; every new test exercises two real components.
+- Out of scope: changing the CI workflow or thresholds; integration tests for later blocks.
+- Commit: `test(integration): add core pair tests to reach integration coverage`
+- [x] Done
+- [x] Approved
+
+### Session 7: Core PR review follow-ups
+- Goal: apply the PR #2 review: a single file size limit in `.env`, `RequirementSource.MANUAL`, a comment on
+  `Requirement.included`, `Rating` built on `RatingDraft`, and a `.env.example` sync check that also compares
+  defaults. The SPEC is already updated (§2, §3.3, §4.1, §8.2, §8.4, §11.4, §13); follow it.
+- Files to touch: `.streamlit/config.toml` (delete the file and the then-empty `.streamlit/` directory),
+  `src/llm_resume_screening/domain/models.py`, `tests/unit/llm_resume_screening/domain/models_test.py`,
+  `tests/unit/llm_resume_screening/config_test.py`, `tests/integration/settings_env_example_test.py` (new),
+  `tests/integration/conftest.py`. `domain/rules.py`, `scoring.py`, `config.py` and `.env.example` do not change
+  (category limits, weights and the 0/1/2 scale stay in code by decision).
+- Steps:
+  1. `RequirementSource`: replace `RECRUITER = "recruiter"` with `MANUAL = "manual"`. Nothing else in `src` or
+     `tests` refers to it (check with a literal search for `RECRUITER` and `recruiter`, ignoring `__pycache__`).
+  2. `Requirement.included`: add a trailing comment `# counted in limits and evaluated; see SPEC §4.1`.
+  3. Define `RatingDraft` before `Rating` and change `Rating` to `class Rating(RatingDraft): resume_id: int` (no
+     repeated fields). `RatingFactory` and `RatingDraftFactory` stay as they are.
+  4. Delete `.streamlit/config.toml`.
+  5. Move `test_env_example_keys_match_settings_fields` out of `tests/unit/llm_resume_screening/config_test.py`
+     (it reads a real file, so it is not a unit test) into `tests/integration/settings_env_example_test.py`,
+     unchanged in what it asserts but reading the file via a fixture. Add an `env_example_path` fixture to
+     `tests/integration/conftest.py` returning `Path(__file__).resolve().parents[2] / ".env.example"` (no
+     dependency on cwd).
+  6. In the same new file add the defaults test: delete every `Settings` env var (`name.upper()` for each field of
+     `Settings.model_fields`) with `monkeypatch.delenv(..., raising=False)`, then
+     `Settings(_env_file=env_example_path)`; its `model_dump(exclude={"llm_api_key"})` equals that of
+     `SettingsFactory.build()` (it uses the model defaults), and `llm_api_key.get_secret_value() == ""`. The env-var cleanup is a
+     fixture in `tests/integration/conftest.py` (reuse or extend the existing `env_dir`/`SETTINGS_ENV_VARS` instead
+     of duplicating it; extending `SETTINGS_ENV_VARS` to all fields is fine).
+- Tests to write first (red):
+  - `models_test.py` `test_enum_values`: the `(RequirementSource.RECRUITER, "recruiter")` case becomes
+    `(RequirementSource.MANUAL, "manual")`; red with `AttributeError` before step 1. This changes an existing case
+    because the requirement changed (SPEC §4.1).
+  - `models_test.py`: `issubclass(Rating, RatingDraft)` and `Rating.model_fields.keys() ==
+    RatingDraft.model_fields.keys() | {"resume_id"}` (one test); red before step 3.
+  - `settings_env_example_test.py` defaults test: show it red by temporarily changing one default in a copy of
+    `.env.example` written to `tmp_path` (or by inverting the assertion once), and say how in the report. The moved
+    keys test passes on arrival (it is a move, not new behavior); record that.
+  - No test for the deleted Streamlit config or the comment on `included` (no behavior).
+- Acceptance criteria: `uv run pytest -m unit` 100% coverage of `src`; `uv run pytest -m integration --cov=src
+  --cov-branch` stays ≥95%; no `RECRUITER`/`recruiter` left in `src`/`tests`; `.streamlit/` gone; no test case lost
+  (the keys test only moved).
+- Out of scope: category limits and weights in `.env`; the UI upload hint text (block `ui`).
+- Commit: `refactor(domain): apply core review follow-ups`
+- [x] Done
+- [x] Approved
 
 ## llm
 
@@ -419,8 +502,11 @@ Streamlit frontend, sample script, README. Branch `feat/resume-screening-prototy
 ### Session 1: UI settings and API client
 - Goal: `UiSettings`, `ApiClient`, `ApiError`.
 - Files to touch: `src/llm_resume_screening/ui/__init__.py`, `ui/settings.py`, `ui/api_client.py`,
-  `.env.example`, unit tests, `tests/integration/ui_client_api_test.py`.
-- Steps: SPEC §3.2 and §11.1; add `API_BASE_URL` and `UI_POLL_SECONDS` to `.env.example`.
+  `.env.example`, unit tests, `tests/integration/ui_client_api_test.py`,
+  `tests/integration/settings_env_example_test.py`.
+- Steps: SPEC §3.2 and §11.1; add `API_BASE_URL` and `UI_POLL_SECONDS` to `.env.example`. Extend
+  `settings_env_example_test.py` (SPEC §13) so the expected keys are the fields of `Settings` and `UiSettings` and the
+  defaults check covers `UiSettings` too.
 - Tests to write first (red):
   - unit with `httpx.MockTransport`: each method's method, path and body; response parsed into the UI models;
     non-2xx with the SPEC body → `ApiError(status, code, message)`; non-2xx without that body (e.g. FastAPI
