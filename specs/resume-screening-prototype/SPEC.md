@@ -54,6 +54,8 @@ Each item needs its own spec later.
 12. Tune the per-task LLM values on real provider calls before the defense: `<T>_LLM_MAX_OUTPUT_TOKENS` (start
     values in 3.1), the retry settings and the reasoning effort; record the chosen values and why in 7.4 (the
     timeout and prompt texts are recorded there already).
+13. Logging: the project has no logging yet. At least log the raw provider error (7.1 keeps it as `__cause__` of
+    the `LlmProviderError`) for operators, since the user only sees a fixed message.
 
 Dropped: flags for results from mixed models (§9); recruiter-added masks (§6); a page limit for files (§4).
 

@@ -258,7 +258,7 @@ client), stored on `app.state`. `run_extraction` gets the extraction client. `ap
 | POST `/sessions/{id}/requirements/approve` | – | 204 | |
 | POST `/sessions/{id}/resumes` | `{filename, text}` | `{resume: ResumeOut, duplicate}` 201 (200 if duplicate) | |
 | GET `/sessions/{id}/resumes` | – | `[ResumeOut]` | |
-| GET `/sessions/{id}/resumes/{rid}/text` | – | `{text}` | the exact text sent to the LLM |
+| GET `/sessions/{id}/resumes/{rid}/text` | – | `{text}` | the text sent to the LLM (7.3 only removes delimiter tags) |
 | DELETE `/sessions/{id}/resumes/{rid}` | – | 204 | |
 | POST `/sessions/{id}/resumes/{rid}/retry` | – | `ResumeOut` | then `runner.start` |
 | POST `/sessions/{id}/evaluation` | – | 202 | `requirements_not_approved`; `runner.start` |

@@ -31,7 +31,8 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
   `response_format`, `reasoning_effort`, `max_completion_tokens`; 429 with `retry-after: 7` → `retry_after_seconds
   == 7.0`; 500 → `LlmTransientError`; 400 → `LlmProviderError` that is not `LlmTransientError`; a transport that
   raises `httpx2.ConnectError` → `LlmTransientError`; `finish_reason: "length"` → `LlmProviderError` with the 7.1
-  message),
+  message; 401 whose body holds a secret → `PROVIDER_AUTH_MESSAGE` with 401 and no body text; 429 with
+  `retry-after: inf` → `retry_after_seconds is None`),
   `requirements_extractor_llm_test.py` (extract_requirements ↔ the real `llm` package: `call_with_retries`,
   prompts, schemas and response models, with FakeLlmClient as the provider and a recording `sleep`),
   `resume_evaluator_llm_test.py` (evaluate_resume ↔ the same real `llm` package, FakeLlmClient and recording
