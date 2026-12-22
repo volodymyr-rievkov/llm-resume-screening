@@ -107,7 +107,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Acceptance criteria: all SPEC §4.3 examples are tests and pass.
 - Out of scope: rounding (done in results, block `backend`).
 - Commit: `feature(scoring): add score, group and ranking calculations`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 4: Text cleaning and quote matching
