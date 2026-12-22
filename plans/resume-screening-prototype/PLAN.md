@@ -322,7 +322,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Acceptance criteria: prompt texts identical to SPEC §7.3.
 - Out of scope: validation loops.
 - Commit: `feature(llm): add llm schemas and prompts`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 5: Requirement extraction with repair
