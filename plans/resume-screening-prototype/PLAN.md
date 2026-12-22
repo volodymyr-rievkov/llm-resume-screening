@@ -260,7 +260,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Out of scope: using the rule (Sessions 5, 6 and backend Session 3, 7).
 - Commit: `feature(config): add length tolerance setting and rule`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 2: Client protocol, fake client and rate-limit wrapper
 - Goal: `LlmRequest`, errors, `LlmProviderClient`, `FakeLlmClient`, `call_with_rate_limit`.
@@ -279,7 +279,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Out of scope: the OpenAI adapter.
 - Commit: `feature(llm): add llm client protocol and rate-limit handling`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 3: OpenAI-compatible client
 - Goal: `OpenAiCompatibleClient` with error mapping.
@@ -299,7 +299,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Out of scope: retries on 429 (Session 2).
 - Commit: `feature(llm): add openai-compatible llm client`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 4: Schemas and prompts
 - Goal: JSON schemas, response models, problem kinds, prompt texts and builders.
@@ -323,7 +323,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Out of scope: validation loops.
 - Commit: `feature(llm): add llm schemas and prompts`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 5: Requirement extraction with repair
 - Goal: `extract_requirements` per SPEC §8.1.
@@ -351,7 +351,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Out of scope: category limits and storage.
 - Commit: `feature(extraction): add requirement extraction with repair retries`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 6: Resume evaluation with partial retries
 - Goal: `evaluate_resume` per SPEC §8.4.
@@ -378,7 +378,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Out of scope: storage and runner.
 - Commit: `feature(evaluation): add resume evaluation with partial retries`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 7: Integration pair tests for the llm block
 - Goal: keep integration-only coverage of `src` (CI `INTEGRATION_THRESHOLD`, 95% with branches) with real
@@ -413,7 +413,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Out of scope: changing the CI workflow or thresholds; integration tests for the backend block.
 - Commit: `test(integration): add llm block pair tests`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 The following sessions (8–10) are follow-ups from the user's review of Sessions 1–7. They follow the updated SPEC
 §2, §2.1, §3.1, §3.3, §7.1, §7.2, §7.3, §8.1, §8.4 and §13. Every session keeps unit coverage at 100% and
@@ -492,7 +492,7 @@ when a requirement changed, update the test to the new rule and name it in the r
 - Out of scope: httpx2 and finish reasons (Session 9); behaviour changes in the services (Session 10); backend code.
 - Commit: `refactor(config): split llm settings into extraction and evaluation profiles`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 9: OpenAI client on httpx2 with finish-reason checks
 - Goal: type the client against `httpx2` and never ignore a finish reason (SPEC §2.1, §7.1).
@@ -520,7 +520,7 @@ when a requirement changed, update the test to the new rule and name it in the r
 - Out of scope: retrying cut responses with more tokens (tuning is SPEC §1.2 item 12).
 - Commit: `feature(llm): use httpx2 and check finish reasons in openai client`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 10: Review follow-ups in extraction and evaluation
 - Goal: SPEC §8.1 step 4 (empty quote → None) and SPEC §8.4 steps 2–5 (fall back to the last item; an
@@ -561,7 +561,7 @@ when a requirement changed, update the test to the new rule and name it in the r
 - Out of scope: storage of `quote=None` (backend block, `Requirement.quote` already allows None).
 - Commit: `fix(evaluation): keep earlier ratings and accept long explanations after retries`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ## backend
 
