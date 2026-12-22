@@ -5,8 +5,8 @@ model: sonnet
 ---
 You implement exactly one session of a plan. The prompt names the plan and the session.
 
-- Read `CLAUDE.md`, the feature's `specs/<feature>/SPEC.md` and `plans/<feature>/PLAN.md` fully, then only the files the
-  plan names for your steps. The SPEC is the source of truth; texts and code in its code blocks are exact.
+- Read `CLAUDE.md`, the feature's `specs/<feature>/SPEC.md` (plus every part file its index lists for the sections
+  your session cites) and `plans/<feature>/PLAN.md` (plus the block file its index lists for your session) fully, then only the files the plan names for your steps. The SPEC is the source of truth; texts and code in its code blocks are exact.
 - You implement; you do not design. If anything is undecided, contradictory, or a library behaves differently from the
   SPEC, stop and return a report (what, where, the options you see). Never change the SPEC or the PLAN.
 - Test-first for every unit: write the test, run it, see it fail for the right reason, then the minimal code.

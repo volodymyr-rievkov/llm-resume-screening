@@ -15,6 +15,11 @@ def test_normalize_for_match(text: str, expected: str) -> None:
     assert normalize_for_match(text) == expected
 
 
+@pytest.mark.parametrize("dash", ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212"])
+def test_normalize_for_match_maps_dash_variants(dash: str) -> None:
+    assert normalize_for_match(f"a{dash}b") == "a-b"
+
+
 @pytest.mark.parametrize(
     ("quote", "source", "expected"),
     [
@@ -22,6 +27,9 @@ def test_normalize_for_match(text: str, expected: str) -> None:
         pytest.param("5 years\nof   Python", "I have 5 years of Python.", True, id="whitespace"),
         pytest.param("He said \u201chi\u201d", 'He said "hi" today', True, id="curly-double"),
         pytest.param("it\u2019s", "it's fine", True, id="curly-apostrophe"),
+        pytest.param("hands\u2011on", "previous hands-on experience", True, id="dash-in-quote"),
+        pytest.param("hands-on", "previous hands\u2011on experience", True, id="dash-in-source"),
+        pytest.param("hands\u2011on", "hands on", False, id="dash-vs-space"),
         pytest.param("python", "I know Python", False, id="case"),
         pytest.param("I know Pythen", "I know Python", False, id="changed-letter"),
         pytest.param("", "abc", False, id="empty"),

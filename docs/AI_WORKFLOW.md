@@ -14,7 +14,7 @@ Update this table when models change; stages below refer to roles.
 
 ## Conventions
 
-- Specs: `specs/<feature>/SPEC.md`; context: `specs/<feature>/CONTEXT.md`; plans: `plans/<feature>/PLAN.md` (one per feature, one `## <block>` section per block, sessions numbered within the block). `<feature>` and `<block>` are kebab-case.
+- Specs: `specs/<feature>/SPEC.md` (a large spec splits into part files in the same directory, listed in its index; section numbers stay global); context: `specs/<feature>/CONTEXT.md`; plans: `plans/<feature>/PLAN.md` (one per feature: shared rules plus an index of blocks; each block's sessions live in `plans/<feature>/<block>.md`, numbered within the block). `<feature>` and `<block>` are kebab-case.
 - One block = one branch: `feat/<feature>-<block>`.
 - Every stage runs in a **fresh session (`/clear`)** except Stage 1 and 2, which share the briefing context.
 - Each stage lists `Reads` / `Writes`. If a needed fact isn't in those files, it doesn't exist.
@@ -38,7 +38,7 @@ Update this table when models change; stages below refer to roles.
 - Split `SPEC.md` into independent blocks; note block order and dependencies.
 - Per block: create branch, commit a plan split into atomic sessions (15–25 min each).
 - Each session uses the **session template** (below) and carries `- [ ] Done` and `- [ ] Approved`.
-- **Reads:** `SPEC.md`. **Writes:** the block's section in `PLAN.md` (committed on its block branch).
+- **Reads:** `SPEC.md`. **Writes:** the block's file `plans/<feature>/<block>.md` and its row in the `PLAN.md` index (committed on its block branch).
 - **Output:** committed block plan + short summary.
 
 ### 4. Atomic Execution (Executor, fresh per session)
