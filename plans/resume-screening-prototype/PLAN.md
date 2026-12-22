@@ -150,7 +150,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Acceptance criteria: SPEC §5.1 order and error codes; integration tests pass without network.
 - Out of scope: cleaning and length checks (done by callers).
 - Commit: `feature(text): add text extraction from txt, md, pdf and docx`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ## llm
