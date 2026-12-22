@@ -787,6 +787,10 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
 - Integration tests (one real pair each, in `tests/integration/`):
   `repository_sqlite_test.py` (Repository ↔ SQLite file in `tmp_path`),
   `extraction_parsers_test.py` (extract_text ↔ pypdf/python-docx on factory bytes),
+  `settings_env_file_test.py` (Settings/get_settings ↔ a real `.env` file in `tmp_path`),
+  `extraction_cleaning_test.py` (extract_text ↔ clean_text on factory PDF/DOCX/TXT bytes),
+  `cleaning_quotes_test.py` (clean_text ↔ quote_exists on noisy raw text),
+  `rules_scoring_test.py` (scoring ↔ the real `CATEGORY_WEIGHTS`: score, group, counts, ranking),
   `openai_client_sdk_test.py` (OpenAiCompatibleClient ↔ openai SDK over `httpx.MockTransport`: request body has
   `response_format`, `reasoning_effort`, `max_completion_tokens`; 429 with `retry-after: 7` → `retry_after_seconds
   == 7.0`; 500 → `LlmProviderError`),

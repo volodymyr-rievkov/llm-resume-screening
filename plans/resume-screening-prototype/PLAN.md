@@ -153,6 +153,44 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - [x] Done
 - [ ] Approved
 
+### Session 6: Integration pair tests for the core block
+- Goal: raise integration-only coverage of `src` (CI `INTEGRATION_THRESHOLD`, 95% with branches) with real
+  two-component tests from SPEC §13. After Session 5 it is 74%; the gaps are the function bodies of `scoring.py`,
+  `cleaning.py`, `quotes.py`, the TXT/size/extension paths of `extraction.py` and `get_settings`.
+- Files to touch: `tests/integration/settings_env_file_test.py`, `tests/integration/extraction_cleaning_test.py`,
+  `tests/integration/cleaning_quotes_test.py`, `tests/integration/rules_scoring_test.py`,
+  `tests/integration/extraction_parsers_test.py`, `tests/integration/conftest.py` (only if a fixture is shared).
+  No `src/` changes: if a test reveals a defect, stop and report.
+- Steps: each test runs both real components, no mocks. Data from factories (`SettingsFactory`, `pdf_bytes`,
+  `docx_bytes`); `monkeypatch` for env and cwd. No network.
+- Tests to write (these test already-written code, so "red" means: run once with the assertion deliberately
+  inverted or before the test body exists, and record that it fails; say how in the report):
+  - `settings_env_file_test.py`: `Settings()` reads `LLM_API_KEY` and an overridden value (e.g. `LLM_MODEL`) from
+    a `.env` written in `tmp_path` (`monkeypatch.chdir`, the env var unset); an env var wins over the `.env` value;
+    an invalid value in `.env` (`LLM_MAX_CONCURRENCY=0`) → `ValidationError`; `get_settings()` reads the `.env` and
+    returns the same object twice (clear the cache before and after in a fixture).
+  - `extraction_cleaning_test.py`: `clean_text(extract_text(...))` for a PDF (`pdf_bytes`) gives the text stripped;
+    a DOCX with blank paragraphs and spaced table cells gives no 3+ newline runs and no doubled spaces; a `.txt`
+    with BOM, `\r\n`, tabs, a zero-width char and a soft hyphen gives the clean expected string; a cp1251 Cyrillic
+    `.txt` round-trips; `count_meaningful_chars` of the cleaned result equals the expected count (parametrize).
+  - `cleaning_quotes_test.py`: a quote taken from the raw text (with `\r\n`, extra spaces, ligature `ﬁ`) is found in
+    `clean_text(raw)` once the quote is cleaned too; curly quotes in the source vs straight in the quote → found;
+    a quote whose word was split by a soft hyphen in the raw text is found after cleaning; a different-case quote
+    is not found; an empty quote is not found.
+  - `rules_scoring_test.py`: for three candidates built from rating lists, `compute_score`, `determine_group`,
+    `count_by_category` and sorting by `ranking_key` together give the expected order, scores (`pytest.approx`)
+    and counts; empty nice-to-have redistributes the real `CATEGORY_WEIGHTS`; all categories empty →
+    `ValueError`.
+  - `extraction_parsers_test.py` (extend): real PDF bytes over `max_bytes` → `FileTooLargeError` before parsing;
+    real DOCX bytes named `.doc` → `UnsupportedFormatError`; undecodable bytes named `.txt` (e.g. `b"\x98"`) →
+    `UnreadableFileError`.
+- Acceptance criteria: `uv run pytest -m integration --cov=src --cov-branch` shows ≥95% total; unit coverage stays
+  100%; no `src/` change; every new test exercises two real components.
+- Out of scope: changing the CI workflow or thresholds; integration tests for later blocks.
+- Commit: `test(integration): add core pair tests to reach integration coverage`
+- [ ] Done
+- [ ] Approved
+
 ## llm
 
 LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-screening-prototype-llm`.
