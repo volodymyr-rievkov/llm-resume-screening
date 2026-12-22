@@ -415,6 +415,154 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - [x] Done
 - [ ] Approved
 
+The following sessions (8–10) are follow-ups from the user's review of Sessions 1–7. They follow the updated SPEC
+§2, §2.1, §3.1, §3.3, §7.1, §7.2, §7.3, §8.1, §8.4 and §13. Every session keeps unit coverage at 100% and
+integration coverage at ≥95% (update the pair tests it breaks in the same commit). Never weaken an existing test:
+when a requirement changed, update the test to the new rule and name it in the report.
+
+### Session 8: Per-task LLM profiles and rate-limit cap
+- Goal: replace the single `LLM_*` settings with full `EXTRACTION_LLM_*` and `EVALUATION_LLM_*` sets, add
+  `LlmProfile`, and cap one rate-limit wait (SPEC §3.1, §7.1).
+- Files to touch: `src/llm_resume_screening/config.py`, `.env.example`, `src/llm_resume_screening/llm/rate_limit.py`,
+  `src/llm_resume_screening/llm/openai_client.py`, `src/llm_resume_screening/services/requirements_extractor.py`,
+  `src/llm_resume_screening/services/resume_evaluator.py`, `tests/shared/factories/settings.py`,
+  `tests/shared/factories/llm.py`, `tests/unit/llm_resume_screening/config_test.py`,
+  `tests/unit/llm_resume_screening/llm/rate_limit_test.py`, `tests/unit/llm_resume_screening/llm/openai_client_test.py`,
+  `tests/unit/llm_resume_screening/services/requirements_extractor_test.py`,
+  `tests/unit/llm_resume_screening/services/resume_evaluator_test.py`, `tests/integration/conftest.py`,
+  `tests/integration/settings_env_file_test.py`, `tests/integration/settings_env_example_test.py`,
+  `tests/integration/openai_client_sdk_test.py`, `tests/integration/requirements_extractor_llm_test.py`,
+  `tests/integration/resume_evaluator_llm_test.py`.
+- Steps:
+  1. `config.py`: remove `llm_base_url`, `llm_api_key`, `llm_model`, `llm_reasoning_effort`,
+     `llm_max_output_tokens`, `llm_timeout_seconds`, `llm_max_concurrency`, `llm_validation_retries`,
+     `llm_rate_limit_max_waits`, `llm_rate_limit_default_wait_seconds`. Add, in this order, the ten
+     `extraction_llm_*` fields, then the ten `evaluation_llm_*` fields, then `evaluation_llm_max_concurrency`, with
+     the types, constraints and defaults of SPEC §3.1 (`*_max_output_tokens` 4096 extraction, 8192 evaluation;
+     `*_rate_limit_max_waits` 3; `*_rate_limit_default_wait_seconds` 10; `*_rate_limit_max_wait_seconds`
+     `Field(10, gt=0)`). The ten suffixes, in order: `base_url`, `api_key`, `model`, `reasoning_effort`,
+     `max_output_tokens`, `timeout_seconds`, `validation_retries`, `rate_limit_max_waits`,
+     `rate_limit_default_wait_seconds`, `rate_limit_max_wait_seconds`. Add `LlmProfile` (frozen, fields as SPEC
+     §3.1) and the properties `extraction_llm` / `evaluation_llm`, both built by one private helper
+     `_llm_profile(self, prefix: str) -> LlmProfile` that reads `getattr(self, f"{prefix}_{name}")` for every
+     `LlmProfile` field (no copy-pasted field lists).
+  2. `.env.example`: replace the `LLM_*` block with the `EXTRACTION_LLM_*` block, then the `EVALUATION_LLM_*`
+     block, then `EVALUATION_LLM_MAX_CONCURRENCY`, each line with a one-line comment as today; both API keys empty.
+     The `*_MAX_OUTPUT_TOKENS` comments say "start value, tune on real calls". Update the header line to
+     "Copy to .env and set EXTRACTION_LLM_API_KEY and EVALUATION_LLM_API_KEY. …" (rest unchanged).
+  3. `llm/rate_limit.py`: `call_with_rate_limit(client, request, profile: LlmProfile, sleep=asyncio.sleep)` with
+     the three rules of SPEC §7.1 in this order: retry hint over the cap → re-raise at once; waits used up →
+     re-raise; else wait and retry.
+  4. `llm/openai_client.py`: `OpenAiCompatibleClient(profile: LlmProfile, http_client: httpx.AsyncClient | None =
+     None)`; every value comes from the profile; `model` returns `profile.model`. No other change (httpx2 and the
+     finish reason come in Session 9).
+  5. Services: `extract_requirements` reads `profile = settings.extraction_llm` and `evaluate_resume` reads
+     `profile = settings.evaluation_llm` once at the start; attempts from `profile.validation_retries`; pass
+     `profile` to `call_with_rate_limit`. Signatures of the two service functions do not change.
+  6. Factories: `SettingsFactory` sets `extraction_llm_api_key = "test-key"` and `evaluation_llm_api_key =
+     "test-key"` (replacing `llm_api_key`). Add `LlmProfileFactory` to `tests/shared/factories/llm.py`: a
+     `ModelFactory[LlmProfile]` whose `build()` defaults equal `SettingsFactory.build().extraction_llm` (set each
+     field explicitly to the SPEC default; `api_key = "test-key"`), used by the rate-limit and client tests.
+  7. Update every test that used the old field names to the new ones (same assertions, new names). The
+     integration `settings` fixture pins `extraction_llm_*` and `evaluation_llm_*` validation retries, waits and
+     default wait to the values it pins today, and `*_rate_limit_max_wait_seconds=30` so its existing 30 s waits
+     stay valid.
+- Tests to write first (red):
+  - config: defaults of all 21 new fields (extend the `DEFAULTS` dict); invalid values for one field of each kind
+    per prefix (parametrize over both prefixes: `max_output_tokens=255`, `timeout_seconds=0`,
+    `validation_retries=-1`, `rate_limit_max_waits=-1`, `rate_limit_default_wait_seconds=0`,
+    `rate_limit_max_wait_seconds=0`, `reasoning_effort="extreme"`) and `evaluation_llm_max_concurrency=0`;
+    boundary accepts (`max_output_tokens=256`, `validation_retries=0`, `rate_limit_max_waits=0`); a missing
+    `EXTRACTION_LLM_API_KEY` or `EVALUATION_LLM_API_KEY` → `ValidationError` (parametrized); the old `LLM_MODEL`
+    env var is ignored; `extraction_llm` and `evaluation_llm` return `LlmProfile`s holding their own prefix's
+    values when the two sets differ (every field), and the profile is frozen.
+  - rate limit (`LlmProfileFactory`): existing cases keep passing with the profile; new: `retry_after_seconds`
+    above `rate_limit_max_wait_seconds` → raises at once, no sleep, one call; exactly equal → waits; `None` hint →
+    default wait even when the default is above the cap (the cap applies to the provider's hint only).
+  - openai client: constructor and `create` kwargs come from the profile (`max_completion_tokens` =
+    `profile.max_output_tokens`, `model` property = `profile.model`).
+  - services: with different extraction and evaluation profiles in one `Settings`, extraction uses only
+    `extraction_llm_validation_retries` (calls = 1 + that value) and evaluation only
+    `evaluation_llm_validation_retries`; each service's rate-limit waits use its own profile.
+  - integration: `settings_env_file_test.py` reads both API keys and an overridden `EXTRACTION_LLM_MODEL` from
+    `.env`, an invalid `EVALUATION_LLM_MAX_CONCURRENCY=0` → `ValidationError`; `settings_env_example_test.py`
+    passes with both keys empty (adjust only the excluded field names).
+- Acceptance criteria: no `llm_*` field or `LLM_*` env var (without a task prefix) remains in `src/`, `tests/` or
+  `.env.example`; `.env.example` keys equal the `Settings` fields; gates green with unit 100% and integration ≥95%.
+- Out of scope: httpx2 and finish reasons (Session 9); behaviour changes in the services (Session 10); backend code.
+- Commit: `refactor(config): split llm settings into extraction and evaluation profiles`
+- [ ] Done
+- [ ] Approved
+
+### Session 9: OpenAI client on httpx2 with finish-reason checks
+- Goal: type the client against `httpx2` and never ignore a finish reason (SPEC §2.1, §7.1).
+- Files to touch: `pyproject.toml` and `uv.lock` (via `uv add httpx2`), `src/llm_resume_screening/llm/openai_client.py`,
+  `tests/unit/llm_resume_screening/llm/openai_client_test.py`, `tests/integration/openai_client_sdk_test.py`.
+- Steps:
+  1. `uv add httpx2` (keep `httpx`; it is still needed by the backend and UI blocks). Use the version constraint
+     uv writes; report it.
+  2. `openai_client.py`: `import httpx2`; `http_client: httpx2.AsyncClient | None = None`; remove the
+     `# type: ignore[arg-type]`. Implement result handling steps 1–4 of SPEC §7.1 in that order, with module
+     constants for the messages (`EMPTY_RESPONSE` exists; add `CUT_RESPONSE = "response was cut by the output
+     token limit"` and `UNFINISHED_RESPONSE = "response did not finish normally: {finish_reason}"`).
+  3. Tests: build SDK exceptions and transports with `httpx2` (`httpx2.Response`, `httpx2.Request`,
+     `httpx2.AsyncClient(transport=httpx2.MockTransport(...))`); remove the three `# type: ignore[arg-type]` in
+     `openai_client_test.py`. If mypy still rejects a line, stop and report instead of adding an ignore.
+- Tests to write first (red):
+  - unit: `finish_reason="length"` → `LlmProviderError(CUT_RESPONSE)` even when content is present;
+    `"content_filter"` and `"tool_calls"` (parametrized) → `LlmProviderError` with the formatted
+    `UNFINISHED_RESPONSE`; `"stop"` with content → content returned; no `choices` → `EMPTY_RESPONSE`; `"stop"`
+    with `None` or `""` content → `EMPTY_RESPONSE`; the existing error-mapping tests keep passing.
+  - integration (real SDK over `httpx2.MockTransport`): a 200 body with `finish_reason: "length"` →
+    `LlmProviderError(CUT_RESPONSE)` after exactly one HTTP call; the existing three tests now run on `httpx2`.
+- Acceptance criteria: no `type: ignore` left in `openai_client.py` or its tests; no `import httpx` in those files;
+  gates green with unit 100% and integration ≥95%.
+- Out of scope: retrying cut responses with more tokens (tuning is SPEC §1.2 item 12).
+- Commit: `feature(llm): use httpx2 and check finish reasons in openai client`
+- [ ] Done
+- [ ] Approved
+
+### Session 10: Review follow-ups in extraction and evaluation
+- Goal: SPEC §8.1 step 4 (empty quote → None) and SPEC §8.4 steps 2–5 (fall back to the last item; an
+  over-long explanation is accepted, only an empty one or no rating is fatal).
+- Files to touch: `src/llm_resume_screening/services/requirements_extractor.py`,
+  `src/llm_resume_screening/services/resume_evaluator.py`,
+  `tests/unit/llm_resume_screening/services/requirements_extractor_test.py`,
+  `tests/unit/llm_resume_screening/services/resume_evaluator_test.py`,
+  `tests/integration/requirements_extractor_llm_test.py`, `tests/integration/resume_evaluator_llm_test.py`.
+- Steps:
+  1. Extractor: `ExtractedRequirement.quote: str | None`; in `_finalize`, a quote that is `""` (it is already
+     stripped) becomes `None`. Nothing else changes.
+  2. Evaluator: the final decision uses only `last_item` (never cleared) and is made per still-pending id after
+     the loop: no `last_item` → fatal; `last_item.explanation == ""` → fatal; otherwise accepted with
+     `evidence_confirmed = not` (any quote problem of `last_item`, re-classified with `_classify`), quote `None`
+     when empty or rating 0. Remove the dependency on the last attempt's `problems` for this decision (`problems`
+     still feeds the next request's reasons). Keep the error messages unchanged.
+- Tests to write first (red):
+  - extractor: quote `" "` never fixed → `quote=None`, `quote_confirmed=False`; quote `" "` fixed by a repair →
+    confirmed with the fixed quote; a non-empty unconfirmed quote is still kept as returned.
+  - evaluator:
+    - an id rated with a quote problem, then missing from the last response → accepted from the earlier item with
+      `evidence_confirmed=False` (this replaces the Session 6 test that expected `EvaluationFailedError`; say so in
+      the report);
+    - an id rated with only a too-long explanation, then missing → accepted with `evidence_confirmed=True` and the
+      long explanation uncut;
+    - an id with an empty explanation, then missing → `EvaluationFailedError`;
+    - an id never rated in any response → `EvaluationFailedError`;
+    - too-long explanation never fixed → accepted uncut (replaces the Session 6 expectation of failure; say so);
+      empty explanation never fixed → `EvaluationFailedError`;
+    - too-long explanation and a quote problem together, never fixed → accepted, `evidence_confirmed=False`;
+    - the last response structurally invalid after an earlier quote-problem item → accepted from the earlier item;
+    - quote `" "` with rating 1 never fixed → accepted with `quote=None`, `evidence_confirmed=False`.
+  - integration: one evaluator pair test for the fallback to the earlier item and one for the accepted long
+    explanation; one extractor pair test for the empty quote → `None`.
+- Acceptance criteria: SPEC §8.1 and §8.4 match the code line by line; every changed Session 5–7 test is listed in
+  the report with the old and the new expectation; gates green with unit 100% and integration ≥95%.
+- Out of scope: storage of `quote=None` (backend block, `Requirement.quote` already allows None).
+- Commit: `fix(evaluation): keep earlier ratings and accept long explanations after retries`
+- [ ] Done
+- [ ] Approved
+
 ## backend
 
 Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-backend`.
@@ -474,9 +622,9 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
   - `update_requirement`: not found; moving into a full category; including into a full category; excluding is
     always allowed; source/quote unchanged; locked;
   - `delete_requirement`: not found; locked;
-  - `approve_requirements`: no included; an included text over the allowed length → `requirement_too_long`; an
-    included text between the base limit and the allowed one does not block; excluded long text does not block;
-    already approved → `requirements_locked`;
+  - `approve_requirements`: no included → `no_included_requirements`; an included text over the allowed length
+    (from extraction) does **not** block and approval succeeds; already approved → `requirements_locked`;
+  - `run_extraction`: an extracted item with `quote=None` is stored with `quote=None`, `quote_confirmed=False`;
   - `add_resume`: no vacancy; check order (short before long before duplicate before limit); duplicate returns
     existing; limit at `MAX_RESUMES_PER_SESSION`; text stored cleaned with sha256;
   - `delete_resume`: processing → `resume_processing`; not found;
@@ -495,8 +643,8 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
   `tests/integration/evaluation_runner_repository_test.py`.
 - Tests to write first (red):
   - unit (repo mocked, `evaluate_resume` patched): `start` twice → one task; worker stops on None; success saves
-    ratings and sets DONE with the client model; `EvaluationFailedError` sets FAILED with the message;
-    concurrency equals `LLM_MAX_CONCURRENCY` (count overlapping calls with an `asyncio.Event`); `cancel` resets a
+    ratings and sets DONE with the (evaluation) client model; `EvaluationFailedError` sets FAILED with the message;
+    concurrency equals `EVALUATION_LLM_MAX_CONCURRENCY` (count overlapping calls with an `asyncio.Event`); `cancel` resets a
     PROCESSING resume to PENDING; `is_running` true while running and false after; `wait` without a task returns.
   - integration (real Repository, FakeLlmClient): 3 resumes all reach DONE with stored ratings; a resume added
     while running is evaluated; one failing resume does not stop the others.
@@ -527,12 +675,15 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Files to touch: `api/app.py`, `api/dependencies.py`, `api/schemas.py`, `api/routes/__init__.py`,
   `api/routes/sessions.py`, `api/routes/extract.py`, `api/routes/vacancy.py`, unit tests for each.
 - Steps: SPEC §9.3 and §10 for `/extract`, `/sessions…`, `/vacancy`. Route unit tests build the app with
-  `create_app(SettingsFactory.build(), client=FakeLlmClient([]))`, replace dependencies through
+  `create_app(SettingsFactory.build(), extraction_client=FakeLlmClient([]), evaluation_client=FakeLlmClient([]))`,
+  replace dependencies through
   `app.dependency_overrides` with autospec mocks from `tests/unit/mocks.py`, and call it through
   `httpx.AsyncClient(transport=httpx.ASGITransport(app))` (lifespan not run).
 - Tests to write first (red):
   - lifespan (unit, `connect` and `Repository` patched): runs `delete_expired_sessions` and `reset_processing` on
-    startup; the hourly cleanup task is cancelled on shutdown;
+    startup; the hourly cleanup task is cancelled on shutdown; without injected clients it builds two
+    `OpenAiCompatibleClient`s from `settings.extraction_llm` and `settings.evaluation_llm` (patched constructor,
+    assert both profiles); the runner gets the evaluation client;
   - `get_active_session`: missing → 404; expired → deleted and 404; active → touched;
   - `/extract`: each extraction error → its status/code; short text → `text_too_short`; over-limit text returned
     with `char_count > max_chars`; nothing stored;
@@ -555,8 +706,9 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
     `RequirementOut` (false at exactly `allowed_chars(MAX_REQUIREMENT_CHARS, LENGTH_TOLERANCE_PERCENT)`, true one
     char over); duplicate resume → 200 vs 201; retry starts the runner; evaluation start requires approval;
     evaluation status counts; CSV content type, disposition and `utf-8-sig` BOM.
-  - integration (SPEC §13): real SQLite in `tmp_path`, FakeLlmClient with scripted extraction and rating
-    responses; the lifespan is entered manually with `app.router.lifespan_context(app)` (no extra dependency); flow vacancy → extract →
+  - integration (SPEC §13): real SQLite in `tmp_path`, two FakeLlmClients (`extraction_client` with scripted
+    extraction responses, `evaluation_client` with scripted rating responses; assert each received only its own
+    requests); the lifespan is entered manually with `app.router.lifespan_context(app)` (no extra dependency); flow vacancy → extract →
     edit → approve → 2 resumes (+1 duplicate) → evaluate → `runner.wait` → results ranking → CSV rows.
 - Acceptance criteria: every endpoint in SPEC §10 exists with the listed method, path and status.
 - Out of scope: UI.
@@ -580,7 +732,8 @@ Streamlit frontend, sample script, README. Branch `feat/resume-screening-prototy
   - unit with `httpx.MockTransport`: each method's method, path and body; response parsed into the UI models;
     non-2xx with the SPEC body → `ApiError(status, code, message)`; non-2xx without that body (e.g. FastAPI
     validation 422) → `ApiError` with code `http_error` and the raw text;
-  - integration: `ApiClient` over `fastapi.testclient.TestClient(create_app(..., client=FakeLlmClient(...)))`
+  - integration: `ApiClient` over `fastapi.testclient.TestClient(create_app(..., extraction_client=FakeLlmClient(...),
+    evaluation_client=FakeLlmClient(...)))`
     (TestClient is an `httpx.Client`): create session, put vacancy, extract requirements, upload a resume,
     error mapping for a 404.
 - Acceptance criteria: the UI package imports nothing from `api`, `services`, `storage`, `llm`, `domain`, `text`
@@ -607,7 +760,8 @@ Streamlit frontend, sample script, README. Branch `feat/resume-screening-prototy
 ### Session 3: Requirements view
 - Goal: `views/requirements.py` per SPEC §11.4.
 - Tests to write first (red): sections with included/limit; Not included section; badges; both flags; edit, add,
-  delete call the client; `category_full` error shown; Approve disabled with no included or a too-long text;
+  delete call the client; `category_full` error shown; Approve disabled with no included requirement and
+  enabled with an included too-long text (the warning is shown);
   approved view is read-only with the notice.
 - Commit: `feature(ui): add requirements view`
 - [ ] Done

@@ -51,6 +51,8 @@ Each item needs its own spec later.
 9. Rate-limit pause in the UI and a resumable queue (§8).
 10. A message when a resume exceeds the model's context window (§8).
 11. A separate list of not-analyzed candidates ordered by preliminary score (§7); depends on 1 and 3.
+12. Tune the per-task LLM values on real provider calls before the defense: `<T>_LLM_MAX_OUTPUT_TOKENS` (start
+    values in 3.1), the rate-limit waits and the reasoning effort; record the chosen values and why.
 
 Dropped: flags for results from mixed models (§9); recruiter-added masks (§6); a page limit for files (§4).
 
@@ -61,8 +63,9 @@ Dropped: flags for results from mixed models (§9); recruiter-added masks (§6);
   `ui/api_client.py`. It imports no backend module and has its own settings.
 - **Storage:** one SQLite file via `aiosqlite`, one shared connection opened in the FastAPI lifespan.
 - **LLM:** `LlmProviderClient` protocol with one adapter, `OpenAiCompatibleClient` (`openai` SDK, `AsyncOpenAI`
-  with a configurable `base_url`). Default provider Groq, model `openai/gpt-oss-120b`. Switching to Gemini is
-  env-only: `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, key and model.
+  with a configurable `base_url`). Two clients, one per task (extraction, evaluation), each with its own provider
+  settings (3.1). Default provider Groq, model `openai/gpt-oss-120b` for both. Switching a task to Gemini is
+  env-only: `<T>_LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, key and model.
 - **Single user, local.** No auth. The session id lives in the Streamlit URL query parameter `session`.
 
 Run commands (also in README):
@@ -74,7 +77,8 @@ uv run streamlit run src/llm_resume_screening/ui/app.py
 ### 2.1 Dependencies
 
 Runtime (`uv add`): `fastapi`, `uvicorn`, `python-multipart`, `pydantic-settings`, `aiosqlite`, `openai`, `pypdf`,
-`python-docx`, `streamlit`, `httpx`.
+`python-docx`, `streamlit`, `httpx`, `httpx2`. `httpx2` is the HTTP client the `openai` SDK is typed against and is
+used only for `OpenAiCompatibleClient` and its tests; `httpx` stays for the API test transport and the UI client.
 Dev (`uv add --dev`): `pytest-asyncio`, `polyfactory`.
 `pytest-asyncio` runs with `asyncio_mode = "auto"` in `[tool.pytest.ini_options]`. If a library has no type
 information, add a `[[tool.mypy.overrides]]` with `ignore_missing_imports = true` for that module only.
@@ -126,18 +130,26 @@ Every new package directory gets an empty `__init__.py`.
 `class Settings(BaseSettings)` with `model_config = SettingsConfigDict(env_file=".env", extra="ignore")`.
 `def get_settings() -> Settings` is `functools.cache`-wrapped.
 
+LLM settings are **per task**: one full set with the prefix `EXTRACTION_LLM_` (requirement extraction, 8.1) and
+one with `EVALUATION_LLM_` (resume evaluation, 8.4), so each task may use its own provider, key and model. Field
+names are the lower-cased env vars (e.g. `extraction_llm_model`).
+
+| Env var (`<T>` = `EXTRACTION` or `EVALUATION`) | Type | Default | Note |
+|---|---|---|---|
+| `<T>_LLM_BASE_URL` | str | `https://api.groq.com/openai/v1` | OpenAI-compatible endpoint |
+| `<T>_LLM_API_KEY` | SecretStr | required | provider key |
+| `<T>_LLM_MODEL` | str | `openai/gpt-oss-120b` | model id |
+| `<T>_LLM_REASONING_EFFORT` | Literal `low`/`medium`/`high` | `low` | passed as `reasoning_effort` |
+| `<T>_LLM_MAX_OUTPUT_TOKENS` | int ≥ 256 | `4096` extraction, `8192` evaluation | `max_completion_tokens`; start values, tune on real calls (1.2 item 12) |
+| `<T>_LLM_TIMEOUT_SECONDS` | float > 0 | `120` | per request |
+| `<T>_LLM_VALIDATION_RETRIES` | int ≥ 0 | `2` | extra attempts after an invalid response |
+| `<T>_LLM_RATE_LIMIT_MAX_WAITS` | int ≥ 0 | `3` | 429 waits per call before giving up |
+| `<T>_LLM_RATE_LIMIT_DEFAULT_WAIT_SECONDS` | float > 0 | `10` | wait when no `Retry-After` header |
+| `<T>_LLM_RATE_LIMIT_MAX_WAIT_SECONDS` | float > 0 | `10` | a longer `Retry-After` fails at once (7.1) |
+
 | Env var | Type | Default | Note |
 |---|---|---|---|
-| `LLM_BASE_URL` | str | `https://api.groq.com/openai/v1` | OpenAI-compatible endpoint |
-| `LLM_API_KEY` | SecretStr | required | provider key |
-| `LLM_MODEL` | str | `openai/gpt-oss-120b` | model id |
-| `LLM_REASONING_EFFORT` | Literal `low`/`medium`/`high` | `low` | passed as `reasoning_effort` |
-| `LLM_MAX_OUTPUT_TOKENS` | int ≥ 256 | `4096` | `max_completion_tokens` |
-| `LLM_TIMEOUT_SECONDS` | float > 0 | `120` | per request |
-| `LLM_MAX_CONCURRENCY` | int ≥ 1 | `2` | parallel resume evaluations |
-| `LLM_VALIDATION_RETRIES` | int ≥ 0 | `2` | extra attempts after an invalid response |
-| `LLM_RATE_LIMIT_MAX_WAITS` | int ≥ 0 | `5` | 429 waits per call before giving up |
-| `LLM_RATE_LIMIT_DEFAULT_WAIT_SECONDS` | float > 0 | `30` | wait when no `Retry-After` header |
+| `EVALUATION_LLM_MAX_CONCURRENCY` | int ≥ 1 | `2` | parallel resume evaluations |
 | `MAX_FILE_BYTES` | int > 0 | `5242880` | 5 MB, vacancy and resume files |
 | `MAX_TEXT_CHARS` | int > 0 | `10000` | vacancy and resume text |
 | `MIN_TEXT_CHARS` | int ≥ 1 | `50` | fewer non-whitespace chars = empty/scan |
@@ -149,6 +161,28 @@ Every new package directory gets an empty `__init__.py`.
 | `SESSION_TTL_HOURS` | float > 0 | `24` | sliding inactivity TTL |
 | `DATABASE_PATH` | Path | `data/app.db` | parent dir created on startup |
 
+The two sets are read through one frozen model, also in `config.py`:
+```python
+class LlmProfile(BaseModel):   # model_config = ConfigDict(frozen=True)
+    base_url: str
+    api_key: SecretStr
+    model: str
+    reasoning_effort: Literal["low", "medium", "high"]
+    max_output_tokens: int
+    timeout_seconds: float
+    validation_retries: int
+    rate_limit_max_waits: int
+    rate_limit_default_wait_seconds: float
+    rate_limit_max_wait_seconds: float
+
+# on Settings:
+@property
+def extraction_llm(self) -> LlmProfile    # built from the extraction_llm_* fields
+@property
+def evaluation_llm(self) -> LlmProfile    # built from the evaluation_llm_* fields
+```
+Validation stays on the `Settings` fields (the constraints in the table); `LlmProfile` adds none.
+
 ### 3.2 Frontend `UiSettings` (`ui/settings.py`)
 
 `class UiSettings(BaseSettings)`, same `model_config`. `API_BASE_URL: str = "http://localhost:8000"`,
@@ -156,7 +190,8 @@ Every new package directory gets an empty `__init__.py`.
 
 ### 3.3 Other files
 
-- `.env.example`: every variable from 3.1 and 3.2 with its default and a one-line note; `LLM_API_KEY=`.
+- `.env.example`: every variable from 3.1 and 3.2 with its default and a one-line note; both API keys empty
+  (`EXTRACTION_LLM_API_KEY=`, `EVALUATION_LLM_API_KEY=`).
 - No `.streamlit/config.toml`: Streamlit keeps its default upload cap, and the API enforces `MAX_FILE_BYTES`
   (413 `file_too_large`), so `.env` is the single place for the file size limit.
 - `.gitignore`: add `data/` and `samples/`.
@@ -351,22 +386,35 @@ class LlmProviderClient(Protocol):
     async def complete_json(self, request: LlmRequest) -> str: ...   # raw JSON text
 ```
 
-`OpenAiCompatibleClient(settings: Settings, http_client: httpx.AsyncClient | None = None)` builds
-`AsyncOpenAI(base_url=…, api_key=…, timeout=…, max_retries=0, http_client=http_client)` and calls
+`OpenAiCompatibleClient(profile: LlmProfile, http_client: httpx2.AsyncClient | None = None)` builds
+`AsyncOpenAI(base_url=…, api_key=…, timeout=…, max_retries=0, http_client=http_client)` from the profile and calls
 `chat.completions.create(model=…, messages=[{"role": "system", …}, {"role": "user", …}],
 response_format={"type": "json_schema", "json_schema": {"name": schema_name, "strict": True, "schema": schema}},
-reasoning_effort=…, max_completion_tokens=…)`. Returns `choices[0].message.content`.
-Error mapping: `openai.RateLimitError` → `LlmRateLimitError` with `retry_after_seconds` from the `retry-after`
-response header parsed as float (missing or not a number → None); other `openai.APIError` → `LlmProviderError`;
-empty or missing content → `LlmProviderError("empty response")`.
+reasoning_effort=…, max_completion_tokens=profile.max_output_tokens)`. `model` returns `profile.model`.
+Result handling, in this order:
+1. `openai.RateLimitError` → `LlmRateLimitError` with `retry_after_seconds` from the `retry-after` response header
+   parsed as float (missing or not a number → None); other `openai.APIError` → `LlmProviderError(str(error))`.
+2. No `choices` → `LlmProviderError("empty response")`.
+3. `choices[0].finish_reason == "length"` → `LlmProviderError("response was cut by the output token limit")`; any
+   other value except `"stop"` → `LlmProviderError(f"response did not finish normally: {finish_reason}")`. A
+   finish reason is never ignored: a cut response would only fail validation and waste the retries.
+4. Empty or missing content → `LlmProviderError("empty response")`; otherwise return the content.
 
 ```python
-async def call_with_rate_limit(client: LlmProviderClient, request: LlmRequest, settings: Settings,
-                               sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> str
+type Sleep = Callable[[float], Awaitable[None]]   # defined once, in llm/rate_limit.py
+
+async def call_with_rate_limit(client: LlmProviderClient, request: LlmRequest, profile: LlmProfile,
+                               sleep: Sleep = asyncio.sleep) -> str
 ```
-On `LlmRateLimitError` waits `retry_after_seconds or LLM_RATE_LIMIT_DEFAULT_WAIT_SECONDS` and calls again, at most
-`LLM_RATE_LIMIT_MAX_WAITS` times, then re-raises the last `LlmRateLimitError`. Other errors propagate. Waits do not
-count as validation attempts. Every caller passes `sleep` through so unit tests never sleep.
+On `LlmRateLimitError`:
+- `retry_after_seconds` greater than `profile.rate_limit_max_wait_seconds` → re-raise at once, no wait (e.g. a
+  daily quota with a `Retry-After` of minutes or hours);
+- after `profile.rate_limit_max_waits` waits → re-raise the last error;
+- otherwise wait `retry_after_seconds or profile.rate_limit_default_wait_seconds` and call again.
+
+Other errors propagate. Waits do not count as validation attempts. Every caller passes `sleep` through so unit tests
+never sleep. Each service uses its own profile and client: extraction `settings.extraction_llm`, evaluation
+`settings.evaluation_llm`; `attempts = 1 + profile.validation_retries`.
 
 ### 7.2 Schemas (`llm/schemas.py`)
 
@@ -407,6 +455,8 @@ class RatingItem(BaseModel): requirement_id: str; rating: Literal[0, 1, 2]; expl
 class RatingsResponse(BaseModel): ratings: list[RatingItem]
 ```
 "Structurally invalid" = `json.JSONDecodeError` or `pydantic.ValidationError` when parsing these models.
+Schema names sent as `LlmRequest.schema_name`: `"requirements"` (extraction), `"requirement_fixes"` (repair),
+`"ratings"` (evaluation), defined as constants next to the service that sends them.
 
 ### 7.3 Prompts (`llm/prompts.py`)
 
@@ -428,7 +478,8 @@ def build_evaluation_user(requirements: Sequence[tuple[str, Requirement]], resum
 class RepairPromptItem: llm_id: str; category: Category; text: str; quote: str; problems: Sequence[ExtractionProblem]
 ```
 `requirements` are `(llm_id, Requirement)` pairs in send order. Reasons are rendered in the enum declaration order,
-whatever order the caller gives them in. `problems` keys are `llm_id`s, rendered in the order of `requirements`.
+whatever order the caller gives them in. `problems` keys are `llm_id`s, rendered in the order of `requirements`;
+keys that are not in `requirements` are skipped, and an empty `problems` mapping is treated as `None`.
 
 `EXTRACTION_SYSTEM`:
 ```
@@ -498,12 +549,13 @@ requirements ordered by category CRITICAL, MUST_HAVE, NICE_TO_HAVE, then `positi
 ### 8.1 Requirement extraction (`services/requirements_extractor.py`)
 
 ```python
-class ExtractedRequirement(BaseModel, frozen): category: Category; text: str; quote: str; quote_confirmed: bool
+class ExtractedRequirement(BaseModel, frozen): category: Category; text: str; quote: str | None; quote_confirmed: bool
 class ExtractionFailedError(Exception)   # no structurally valid extraction within the attempts
 
 async def extract_requirements(client, vacancy_text: str, settings: Settings, sleep=asyncio.sleep) -> list[ExtractedRequirement]
 ```
-`attempts = 1 + LLM_VALIDATION_RETRIES`, shared by the extraction request and repair requests. `LlmError` propagates.
+Uses `settings.extraction_llm` (7.1). `attempts = 1 + validation_retries`, shared by the extraction request and
+repair requests. `LlmError` propagates.
 1. **Extraction:** send the extraction request until a structurally valid response arrives, each try consuming an
    attempt. None within the attempts → `ExtractionFailedError`. Zero items is a valid result (no minimum).
 2. **Classify** each item (text and quote are stripped first; an item may have several problems):
@@ -515,14 +567,15 @@ async def extract_requirements(client, vacancy_text: str, settings: Settings, sl
    in the request, the **first** fix with its id replaces the item's text and quote (category unchanged) and the item
    is classified again; items without a fix keep their problems. Duplicate and unknown ids are ignored.
 4. **After the attempts:** items whose text is empty are dropped. Every other item is kept as is, never cut:
-   `quote_confirmed = False` if a quote problem remains, else True. A text over `allowed(MAX_REQUIREMENT_CHARS)` stays and is
-   flagged by the API (`text_too_long`, 10) until the recruiter shortens it.
+   `quote_confirmed = False` if a quote problem remains, else True. A quote that is empty after stripping (e.g. `" "`)
+   is returned as `None` (still `quote_confirmed=False`). A text over `allowed(MAX_REQUIREMENT_CHARS)` stays and is
+   flagged by the API (`text_too_long`, 10) as a warning; it does not block approval (8.2).
 5. Returns items in LLM order. The caller (8.2) applies category limits.
 
 ### 8.2 Requirements service (`services/requirements_service.py`)
 
 ```python
-async def run_extraction(repo, client, session: Session, settings, sleep=asyncio.sleep) -> list[Requirement]
+async def run_extraction(repo, client, session: Session, settings, sleep=asyncio.sleep) -> list[Requirement]   # client = extraction client
 async def add_requirement(repo, session, category: Category, text: str, settings) -> Requirement
 async def update_requirement(repo, session, requirement_id: int, *, text: str | None, category: Category | None, included: bool | None, settings) -> Requirement
 async def delete_requirement(repo, session, requirement_id: int) -> None
@@ -538,8 +591,8 @@ async def approve_requirements(repo, session, settings) -> None
   counting the other included requirements (`category_full`). `source`, `quote` and `quote_confirmed` never change.
 - All mutations, extraction and approval require `requirements_approved == False` (`requirements_locked`).
   **Approval is final** for the session; changing requirements afterwards needs a new vacancy (deferred item 6).
-- `approve_requirements`: needs ≥1 included requirement (`no_included_requirements`) and every included requirement
-  within `allowed(MAX_REQUIREMENT_CHARS)` (`requirement_too_long`); sets approved.
+- `approve_requirements`: needs ≥1 included requirement (`no_included_requirements`); sets approved. A text over
+  `allowed(MAX_REQUIREMENT_CHARS)` (only possible from extraction) does not block approval; the UI shows a warning.
 
 ### 8.3 Resumes service (`services/resumes_service.py`)
 
@@ -564,7 +617,8 @@ async def evaluate_resume(client, requirements: Sequence[Requirement], resume_te
 ```
 `RatingDraft` is defined in 4.1; `repo.save_ratings` attaches the `resume_id`.
 
-Algorithm (`attempts = 1 + LLM_VALIDATION_RETRIES`, shared by full and partial requests):
+Uses `settings.evaluation_llm` (7.1). Algorithm (`attempts = 1 + validation_retries`, shared by full and partial
+requests):
 1. `pending` = all requirement ids; `accepted` = {}; `last_item` = {} (last item seen per id); `problems` = None.
 2. While attempts remain and `pending` is not empty: send a request for `pending` only (schema enum = their `R<n>`
    ids, user message with `problems`). Structurally invalid → consume the attempt, keep `pending` and `problems`,
@@ -577,13 +631,17 @@ Algorithm (`attempts = 1 + LLM_VALIDATION_RETRIES`, shared by full and partial r
    - rating 1/2 and `len(quote) > allowed(MAX_QUOTE_CHARS)` → `quote_too_long`
    - rating 1/2, quote not too long, and not `quote_exists(quote, resume_text)` → `quote_not_found`
    - no problems → accepted (rating 0: quote set to None).
-   Ids that are not accepted form the next `pending` and `problems`.
-3. After the loop, if any still-pending id has no `last_item`, or its `last_item` has `missing` or
-   `explanation_invalid` → raise `EvaluationFailedError("The model did not return a valid rating and explanation
-   for every requirement after retries.")`. No ratings of the resume are saved.
-4. Otherwise every remaining pending id has only quote problems: accept its `last_item` with
-   `evidence_confirmed=False`, quote as returned (None if missing). Nothing is ever cut.
-5. Items accepted in step 2 get `evidence_confirmed=True`; rating 0 is always True.
+   Ids that are not accepted form the next `pending` and `problems`. `last_item` is never cleared: an id missing
+   from a later response keeps the item from an earlier one.
+3. After the loop (attempts used up, whatever the last response was), for each still-pending id: if it has no
+   `last_item` (never rated), or its `last_item` explanation is empty → raise `EvaluationFailedError("The model did
+   not return a valid rating and explanation for every requirement after retries.")`. No ratings of the resume are
+   saved.
+4. Otherwise accept its `last_item` as is (nothing is ever cut): an explanation over
+   `allowed(MAX_EXPLANATION_CHARS)` is kept; `evidence_confirmed=False` if the `last_item` has a quote problem
+   (`quote_missing`, `quote_too_long`, `quote_not_found`), else True; the quote as returned, None if empty after
+   stripping.
+5. Items accepted in step 2 get `evidence_confirmed=True`; rating 0 is always True with quote None.
 
 `LlmRateLimitError` after all waits → `EvaluationFailedError("Rate limit reached. Try again later.")`;
 `LlmProviderError` → `EvaluationFailedError(f"Provider error: {message}")`.
@@ -592,14 +650,14 @@ Algorithm (`attempts = 1 + LLM_VALIDATION_RETRIES`, shared by full and partial r
 
 ```python
 class EvaluationRunner:
-    def __init__(self, repo, client: LlmProviderClient, settings: Settings, sleep=asyncio.sleep) -> None
+    def __init__(self, repo, client: LlmProviderClient, settings: Settings, sleep=asyncio.sleep) -> None  # evaluation client
     def start(self, session_id: str) -> None        # no-op if already running for the session
     def is_running(self, session_id: str) -> bool
     async def cancel(self, session_id: str) -> None # cancels and awaits the task
     async def wait(self, session_id: str) -> None   # test helper: awaits the task if any
 ```
 - `start` creates one `asyncio.Task` per session (kept in a dict, removed on completion). The task runs
-  `LLM_MAX_CONCURRENCY` workers in an `asyncio.TaskGroup`. Each worker loops: `repo.claim_next_pending(session_id)`
+  `EVALUATION_LLM_MAX_CONCURRENCY` workers in an `asyncio.TaskGroup`. Each worker loops: `repo.claim_next_pending(session_id)`
   (atomically sets the lowest-position PENDING resume to PROCESSING and returns it, or None → worker ends);
   `evaluate_resume` with the session's included requirements; on success `repo.save_ratings` + status DONE +
   `model=client.model`; on `EvaluationFailedError` status FAILED + `error=str(exc)`.
@@ -703,14 +761,16 @@ Base path `/api`. Errors: `AppError(status_code: int, code: str, message: str)`;
 `{"detail": {"code": code, "message": message}}`. FastAPI request-validation errors keep their default 422 format.
 Error codes from sections 6 and 8 map to statuses: 404 `session_not_found`, `requirement_not_found`,
 `resume_not_found`; 409 `vacancy_exists`, `no_vacancy`, `requirements_locked`, `requirements_not_approved`,
-`category_full`, `no_included_requirements`, `requirement_too_long`, `resume_limit_reached`, `resume_processing`,
+`category_full`, `no_included_requirements`, `resume_limit_reached`, `resume_processing`,
 `invalid_state`; 413 `file_too_large`; 415 `unsupported_format`; 422 `unreadable_file`, `text_too_short`,
 `text_too_long`, `invalid_requirement`; 502 `llm_failed` (ExtractionFailedError or LlmProviderError); 503
 `llm_rate_limited`.
 
-`create_app(settings: Settings | None = None, client: LlmProviderClient | None = None, now=...) -> FastAPI`.
-The lifespan opens the DB and builds `Repository`, `OpenAiCompatibleClient` (unless `client` is given) and
-`EvaluationRunner`, stored on `app.state`. `api/dependencies.py` exposes them and `get_active_session`.
+`create_app(settings: Settings | None = None, extraction_client: LlmProviderClient | None = None,
+evaluation_client: LlmProviderClient | None = None, now=...) -> FastAPI`.
+The lifespan opens the DB and builds `Repository`, the two clients (`OpenAiCompatibleClient(settings.extraction_llm)`
+and `OpenAiCompatibleClient(settings.evaluation_llm)`, each unless given) and `EvaluationRunner` (with the evaluation
+client), stored on `app.state`. `run_extraction` gets the extraction client. `api/dependencies.py` exposes them and `get_active_session`.
 
 | Method & path | Body | Response | Notes |
 |---|---|---|---|
@@ -770,10 +830,10 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
 
 - One section per category with "included / limit", then a "Not included" section.
 - Each requirement row: text, quote (or "manual"), badge `LLM` or `Manual`, ⚠ "Quote not found in vacancy"
-  when `quote_confirmed is False`, ⚠ "Text too long, shorten it before approval" when `text_too_long`. Before
+  when `quote_confirmed is False`, ⚠ "Text is longer than the limit, consider shortening it" when `text_too_long`. Before
   approval: an expander with text input, category select, Included checkbox, Save and Delete.
 - An "Add requirement" form (category, text).
-- "Approve requirements", disabled when no requirement is included or an included one has `text_too_long`. Its
+- "Approve requirements", disabled when no requirement is included (`text_too_long` does not disable it). Its
   caption: "Requirements cannot be changed after approval." When approved: the list is read-only with the notice
   "Approved. To change requirements, set a new vacancy."
 
@@ -812,12 +872,13 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
 - `FakeLlmClient` in `tests/shared/fake_llm.py`: constructed with a list of responses (`str` or `LlmError`
   instances), returns them in order, records every `LlmRequest`, `model` = `"fake-model"`. It is shared because
   both unit and integration tests need it; this is a deliberate exception to "tests/shared holds factories and
-  constants only".
+  constants only". The same exception covers `tests/shared/llm_responses.py` (builders of scripted extraction,
+  repair and ratings JSON) and the `sleep`/`sleeps` recording fixtures in `tests/conftest.py`.
 - Factories (polyfactory) in `tests/shared/factories/` for `Session`, `Requirement`, `Resume`, `Rating`,
   `RatingDraft`, `Settings` (with a dummy key), plus `pdf_bytes(text)` (minimal hand-written PDF with Helvetica,
   ASCII text) and `docx_bytes(paragraphs, table_cells)` (via python-docx into `BytesIO`).
 - No real network, clock or sleep in unit tests: `now` and `sleep` are injected; `OpenAiCompatibleClient` unit tests
-  use `httpx.MockTransport`.
+  patch the SDK with `mocker.patch.object`; its integration test uses `httpx2.MockTransport`.
 - Streamlit views: unit-tested with `streamlit.testing.v1.AppTest`, `ApiClient` methods patched with
   `mocker.patch.object`.
 - Integration tests (one real pair each, in `tests/integration/`):
@@ -825,13 +886,13 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
   `extraction_parsers_test.py` (extract_text ↔ pypdf/python-docx on factory bytes),
   `settings_env_file_test.py` (Settings/get_settings ↔ a real `.env` file in `tmp_path`),
   `settings_env_example_test.py` (Settings ↔ the repo's `.env.example`: its keys equal the upper-cased field names of
-  `Settings` (plus `UiSettings` from block `ui`), and loading it gives every field default, `LLM_API_KEY` empty),
+  `Settings` (plus `UiSettings` from block `ui`), and loading it gives every field default, both `<T>_LLM_API_KEY` empty),
   `extraction_cleaning_test.py` (extract_text ↔ clean_text on factory PDF/DOCX/TXT bytes),
   `cleaning_quotes_test.py` (clean_text ↔ quote_exists on noisy raw text),
   `rules_scoring_test.py` (scoring ↔ the real `CATEGORY_WEIGHTS`: score, group, counts, ranking),
-  `openai_client_sdk_test.py` (OpenAiCompatibleClient ↔ openai SDK over `httpx.MockTransport`: request body has
+  `openai_client_sdk_test.py` (OpenAiCompatibleClient ↔ openai SDK over `httpx2.MockTransport`: request body has
   `response_format`, `reasoning_effort`, `max_completion_tokens`; 429 with `retry-after: 7` → `retry_after_seconds
-  == 7.0`; 500 → `LlmProviderError`),
+  == 7.0`; 500 → `LlmProviderError`; `finish_reason: "length"` → `LlmProviderError` with the 7.1 message),
   `requirements_extractor_llm_test.py` (extract_requirements ↔ the real `llm` package: `call_with_rate_limit`,
   prompts, schemas and response models, with FakeLlmClient as the provider and a recording `sleep`),
   `resume_evaluator_llm_test.py` (evaluate_resume ↔ the same real `llm` package, FakeLlmClient and recording
