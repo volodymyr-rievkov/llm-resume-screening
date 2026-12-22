@@ -350,7 +350,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Acceptance criteria: attempts are shared between extraction and repair as SPEC §8.1 says; nothing is cut.
 - Out of scope: category limits and storage.
 - Commit: `feature(extraction): add requirement extraction with repair retries`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 6: Resume evaluation with partial retries
