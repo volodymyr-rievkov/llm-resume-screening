@@ -4,6 +4,7 @@ from pydantic import ValidationError
 from llm_resume_screening.domain.models import (
     Category,
     Group,
+    Rating,
     RatingDraft,
     RequirementSource,
     ResumeStatus,
@@ -24,7 +25,7 @@ from tests.shared.factories.domain import (
         (Category.MUST_HAVE, "must_have"),
         (Category.NICE_TO_HAVE, "nice_to_have"),
         (RequirementSource.LLM, "llm"),
-        (RequirementSource.RECRUITER, "recruiter"),
+        (RequirementSource.MANUAL, "manual"),
         (ResumeStatus.PENDING, "pending"),
         (ResumeStatus.PROCESSING, "processing"),
         (ResumeStatus.DONE, "done"),
@@ -86,3 +87,8 @@ def test_rating_factory_zero_has_no_quote():
 
     assert rating.quote is None
     assert rating.evidence_confirmed is True
+
+
+def test_rating_extends_rating_draft():
+    assert issubclass(Rating, RatingDraft)
+    assert set(Rating.model_fields) == set(RatingDraft.model_fields) | {"resume_id"}

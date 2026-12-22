@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from llm_resume_screening.config import get_settings
+from llm_resume_screening.config import Settings, get_settings
 
-SETTINGS_ENV_VARS = ("LLM_API_KEY", "LLM_MODEL", "LLM_MAX_CONCURRENCY")
+SETTINGS_ENV_VARS = tuple(name.upper() for name in Settings.model_fields)
 
 
 @pytest.fixture
@@ -17,3 +17,8 @@ def env_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     get_settings.cache_clear()
     yield tmp_path
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def env_example_path() -> Path:
+    return Path(__file__).resolve().parents[2] / ".env.example"

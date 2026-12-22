@@ -233,7 +233,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
   (the keys test only moved).
 - Out of scope: category limits and weights in `.env`; the UI upload hint text (block `ui`).
 - Commit: `refactor(domain): apply core review follow-ups`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ## llm

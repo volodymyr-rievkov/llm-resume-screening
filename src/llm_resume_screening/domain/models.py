@@ -15,7 +15,7 @@ class Category(StrEnum):
 
 class RequirementSource(StrEnum):
     LLM = "llm"
-    RECRUITER = "recruiter"
+    MANUAL = "manual"
 
 
 class ResumeStatus(StrEnum):
@@ -52,7 +52,7 @@ class Requirement(FrozenModel):
     quote: str | None
     quote_confirmed: bool | None
     source: RequirementSource
-    included: bool
+    included: bool  # counted in limits and evaluated; see SPEC §4.1
 
 
 class Resume(FrozenModel):
@@ -68,18 +68,13 @@ class Resume(FrozenModel):
     created_at: datetime
 
 
-class Rating(FrozenModel):
-    resume_id: int
-    requirement_id: int
-    rating: Literal[0, 1, 2]
-    explanation: str
-    quote: str | None
-    evidence_confirmed: bool
-
-
 class RatingDraft(FrozenModel):
     requirement_id: int
     rating: Literal[0, 1, 2]
     explanation: str
     quote: str | None
     evidence_confirmed: bool
+
+
+class Rating(RatingDraft):
+    resume_id: int

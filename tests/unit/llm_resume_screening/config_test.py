@@ -84,10 +84,3 @@ def test_settings_factory_builds_valid_settings():
 
 def test_get_settings_is_cached(api_key_env, clear_settings_cache):
     assert get_settings() is get_settings()
-
-
-def test_env_example_keys_match_settings_fields():
-    lines = Path(".env.example").read_text(encoding="utf-8").splitlines()
-    keys = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
-
-    assert keys == {name.upper() for name in Settings.model_fields}
