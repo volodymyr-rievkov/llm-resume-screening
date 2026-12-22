@@ -412,7 +412,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
   100%; no `src/` change; every new test exercises two real components.
 - Out of scope: changing the CI workflow or thresholds; integration tests for the backend block.
 - Commit: `test(integration): add llm block pair tests`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ## backend
