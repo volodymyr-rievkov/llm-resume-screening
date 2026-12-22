@@ -298,7 +298,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Acceptance criteria: no real network; SDK API differences from the SPEC are reported, not worked around.
 - Out of scope: retries on 429 (Session 2).
 - Commit: `feature(llm): add openai-compatible llm client`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 4: Schemas and prompts
