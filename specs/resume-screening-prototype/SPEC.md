@@ -145,6 +145,7 @@ Every new package directory gets an empty `__init__.py`.
 | `MAX_REQUIREMENT_CHARS` | int ≥ 10 | `100` | requirement text |
 | `MAX_QUOTE_CHARS` | int ≥ 10 | `150` | vacancy and resume quotes |
 | `MAX_EXPLANATION_CHARS` | int ≥ 10 | `200` | rating explanation |
+| `LENGTH_TOLERANCE_PERCENT` | int 0..50 | `5` | extra % over the three limits above that checks accept (4.2) |
 | `SESSION_TTL_HOURS` | float > 0 | `24` | sliding inactivity TTL |
 | `DATABASE_PATH` | Path | `data/app.db` | parent dir created on startup |
 
@@ -225,6 +226,15 @@ CATEGORY_LIMITS: Final[Mapping[Category, int]] = {CRITICAL: 5, MUST_HAVE: 10, NI
 CATEGORY_WEIGHTS: Final[Mapping[Category, float]] = {CRITICAL: 0.50, MUST_HAVE: 0.35, NICE_TO_HAVE: 0.15}
 ```
 Limits apply to **included** requirements only.
+
+```python
+def allowed_chars(limit: int, tolerance_percent: int) -> int:   # limit * (100 + tolerance_percent) // 100
+```
+Length tolerance: every length check of requirement text, quote and explanation (8.1, 8.2, 8.4, 10) accepts
+`len(x) <= allowed_chars(MAX_<X>_CHARS, LENGTH_TOLERANCE_PERCENT)`, written **`allowed(MAX_<X>_CHARS)`** below
+(defaults: 100 → 105, 150 → 157, 200 → 210). Prompts and reason texts (7.3) always name the base limit. The
+tolerance never applies to `MAX_TEXT_CHARS`, `MIN_TEXT_CHARS`, file sizes or quote matching (`quote_exists` stays
+exact).
 
 ### 4.3 Scoring (`domain/scoring.py`)
 
@@ -400,7 +410,25 @@ class RatingsResponse(BaseModel): ratings: list[RatingItem]
 
 ### 7.3 Prompts (`llm/prompts.py`)
 
-Exact texts; `{…}` are `str.format` fields filled from settings.
+Exact texts; `{…}` are `str.format` fields filled from settings (base limits, never `allowed(...)`).
+
+Problem kinds and builders (prompts own every text sent to the LLM; services pass kinds, not texts):
+```python
+class ExtractionProblem(StrEnum): TEXT_INVALID = "text_invalid"; QUOTE_TOO_LONG = "quote_too_long"; QUOTE_NOT_FOUND = "quote_not_found"
+class EvaluationProblem(StrEnum): MISSING = "missing"; EXPLANATION_INVALID = "explanation_invalid"; QUOTE_MISSING = "quote_missing"; QUOTE_TOO_LONG = "quote_too_long"; QUOTE_NOT_FOUND = "quote_not_found"
+
+def build_extraction_system(settings: Settings) -> str
+def build_extraction_user(vacancy_text: str) -> str
+def build_repair_user(items: Sequence[RepairPromptItem], vacancy_text: str, settings: Settings) -> str
+def build_evaluation_system(settings: Settings) -> str
+def build_evaluation_user(requirements: Sequence[tuple[str, Requirement]], resume_text: str, settings: Settings,
+                          problems: Mapping[str, Sequence[EvaluationProblem]] | None = None) -> str
+
+@dataclass(frozen=True, slots=True)
+class RepairPromptItem: llm_id: str; category: Category; text: str; quote: str; problems: Sequence[ExtractionProblem]
+```
+`requirements` are `(llm_id, Requirement)` pairs in send order. Reasons are rendered in the enum declaration order,
+whatever order the caller gives them in. `problems` keys are `llm_id`s, rendered in the order of `requirements`.
 
 `EXTRACTION_SYSTEM`:
 ```
@@ -420,7 +448,7 @@ For each requirement:
 ```
 User message: `"<vacancy>\n" + vacancy_text + "\n</vacancy>"`.
 
-Repair request (`build_repair_user(items, vacancy_text)`): system is `EXTRACTION_SYSTEM`; user message:
+Repair request (`build_repair_user(items, vacancy_text, settings)`): system is `EXTRACTION_SYSTEM`; user message:
 ```
 Some requirements you extracted are invalid. Fix only these. Keep each category and meaning.
 Problems:
@@ -446,7 +474,7 @@ Judge only what the resume states. Do not assume skills it does not mention.
 For ratings 1 and 2, quote is the shortest exact substring of the resume that supports the rating, copied character for character in its original language, at most {max_quote_chars} characters. For rating 0, quote is null.
 explanation: in English, at most {max_explanation_chars} characters, why you gave this rating.
 ```
-User message (`build_evaluation_user(requirements, resume_text, problems=None)`):
+User message (`build_evaluation_user(requirements, resume_text, settings, problems=None)`):
 ```
 Requirements:
 <JSON array of {"id": "R<n>", "category": "<category>", "text": "<text>"}, json.dumps(ensure_ascii=False, indent=2)>
@@ -455,7 +483,7 @@ Requirements:
 <resume_text>
 </resume>
 ```
-With `problems` (mapping id → list of reason texts), insert before `Requirements:` the line
+With `problems` (mapping id → problem kinds, rendered as the reason texts below), insert before `Requirements:` the line
 `Your previous answer was invalid for these requirements: ` + `"; ".join(f"{id}: {', '.join(reasons)}")` + `.` and a
 blank line. Reason texts: missing → `no rating given`; quote_missing → `quote is required for ratings 1 and 2`;
 quote_too_long → `quote is longer than {max_quote_chars} characters`; quote_not_found → `quote is not an exact
@@ -479,14 +507,15 @@ async def extract_requirements(client, vacancy_text: str, settings: Settings, sl
 1. **Extraction:** send the extraction request until a structurally valid response arrives, each try consuming an
    attempt. None within the attempts → `ExtractionFailedError`. Zero items is a valid result (no minimum).
 2. **Classify** each item (text and quote are stripped first; an item may have several problems):
-   `text_invalid` (text empty or `len > MAX_REQUIREMENT_CHARS`), `quote_too_long` (`len > MAX_QUOTE_CHARS`),
+   `text_invalid` (text empty or `len > allowed(MAX_REQUIREMENT_CHARS)`), `quote_too_long`
+   (`len > allowed(MAX_QUOTE_CHARS)`),
    `quote_not_found` (not `quote_exists(quote, vacancy_text)`; checked only when the quote is not too long).
 3. **Repair:** while attempts remain and some items have problems, send one repair request (7.3) for those items
    only. A structurally invalid repair response consumes the attempt and changes nothing. Otherwise, for each item
    in the request, the **first** fix with its id replaces the item's text and quote (category unchanged) and the item
    is classified again; items without a fix keep their problems. Duplicate and unknown ids are ignored.
 4. **After the attempts:** items whose text is empty are dropped. Every other item is kept as is, never cut:
-   `quote_confirmed = False` if a quote problem remains, else True. A text over `MAX_REQUIREMENT_CHARS` stays and is
+   `quote_confirmed = False` if a quote problem remains, else True. A text over `allowed(MAX_REQUIREMENT_CHARS)` stays and is
    flagged by the API (`text_too_long`, 10) until the recruiter shortens it.
 5. Returns items in LLM order. The caller (8.2) applies category limits.
 
@@ -502,7 +531,7 @@ async def approve_requirements(repo, session, settings) -> None
 - `run_extraction`: requires a vacancy (`no_vacancy`) and not-approved requirements (`requirements_locked`). Deletes all
   existing requirements of the session, calls 8.1, stores items in returned order with `source=LLM`. Per category,
   the first `CATEGORY_LIMITS[c]` items get `included=True`, the rest `included=False`.
-- `add_requirement`: text stripped, 1..`MAX_REQUIREMENT_CHARS` chars (else 422 `invalid_requirement`); category
+- `add_requirement`: text stripped, 1..`allowed(MAX_REQUIREMENT_CHARS)` chars (else 422 `invalid_requirement`); category
   must have room (`category_full`); stored with `source=MANUAL`, `quote=None`, `quote_confirmed=None`,
   `included=True`.
 - `update_requirement`: same text rule for a new text; the resulting (category, included) must fit the limit,
@@ -510,7 +539,7 @@ async def approve_requirements(repo, session, settings) -> None
 - All mutations, extraction and approval require `requirements_approved == False` (`requirements_locked`).
   **Approval is final** for the session; changing requirements afterwards needs a new vacancy (deferred item 6).
 - `approve_requirements`: needs ≥1 included requirement (`no_included_requirements`) and every included requirement
-  within `MAX_REQUIREMENT_CHARS` (`requirement_too_long`); sets approved.
+  within `allowed(MAX_REQUIREMENT_CHARS)` (`requirement_too_long`); sets approved.
 
 ### 8.3 Resumes service (`services/resumes_service.py`)
 
@@ -543,9 +572,9 @@ Algorithm (`attempts = 1 + LLM_VALIDATION_RETRIES`, shared by full and partial r
    ids are ignored), store it in `last_item`, and collect every problem that applies (explanation and quote are
    stripped first):
    - no item → `missing` (no other checks)
-   - explanation empty or `len > MAX_EXPLANATION_CHARS` → `explanation_invalid`
+   - explanation empty or `len > allowed(MAX_EXPLANATION_CHARS)` → `explanation_invalid`
    - rating 1/2 and quote None or empty → `quote_missing`
-   - rating 1/2 and `len(quote) > MAX_QUOTE_CHARS` → `quote_too_long`
+   - rating 1/2 and `len(quote) > allowed(MAX_QUOTE_CHARS)` → `quote_too_long`
    - rating 1/2, quote not too long, and not `quote_exists(quote, resume_text)` → `quote_not_found`
    - no problems → accepted (rating 0: quote set to None).
    Ids that are not accepted form the next `pending` and `problems`.
@@ -708,7 +737,7 @@ The lifespan opens the DB and builds `Repository`, `OpenAiCompatibleClient` (unl
 | GET `/sessions/{id}/results.csv` | – | `text/csv`, `Content-Disposition: attachment; filename="results.csv"` | |
 
 `RequirementOut` = `Requirement` without `session_id`, plus `text_too_long: bool` (`len(text) >
-MAX_REQUIREMENT_CHARS`, computed at read time). `RequirementsOut = {items: [RequirementOut], limits:
+allowed(MAX_REQUIREMENT_CHARS)`, computed at read time). `RequirementsOut = {items: [RequirementOut], limits:
 {category: int}, approved: bool}`. `ResumeOut = {id, filename, char_count, status, error}`. All in `api/schemas.py`.
 
 ## 11. Frontend (Streamlit)
@@ -803,6 +832,10 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
   `openai_client_sdk_test.py` (OpenAiCompatibleClient ↔ openai SDK over `httpx.MockTransport`: request body has
   `response_format`, `reasoning_effort`, `max_completion_tokens`; 429 with `retry-after: 7` → `retry_after_seconds
   == 7.0`; 500 → `LlmProviderError`),
+  `requirements_extractor_llm_test.py` (extract_requirements ↔ the real `llm` package: `call_with_rate_limit`,
+  prompts, schemas and response models, with FakeLlmClient as the provider and a recording `sleep`),
+  `resume_evaluator_llm_test.py` (evaluate_resume ↔ the same real `llm` package, FakeLlmClient and recording
+  `sleep`; includes the length tolerance at its boundaries),
   `evaluation_runner_repository_test.py` (runner ↔ Repository with FakeLlmClient),
   `api_services_test.py` (routes ↔ services through `httpx.AsyncClient(transport=ASGITransport(app))`, real SQLite,
   FakeLlmClient: full flow vacancy → extract → approve → upload → evaluate → results → CSV),

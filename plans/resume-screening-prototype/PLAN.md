@@ -240,7 +240,29 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 
 LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-screening-prototype-llm`.
 
-### Session 1: Client protocol, fake client and rate-limit wrapper
+### Session 1: Length tolerance setting and rule
+- Goal: `LENGTH_TOLERANCE_PERCENT` setting and `allowed_chars` (SPEC §3.1, §4.2).
+- Files to touch: `src/llm_resume_screening/config.py`, `src/llm_resume_screening/domain/rules.py`,
+  `.env.example`, `tests/unit/llm_resume_screening/config_test.py`,
+  `tests/unit/llm_resume_screening/domain/rules_test.py`, `tests/shared/factories/` (only if `SettingsFactory`
+  needs the field pinned; prefer the default).
+- Steps: add `length_tolerance_percent: int = Field(5, ge=0, le=50)` after `max_explanation_chars`; add
+  `allowed_chars(limit, tolerance_percent)` to `rules.py` with integer math (`limit * (100 + tolerance_percent) //
+  100`), no float; add `LENGTH_TOLERANCE_PERCENT=5` with a one-line comment to `.env.example` after
+  `MAX_EXPLANATION_CHARS`. Update the module docstring of `rules.py` only if it no longer describes the module.
+- Tests to write first (red):
+  - settings: default 5; `-1` and `51` → `ValidationError`; `0` and `50` accepted (extend the existing
+    parametrized boundary tests, don't duplicate them);
+  - `allowed_chars` parametrized: `(100, 5) → 105`, `(150, 5) → 157`, `(200, 5) → 210`, `(150, 0) → 150`,
+    `(10, 50) → 15`, `(19, 5) → 19` (rounds down);
+  - the existing `settings_env_example_test.py` stays green with the new key (run it; no edit expected).
+- Acceptance criteria: `.env.example` and SPEC §3.1 list the same fields; unit coverage 100%.
+- Out of scope: using the rule (Sessions 5, 6 and backend Session 3, 7).
+- Commit: `feature(config): add length tolerance setting and rule`
+- [ ] Done
+- [ ] Approved
+
+### Session 2: Client protocol, fake client and rate-limit wrapper
 - Goal: `LlmRequest`, errors, `LlmProviderClient`, `FakeLlmClient`, `call_with_rate_limit`.
 - Files to touch: `src/llm_resume_screening/llm/__init__.py`, `llm/client.py`, `llm/rate_limit.py`,
   `tests/shared/fake_llm.py`, `tests/unit/llm_resume_screening/llm/rate_limit_test.py`,
@@ -259,7 +281,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - [ ] Done
 - [ ] Approved
 
-### Session 2: OpenAI-compatible client
+### Session 3: OpenAI-compatible client
 - Goal: `OpenAiCompatibleClient` with error mapping.
 - Files to touch: `src/llm_resume_screening/llm/openai_client.py`,
   `tests/unit/llm_resume_screening/llm/openai_client_test.py`, `tests/integration/openai_client_sdk_test.py`.
@@ -274,33 +296,36 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
     `reasoning_effort`, `max_completion_tokens`, the model and both messages; 429 → `LlmRateLimitError(7.0)`;
     500 → `LlmProviderError`; the SDK makes exactly one HTTP call (`max_retries=0`).
 - Acceptance criteria: no real network; SDK API differences from the SPEC are reported, not worked around.
-- Out of scope: retries on 429 (Session 1).
+- Out of scope: retries on 429 (Session 2).
 - Commit: `feature(llm): add openai-compatible llm client`
 - [ ] Done
 - [ ] Approved
 
-### Session 3: Schemas and prompts
-- Goal: JSON schemas, response models, prompt texts and builders.
+### Session 4: Schemas and prompts
+- Goal: JSON schemas, response models, problem kinds, prompt texts and builders.
 - Files to touch: `src/llm_resume_screening/llm/schemas.py`, `llm/prompts.py`,
   `tests/unit/llm_resume_screening/llm/schemas_test.py`, `tests/unit/llm_resume_screening/llm/prompts_test.py`.
-- Steps: implement SPEC §7.2 and §7.3 verbatim. Builders: `build_extraction_system(settings)`,
-  `build_extraction_user(vacancy_text)`, `build_repair_user(items, vacancy_text, settings)`,
-  `build_evaluation_system(settings)`, `build_evaluation_user(requirements, resume_text, problems=None)`, where
-  `requirements` is a sequence of `(llm_id, Requirement)` pairs, `items` a sequence of
-  `(llm_id, category, text, quote, reasons)` and reasons are the final reason texts.
+- Steps: implement SPEC §7.2 and §7.3 verbatim, including `ExtractionProblem`, `EvaluationProblem`,
+  `RepairPromptItem` and the five builders with the exact signatures in SPEC §7.3. Builders take problem kinds and
+  render the reason texts themselves.
 - Tests to write first (red):
   - each schema equals the SPEC dict exactly; enum lists contain the given ids in order; every object has
     `additionalProperties: false` and all properties required (walk the dict);
   - response models: valid JSON parses; extra field, wrong enum, `rating: 3`, missing field → `ValidationError`;
   - prompts: system texts contain the configured limits; user messages match the SPEC layout exactly (snapshot
-    strings in the test); `problems=None` vs given; non-ASCII text kept (`ensure_ascii=False`); every reason text.
+    strings in the test); `problems=None` vs given; non-ASCII text kept (`ensure_ascii=False`); every problem kind
+    renders its reason text (parametrized over both enums);
+  - reason texts and system prompts name the **base** limit, not `allowed_chars(...)` (e.g. with
+    `MAX_QUOTE_CHARS=150` the text says `150`, never `157`);
+  - reasons given out of order are rendered in enum declaration order; `problems` keys rendered in `requirements`
+    order.
 - Acceptance criteria: prompt texts identical to SPEC §7.3.
 - Out of scope: validation loops.
 - Commit: `feature(llm): add llm schemas and prompts`
 - [ ] Done
 - [ ] Approved
 
-### Session 4: Requirement extraction with repair
+### Session 5: Requirement extraction with repair
 - Goal: `extract_requirements` per SPEC §8.1.
 - Files to touch: `src/llm_resume_screening/services/__init__.py`, `services/requirements_extractor.py`,
   `tests/unit/llm_resume_screening/services/requirements_extractor_test.py`.
@@ -314,6 +339,9 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
     fix valid → confirmed; still bad after all attempts → `quote_confirmed=False`, quote kept;
   - quote too long → reason `quote_too_long`, `quote_not_found` not reported for it;
   - text too long, never fixed → kept uncut; empty text never fixed → item dropped;
+  - length tolerance boundaries (default 5%): text of exactly `allowed_chars(MAX_REQUIREMENT_CHARS, 5)` chars and
+    a quote of exactly `allowed_chars(MAX_QUOTE_CHARS, 5)` chars accepted with no repair; one char more →
+    `text_invalid` / `quote_too_long`; with `LENGTH_TOLERANCE_PERCENT=0` the base limit is the boundary;
   - several problems on one item → all reasons in the request;
   - invalid repair response consumes an attempt and changes nothing;
   - duplicate and unknown ids in fixes ignored; item without a fix keeps its problems;
@@ -325,7 +353,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - [ ] Done
 - [ ] Approved
 
-### Session 5: Resume evaluation with partial retries
+### Session 6: Resume evaluation with partial retries
 - Goal: `evaluate_resume` per SPEC §8.4.
 - Files to touch: `src/llm_resume_screening/services/resume_evaluator.py`,
   `tests/unit/llm_resume_screening/services/resume_evaluator_test.py`.
@@ -341,11 +369,49 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
   - structurally invalid every attempt → `EvaluationFailedError`;
   - rating 0 with a non-null quote → quote set to None;
   - duplicate ids → first wins; unknown ids ignored;
-  - explanation exactly `MAX_EXPLANATION_CHARS` accepted, one more rejected (boundary); same for quote;
+  - explanation of exactly `allowed_chars(MAX_EXPLANATION_CHARS, LENGTH_TOLERANCE_PERCENT)` chars accepted, one
+    more rejected (boundary); same for the quote with `MAX_QUOTE_CHARS`; a length between the base limit and the
+    allowed one is accepted with `evidence_confirmed=True`; with `LENGTH_TOLERANCE_PERCENT=0` the base limit is
+    the boundary;
   - `LlmRateLimitError` after waits and `LlmProviderError` → `EvaluationFailedError` with the SPEC messages.
 - Acceptance criteria: no text is cut; attempts shared between full and partial requests.
 - Out of scope: storage and runner.
 - Commit: `feature(evaluation): add resume evaluation with partial retries`
+- [ ] Done
+- [ ] Approved
+
+### Session 7: Integration pair tests for the llm block
+- Goal: keep integration-only coverage of `src` (CI `INTEGRATION_THRESHOLD`, 95% with branches) with real
+  two-component tests from SPEC §13. Apart from `openai_client_sdk_test.py` (Session 3), the integration run does
+  not cover `rate_limit.py`,
+  `prompts.py`, `schemas.py`, `requirements_extractor.py`, `resume_evaluator.py` or the function body of
+  `allowed_chars`.
+- Files to touch: `tests/integration/requirements_extractor_llm_test.py`,
+  `tests/integration/resume_evaluator_llm_test.py`, `tests/integration/conftest.py` (only if a fixture is shared).
+  No `src/` changes: if a test reveals a defect, stop and report.
+- Steps: each test calls the service with the real `llm` package (prompts, schemas, response models,
+  `call_with_rate_limit`), the real `quote_exists` and `allowed_chars`, `FakeLlmClient` as the provider and a
+  recording async `sleep`. Data from factories (`SettingsFactory`, `RequirementFactory`). Assert on the returned
+  values **and** on the `LlmRequest`s recorded by `FakeLlmClient` (system text, user text, `schema_name`, schema
+  enum). No network, no real sleep.
+- Tests to write (these test already-written code, so "red" means: run once with the assertion deliberately
+  inverted or before the test body exists, and record that it fails; say how in the report):
+  - `requirements_extractor_llm_test.py`: a happy extraction with Cyrillic vacancy text and quotes → items
+    confirmed, the request's system text equals `build_extraction_system(settings)` and its schema is the
+    extraction schema; a quote-not-found item → a repair request whose schema enum is exactly that item's `R<n>`
+    and whose user text names the reason, then a valid fix → confirmed; a 429 (`LlmRateLimitError(3.0)`) then a
+    valid response → `sleep` recorded `[3.0]` and the result is valid; invalid JSON on every attempt →
+    `ExtractionFailedError`; text and quote at the tolerance boundary (exactly allowed → accepted, one more →
+    repair requested, the reason text naming the base limit).
+  - `resume_evaluator_llm_test.py`: requirements from three categories in mixed positions → the request lists them
+    as `R1..Rn` by category then position and drafts map back to the requirement ids; a missing rating then a fix
+    → second request covers only that id with the `no rating given` reason; a quote never found → accepted with
+    `evidence_confirmed=False`; explanation at the tolerance boundary (exactly allowed → accepted, one more →
+    retried); rate limit after all waits and provider error → `EvaluationFailedError` with the SPEC messages.
+- Acceptance criteria: `uv run pytest -m integration --cov=src --cov-branch` shows ≥95% total; unit coverage stays
+  100%; no `src/` change; every new test exercises two real components.
+- Out of scope: changing the CI workflow or thresholds; integration tests for the backend block.
+- Commit: `test(integration): add llm block pair tests`
 - [ ] Done
 - [ ] Approved
 
@@ -402,13 +468,15 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Tests to write first (red), repository mocked:
   - `run_extraction`: no vacancy; locked; category limits mark overflow `included=False` per category in LLM order;
     `source=LLM`;
-  - `add_requirement`: text stripped; empty and `MAX_REQUIREMENT_CHARS + 1` → `invalid_requirement`; exactly the
-    limit accepted; category full; locked;
+  - `add_requirement`: text stripped; empty and `allowed_chars(MAX_REQUIREMENT_CHARS, LENGTH_TOLERANCE_PERCENT) + 1`
+    → `invalid_requirement`; exactly the allowed length accepted; a length between the base limit and the allowed
+    one accepted; category full; locked;
   - `update_requirement`: not found; moving into a full category; including into a full category; excluding is
     always allowed; source/quote unchanged; locked;
   - `delete_requirement`: not found; locked;
-  - `approve_requirements`: no included; an included text too long → `requirement_too_long`; excluded long text
-    does not block; already approved → `requirements_locked`;
+  - `approve_requirements`: no included; an included text over the allowed length → `requirement_too_long`; an
+    included text between the base limit and the allowed one does not block; excluded long text does not block;
+    already approved → `requirements_locked`;
   - `add_resume`: no vacancy; check order (short before long before duplicate before limit); duplicate returns
     existing; limit at `MAX_RESUMES_PER_SESSION`; text stored cleaned with sha256;
   - `delete_resume`: processing → `resume_processing`; not found;
@@ -484,7 +552,8 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Tests to write first (red):
   - unit per route: success status and body; each service `AppError` passes through; `ExtractionFailedError` and
     `LlmProviderError` → 502 `llm_failed`; `LlmRateLimitError` → 503 `llm_rate_limited`; `text_too_long` flag in
-    `RequirementOut`; duplicate resume → 200 vs 201; retry starts the runner; evaluation start requires approval;
+    `RequirementOut` (false at exactly `allowed_chars(MAX_REQUIREMENT_CHARS, LENGTH_TOLERANCE_PERCENT)`, true one
+    char over); duplicate resume → 200 vs 201; retry starts the runner; evaluation start requires approval;
     evaluation status counts; CSV content type, disposition and `utf-8-sig` BOM.
   - integration (SPEC §13): real SQLite in `tmp_path`, FakeLlmClient with scripted extraction and rating
     responses; the lifespan is entered manually with `app.router.lifespan_context(app)` (no extra dependency); flow vacancy → extract →
