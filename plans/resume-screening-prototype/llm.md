@@ -346,7 +346,7 @@ when a requirement changed, update the test to the new rule and name it in the r
 - Out of scope: fuzzy matching, soft hyphen (U+00AD), line-break hyphenation.
 - Commit: `fix(quotes): treat dash variants as a hyphen when matching quotes`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 12: Provider retries and the rate-limit message
 - Goal: SPEC §3.1 (retry settings, timeout 30 s), §7.1 (`LlmTransientError`, error mapping, rate-limit message,
@@ -424,7 +424,7 @@ when a requirement changed, update the test to the new rule and name it in the r
 - Out of scope: the runner rule and the `Retry-After` response header (backend block, SPEC §8.5, §10).
 - Commit: `feature(llm): retry transient errors and show the rate-limit wait`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 13: Extraction prompt grouped by category
 - Goal: SPEC §7.2 (`requirements_schema` grouped by category, items `quote` → `text`; `repair_schema` order),
@@ -465,7 +465,7 @@ when a requirement changed, update the test to the new rule and name it in the r
 - Out of scope: evaluation prompt and schema (Session 14); applying limits (backend 8.2).
 - Commit: `feature(extraction): group extracted requirements by category with limits in the prompt`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 14: Evaluation prompt with evidence first
 - Goal: SPEC §7.2 (`ratings_schema` order `requirement_id`, `quote`, `explanation`, `rating`; `RatingItem` order),
@@ -492,4 +492,4 @@ when a requirement changed, update the test to the new rule and name it in the r
 - Out of scope: the evaluator algorithm (unchanged).
 - Commit: `feature(evaluation): ask for the quote and explanation before the rating`
 - [x] Done
-- [ ] Approved
+- [x] Approved
