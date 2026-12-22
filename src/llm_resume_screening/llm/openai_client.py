@@ -1,13 +1,13 @@
 """OpenAI-compatible provider adapter; see specs/resume-screening-prototype/SPEC.md section 7.1."""
 
 import httpx2
-from openai import APIError, AsyncOpenAI, RateLimitError
+from openai import APIConnectionError, APIError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 from openai.types.chat import ChatCompletion, ChatCompletionSystemMessageParam, ChatCompletionUserMessageParam
 from openai.types.shared_params import ResponseFormatJSONSchema
 from openai.types.shared_params.response_format_json_schema import JSONSchema
 
 from llm_resume_screening.config import LlmProfile
-from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmRequest
+from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmRequest, LlmTransientError
 
 EMPTY_RESPONSE = "empty response"
 CUT_RESPONSE = "response was cut by the output token limit"
@@ -66,6 +66,10 @@ class OpenAiCompatibleClient:
             )
         except RateLimitError as error:
             raise LlmRateLimitError(_retry_after_seconds(error)) from error
+        except APITimeoutError as error:
+            raise LlmProviderError(str(error)) from error
+        except (APIConnectionError, InternalServerError) as error:
+            raise LlmTransientError(str(error)) from error
         except APIError as error:
             raise LlmProviderError(str(error)) from error
         return _content_of(completion)

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_resume_screening.llm.rate_limit import Sleep
+from llm_resume_screening.llm.retry import Sleep
 
 TESTS_ROOT = Path(__file__).parent
 

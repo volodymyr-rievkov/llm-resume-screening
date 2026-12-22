@@ -12,13 +12,12 @@ from llm_resume_screening.domain.models import Category, RatingDraft, Requiremen
 from llm_resume_screening.domain.rules import allowed_chars
 from llm_resume_screening.llm.client import LlmProviderClient, LlmProviderError, LlmRateLimitError, LlmRequest
 from llm_resume_screening.llm.prompts import EvaluationProblem, build_evaluation_system, build_evaluation_user
-from llm_resume_screening.llm.rate_limit import Sleep, call_with_rate_limit
+from llm_resume_screening.llm.retry import Sleep, call_with_retries
 from llm_resume_screening.llm.schemas import RatingItem, RatingsResponse, ratings_schema
 from llm_resume_screening.text.quotes import quote_exists
 
 RATINGS_SCHEMA_NAME = "ratings"
 FAILED_MESSAGE = "The model did not return a valid rating and explanation for every requirement after retries."
-RATE_LIMIT_MESSAGE = "Rate limit reached. Try again later."
 QUOTE_PROBLEMS = {
     EvaluationProblem.QUOTE_MISSING,
     EvaluationProblem.QUOTE_TOO_LONG,
@@ -30,6 +29,10 @@ type Problems = tuple[EvaluationProblem, ...]
 
 class EvaluationFailedError(Exception):
     """The evaluation failed; the message is shown to the recruiter."""
+
+
+class EvaluationRateLimitedError(EvaluationFailedError):
+    """The provider rate limit stopped the evaluation; lets the runner stop the batch."""
 
 
 def _send_order(requirements: Sequence[Requirement]) -> list[tuple[str, Requirement]]:
@@ -108,7 +111,7 @@ async def _request_ratings(
         schema_name=RATINGS_SCHEMA_NAME,
         schema=ratings_schema([llm_id for llm_id, _ in pending]),
     )
-    raw = await call_with_rate_limit(ctx.client, request, ctx.profile, ctx.sleep)
+    raw = await call_with_retries(ctx.client, request, ctx.profile, ctx.sleep)
     try:
         return _first_items(RatingsResponse.model_validate_json(raw))
     except (json.JSONDecodeError, ValidationError):
@@ -170,7 +173,7 @@ async def evaluate_resume(
     try:
         outcome = await _collect(ctx, ordered)
     except LlmRateLimitError as error:
-        raise EvaluationFailedError(RATE_LIMIT_MESSAGE) from error
+        raise EvaluationRateLimitedError(str(error)) from error
     except LlmProviderError as error:
         raise _provider_failure(error) from error
     return _assemble(ordered, outcome, ctx)

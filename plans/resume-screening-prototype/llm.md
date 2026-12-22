@@ -423,7 +423,7 @@ when a requirement changed, update the test to the new rule and name it in the r
   every changed or renamed test is listed in the report; gates green with unit 100% and integration ≥95%.
 - Out of scope: the runner rule and the `Retry-After` response header (backend block, SPEC §8.5, §10).
 - Commit: `feature(llm): retry transient errors and show the rate-limit wait`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 13: Extraction prompt grouped by category

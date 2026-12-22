@@ -278,18 +278,28 @@ async def test_provider_error_propagates(sleep, fail_at):
 
 
 async def test_rate_limit_waits_use_given_sleep(sleep, sleeps):
-    result, _ = await _run([LlmRateLimitError(7), extraction_json(GOOD)], sleep)
+    result, _ = await _run([LlmRateLimitError(3), extraction_json(GOOD)], sleep)
 
-    assert sleeps == [7]
+    assert sleeps == [3]
     assert len(result) == 1
+
+
+async def test_rate_limit_error_propagates_unchanged_with_its_message(sleep, sleeps):
+    error = LlmRateLimitError(12.0)
+
+    with pytest.raises(LlmRateLimitError, match=r"^Rate limit reached\. Try again in 12 s\.$") as raised:
+        await _run([error], sleep)
+
+    assert raised.value is error
+    assert sleeps == []
 
 
 async def test_uses_only_extraction_profile_for_attempts_and_waits(sleep, sleeps):
     settings = SettingsFactory.build(
         extraction_llm_validation_retries=1,
         evaluation_llm_validation_retries=5,
-        extraction_llm_rate_limit_default_wait_seconds=4,
-        evaluation_llm_rate_limit_default_wait_seconds=9,
+        extraction_llm_retry_wait_seconds=4,
+        evaluation_llm_retry_wait_seconds=9,
     )
     client = FakeLlmClient([LlmRateLimitError(None), "bad", "bad", "bad"])
 

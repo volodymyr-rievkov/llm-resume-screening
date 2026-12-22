@@ -2,7 +2,14 @@ import dataclasses
 
 import pytest
 
-from llm_resume_screening.llm.client import LlmError, LlmProviderClient, LlmProviderError, LlmRateLimitError
+from llm_resume_screening.llm.client import (
+    RATE_LIMIT_LATER_MESSAGE,
+    LlmError,
+    LlmProviderClient,
+    LlmProviderError,
+    LlmRateLimitError,
+    LlmTransientError,
+)
 from tests.shared.factories.llm import LlmRequestFactory
 from tests.shared.fake_llm import FakeLlmClient
 
@@ -16,6 +23,37 @@ def test_rate_limit_error_stores_retry_after():
 
 def test_rate_limit_error_retry_after_may_be_none():
     assert LlmRateLimitError(None).retry_after_seconds is None
+
+
+@pytest.mark.parametrize(
+    ("hint", "message"),
+    [
+        (7.0, "Rate limit reached. Try again in 7 s."),
+        (7.2, "Rate limit reached. Try again in 8 s."),
+        (0, "Rate limit reached. Try again in 1 s."),
+        (0.4, "Rate limit reached. Try again in 1 s."),
+        (None, RATE_LIMIT_LATER_MESSAGE),
+    ],
+)
+def test_rate_limit_error_builds_user_message(hint, message):
+    error = LlmRateLimitError(hint)
+
+    assert str(error) == message
+    assert error.retry_after_seconds == hint
+
+
+def test_rate_limit_error_without_argument_has_later_message():
+    error = LlmRateLimitError()
+
+    assert error.retry_after_seconds is None
+    assert str(error) == "Rate limit reached. Try again later."
+
+
+def test_transient_error_is_provider_error():
+    error = LlmTransientError("503")
+
+    assert isinstance(error, LlmProviderError)
+    assert str(error) == "503"
 
 
 def test_provider_error_is_llm_error_with_message():

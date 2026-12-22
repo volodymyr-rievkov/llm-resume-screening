@@ -6,11 +6,15 @@ import pytest
 
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, RatingDraft, Requirement
-from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmRequest
+from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmRequest, LlmTransientError
 from llm_resume_screening.llm.prompts import build_evaluation_system
-from llm_resume_screening.llm.rate_limit import Sleep
+from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.llm.schemas import ratings_schema
-from llm_resume_screening.services.resume_evaluator import EvaluationFailedError, evaluate_resume
+from llm_resume_screening.services.resume_evaluator import (
+    EvaluationFailedError,
+    EvaluationRateLimitedError,
+    evaluate_resume,
+)
 from tests.shared.factories.domain import RequirementFactory
 from tests.shared.fake_llm import FakeLlmClient
 from tests.shared.llm_responses import ratings_json, schema_ids
@@ -228,19 +232,30 @@ async def test_rate_limit_waits_then_succeeds(settings: Settings, sleep: Sleep, 
 
     drafts = await _evaluate(client, _requirements((11, Category.CRITICAL, 1)), settings, sleep)
 
-    assert sleeps == [4.0, settings.evaluation_llm_rate_limit_default_wait_seconds]
+    assert sleeps == [4.0, settings.evaluation_llm_retry_wait_seconds]
     assert len(drafts) == 1
 
 
-async def test_rate_limit_after_all_waits_fails_evaluation(
+async def test_transient_error_then_valid_response_waits_retry_wait_once(
+    settings: Settings, sleep: Sleep, sleeps: list[float]
+) -> None:
+    client = FakeLlmClient([LlmTransientError("503"), ratings_json(GOOD_1)])
+
+    drafts = await _evaluate(client, _requirements((11, Category.CRITICAL, 1)), settings, sleep)
+
+    assert sleeps == [settings.evaluation_llm_retry_wait_seconds]
+    assert len(drafts) == 1
+
+
+async def test_rate_limit_after_all_retries_fails_evaluation(
     settings: Settings, sleep: Sleep, sleeps: list[float]
 ) -> None:
     client = FakeLlmClient([LlmRateLimitError(2.0)] * 3)
 
-    with pytest.raises(EvaluationFailedError) as raised:
+    with pytest.raises(EvaluationRateLimitedError) as raised:
         await _evaluate(client, _two(), settings, sleep)
 
-    assert str(raised.value) == "Rate limit reached. Try again later."
+    assert str(raised.value) == "Rate limit reached. Try again in 2 s."
     assert sleeps == [2.0, 2.0]
 
 

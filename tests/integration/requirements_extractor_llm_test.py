@@ -4,9 +4,9 @@ import pytest
 
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category
-from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateLimitError
+from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateLimitError, LlmTransientError
 from llm_resume_screening.llm.prompts import build_extraction_system, build_extraction_user
-from llm_resume_screening.llm.rate_limit import Sleep
+from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.llm.schemas import requirements_schema
 from llm_resume_screening.services.requirements_extractor import (
     ExtractedRequirement,
@@ -88,14 +88,26 @@ async def test_rate_limit_then_valid_response_waits_once(settings: Settings, sle
     assert client.requests[0] == client.requests[1]
 
 
-async def test_rate_limit_without_hint_waits_default_seconds(
+async def test_transient_error_then_valid_response_waits_retry_wait_once(
+    settings: Settings, sleep: Sleep, sleeps: list[float]
+) -> None:
+    client = FakeLlmClient([LlmTransientError("503"), extraction_json(GOOD_CRITICAL)])
+
+    result = await _run(client, settings, sleep)
+
+    assert sleeps == [settings.extraction_llm_retry_wait_seconds]
+    assert [r.quote_confirmed for r in result] == [True]
+    assert len(client.requests) == 2
+
+
+async def test_rate_limit_without_hint_waits_retry_wait_seconds(
     settings: Settings, sleep: Sleep, sleeps: list[float]
 ) -> None:
     client = FakeLlmClient([LlmRateLimitError(), extraction_json(GOOD_CRITICAL)])
 
     await _run(client, settings, sleep)
 
-    assert sleeps == [settings.extraction_llm_rate_limit_default_wait_seconds]
+    assert sleeps == [settings.extraction_llm_retry_wait_seconds]
 
 
 @pytest.mark.parametrize(

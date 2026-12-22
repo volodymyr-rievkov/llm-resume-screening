@@ -20,9 +20,8 @@ class LlmProfile(BaseModel):
     max_output_tokens: int
     timeout_seconds: float
     validation_retries: int
-    rate_limit_max_waits: int
-    rate_limit_default_wait_seconds: float
-    rate_limit_max_wait_seconds: float
+    max_retries: int
+    retry_wait_seconds: float
 
 
 class Settings(BaseSettings):
@@ -33,21 +32,19 @@ class Settings(BaseSettings):
     extraction_llm_model: str = "openai/gpt-oss-120b"
     extraction_llm_reasoning_effort: Literal["low", "medium", "high"] = "low"
     extraction_llm_max_output_tokens: int = Field(4096, ge=256)
-    extraction_llm_timeout_seconds: float = Field(120, gt=0)
+    extraction_llm_timeout_seconds: float = Field(30, gt=0)
     extraction_llm_validation_retries: int = Field(2, ge=0)
-    extraction_llm_rate_limit_max_waits: int = Field(3, ge=0)
-    extraction_llm_rate_limit_default_wait_seconds: float = Field(10, gt=0)
-    extraction_llm_rate_limit_max_wait_seconds: float = Field(10, gt=0)
+    extraction_llm_max_retries: int = Field(2, ge=0)
+    extraction_llm_retry_wait_seconds: float = Field(5, gt=0)
     evaluation_llm_base_url: str = "https://api.groq.com/openai/v1"
     evaluation_llm_api_key: SecretStr
     evaluation_llm_model: str = "openai/gpt-oss-120b"
     evaluation_llm_reasoning_effort: Literal["low", "medium", "high"] = "low"
     evaluation_llm_max_output_tokens: int = Field(8192, ge=256)
-    evaluation_llm_timeout_seconds: float = Field(120, gt=0)
+    evaluation_llm_timeout_seconds: float = Field(30, gt=0)
     evaluation_llm_validation_retries: int = Field(2, ge=0)
-    evaluation_llm_rate_limit_max_waits: int = Field(3, ge=0)
-    evaluation_llm_rate_limit_default_wait_seconds: float = Field(10, gt=0)
-    evaluation_llm_rate_limit_max_wait_seconds: float = Field(10, gt=0)
+    evaluation_llm_max_retries: int = Field(2, ge=0)
+    evaluation_llm_retry_wait_seconds: float = Field(5, gt=0)
     evaluation_llm_max_concurrency: int = Field(2, ge=1)
     max_file_bytes: int = Field(5242880, gt=0)
     max_text_chars: int = Field(10000, gt=0)

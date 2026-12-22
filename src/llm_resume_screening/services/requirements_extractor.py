@@ -17,7 +17,7 @@ from llm_resume_screening.llm.prompts import (
     build_extraction_user,
     build_repair_user,
 )
-from llm_resume_screening.llm.rate_limit import Sleep, call_with_rate_limit
+from llm_resume_screening.llm.retry import Sleep, call_with_retries
 from llm_resume_screening.llm.schemas import (
     ExtractionResponse,
     RepairResponse,
@@ -81,7 +81,7 @@ async def _extract_once(
         schema=requirements_schema(),
     )
     for used in range(1, attempts + 1):
-        raw = await call_with_rate_limit(client, request, settings.extraction_llm, sleep)
+        raw = await call_with_retries(client, request, settings.extraction_llm, sleep)
         try:
             response = ExtractionResponse.model_validate_json(raw)
         except (json.JSONDecodeError, ValidationError):
@@ -109,7 +109,7 @@ async def _repair_once(
         schema_name=REPAIR_SCHEMA_NAME,
         schema=repair_schema([c.llm_id for c in broken]),
     )
-    raw = await call_with_rate_limit(client, request, settings.extraction_llm, sleep)
+    raw = await call_with_retries(client, request, settings.extraction_llm, sleep)
     try:
         response = RepairResponse.model_validate_json(raw)
     except (json.JSONDecodeError, ValidationError):

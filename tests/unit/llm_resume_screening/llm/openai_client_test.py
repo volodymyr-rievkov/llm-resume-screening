@@ -5,7 +5,7 @@ import openai
 import pytest
 
 from llm_resume_screening.llm import openai_client
-from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError
+from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmTransientError
 from llm_resume_screening.llm.openai_client import (
     CUT_RESPONSE,
     EMPTY_RESPONSE,
@@ -130,12 +130,45 @@ async def test_rate_limit_error_carries_retry_after(create, profile, headers, ex
 @pytest.mark.parametrize(
     "error",
     [
-        openai.InternalServerError("boom", response=http_response(500), body=None),
         openai.APIConnectionError(request=httpx2.Request("POST", "http://test")),
+        openai.InternalServerError("boom", response=http_response(500), body=None),
+        openai.InternalServerError("busy", response=http_response(503), body=None),
     ],
+    ids=["connection", "500", "503"],
 )
-async def test_other_api_errors_become_provider_error(create, profile, error):
+async def test_connection_and_server_errors_become_transient_error(create, profile, error):
     create.side_effect = error
 
-    with pytest.raises(LlmProviderError):
+    with pytest.raises(LlmTransientError) as caught:
         await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
+
+    assert str(caught.value) == str(error)
+
+
+async def test_timeout_becomes_plain_provider_error(create, profile):
+    error = openai.APITimeoutError(request=httpx2.Request("POST", "http://test"))
+    create.side_effect = error
+
+    with pytest.raises(LlmProviderError) as caught:
+        await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
+
+    assert not isinstance(caught.value, LlmTransientError)
+    assert str(caught.value) == str(error)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        openai.BadRequestError("bad", response=http_response(400), body=None),
+        openai.AuthenticationError("denied", response=http_response(401), body=None),
+    ],
+    ids=["400", "401"],
+)
+async def test_client_errors_become_plain_provider_error(create, profile, error):
+    create.side_effect = error
+
+    with pytest.raises(LlmProviderError) as caught:
+        await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
+
+    assert not isinstance(caught.value, LlmTransientError)
+    assert str(caught.value) == str(error)

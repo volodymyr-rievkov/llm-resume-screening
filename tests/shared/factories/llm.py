@@ -19,8 +19,7 @@ class LlmProfileFactory(ModelFactory[LlmProfile]):
     model = "openai/gpt-oss-120b"
     reasoning_effort = "low"
     max_output_tokens = 4096
-    timeout_seconds = 120
+    timeout_seconds = 30
     validation_retries = 2
-    rate_limit_max_waits = 3
-    rate_limit_default_wait_seconds = 10
-    rate_limit_max_wait_seconds = 10
+    max_retries = 2
+    retry_wait_seconds = 5

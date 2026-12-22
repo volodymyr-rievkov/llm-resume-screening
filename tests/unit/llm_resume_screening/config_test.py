@@ -16,9 +16,8 @@ PROFILE_FIELDS = (
     "max_output_tokens",
     "timeout_seconds",
     "validation_retries",
-    "rate_limit_max_waits",
-    "rate_limit_default_wait_seconds",
-    "rate_limit_max_wait_seconds",
+    "max_retries",
+    "retry_wait_seconds",
 )
 DEFAULTS = {
     "extraction_llm_max_output_tokens": 4096,
@@ -41,11 +40,10 @@ PROFILE_DEFAULTS = {
     "base_url": "https://api.groq.com/openai/v1",
     "model": "openai/gpt-oss-120b",
     "reasoning_effort": "low",
-    "timeout_seconds": 120,
+    "timeout_seconds": 30,
     "validation_retries": 2,
-    "rate_limit_max_waits": 3,
-    "rate_limit_default_wait_seconds": 10,
-    "rate_limit_max_wait_seconds": 10,
+    "max_retries": 2,
+    "retry_wait_seconds": 5,
 }
 
 
@@ -92,9 +90,8 @@ def test_old_unprefixed_env_var_is_ignored(api_key_env):
                 ("MAX_OUTPUT_TOKENS", "255"),
                 ("TIMEOUT_SECONDS", "0"),
                 ("VALIDATION_RETRIES", "-1"),
-                ("RATE_LIMIT_MAX_WAITS", "-1"),
-                ("RATE_LIMIT_DEFAULT_WAIT_SECONDS", "0"),
-                ("RATE_LIMIT_MAX_WAIT_SECONDS", "0"),
+                ("MAX_RETRIES", "-1"),
+                ("RETRY_WAIT_SECONDS", "0"),
                 ("REASONING_EFFORT", "extreme"),
             ]
         ],
@@ -122,7 +119,7 @@ def test_invalid_values_rejected(api_key_env, name, value):
             for name, value in [
                 ("MAX_OUTPUT_TOKENS", "256"),
                 ("VALIDATION_RETRIES", "0"),
-                ("RATE_LIMIT_MAX_WAITS", "0"),
+                ("MAX_RETRIES", "0"),
             ]
         ],
         ("MAX_QUOTE_CHARS", "10"),
@@ -134,6 +131,23 @@ def test_boundary_values_accepted(api_key_env, name, value):
     api_key_env.setenv(name, value)
 
     assert getattr(Settings(_env_file=None), name.lower()) == int(value)
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_retry_wait_boundary_accepted(api_key_env, prefix):
+    api_key_env.setenv(f"{prefix.upper()}_LLM_RETRY_WAIT_SECONDS", "0.1")
+
+    assert getattr(Settings(_env_file=None), f"{prefix}_llm_retry_wait_seconds") == 0.1
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_old_rate_limit_env_vars_are_ignored(api_key_env, prefix):
+    api_key_env.setenv(f"{prefix.upper()}_LLM_RATE_LIMIT_MAX_WAITS", "9")
+
+    settings = Settings(_env_file=None)
+
+    assert not hasattr(settings, f"{prefix}_llm_rate_limit_max_waits")
+    assert getattr(settings, f"{prefix}_llm_max_retries") == PROFILE_DEFAULTS["max_retries"]
 
 
 def test_settings_factory_builds_valid_settings():
@@ -155,9 +169,8 @@ def test_llm_profile_holds_its_own_prefix_values(prefix):
         "max_output_tokens": 1111,
         "timeout_seconds": 11.5,
         "validation_retries": 4,
-        "rate_limit_max_waits": 6,
-        "rate_limit_default_wait_seconds": 7.5,
-        "rate_limit_max_wait_seconds": 8.5,
+        "max_retries": 6,
+        "retry_wait_seconds": 7.5,
     }
     overrides: dict[str, Any] = {f"{prefix}_llm_{name}": value for name, value in values.items()}
     settings = SettingsFactory.build(**overrides)
