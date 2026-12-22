@@ -87,7 +87,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Acceptance criteria: SPEC §4.1–4.2 match exactly; unit coverage 100%.
 - Out of scope: scoring.
 - Commit: `feature(domain): add domain models and category rules`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 3: Scoring

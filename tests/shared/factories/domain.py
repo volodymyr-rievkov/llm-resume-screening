@@ -1,0 +1,63 @@
+from datetime import UTC, datetime
+from typing import Any
+
+from polyfactory.factories.pydantic_factory import ModelFactory
+
+from llm_resume_screening.domain.models import (
+    Rating,
+    RatingDraft,
+    Requirement,
+    Resume,
+    Session,
+)
+
+FIXED_TIME = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def _normalize_rating_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Rating 0 carries no quote and is always confirmed."""
+    if kwargs.get("rating") == 0:
+        kwargs.setdefault("quote", None)
+        kwargs.setdefault("evidence_confirmed", True)
+    return kwargs
+
+
+class SessionFactory(ModelFactory[Session]):
+    __model__ = Session
+
+    created_at = FIXED_TIME
+    last_activity_at = FIXED_TIME
+
+
+class RequirementFactory(ModelFactory[Requirement]):
+    __model__ = Requirement
+
+
+class ResumeFactory(ModelFactory[Resume]):
+    __model__ = Resume
+
+    created_at = FIXED_TIME
+
+
+class RatingFactory(ModelFactory[Rating]):
+    __model__ = Rating
+
+    rating = 2
+    quote = "exact quote"
+    evidence_confirmed = True
+
+    @classmethod
+    def build(cls, factory_use_construct: bool = False, **kwargs: Any) -> Rating:
+        return super().build(factory_use_construct, **_normalize_rating_kwargs(kwargs))
+
+
+class RatingDraftFactory(ModelFactory[RatingDraft]):
+    __model__ = RatingDraft
+
+    rating = 2
+    quote = "exact quote"
+    evidence_confirmed = True
+
+    @classmethod
+    def build(cls, factory_use_construct: bool = False, **kwargs: Any) -> RatingDraft:
+        return super().build(factory_use_construct, **_normalize_rating_kwargs(kwargs))
