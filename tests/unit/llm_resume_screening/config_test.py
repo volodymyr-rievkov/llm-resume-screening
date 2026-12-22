@@ -23,6 +23,7 @@ DEFAULTS = {
     "max_requirement_chars": 100,
     "max_quote_chars": 150,
     "max_explanation_chars": 200,
+    "length_tolerance_percent": 5,
     "session_ttl_hours": 24,
     "database_path": Path("data/app.db"),
 }
@@ -57,6 +58,8 @@ def test_missing_api_key_raises(monkeypatch):
         ("MAX_TEXT_CHARS", "0"),
         ("MIN_TEXT_CHARS", "0"),
         ("MAX_QUOTE_CHARS", "9"),
+        ("LENGTH_TOLERANCE_PERCENT", "-1"),
+        ("LENGTH_TOLERANCE_PERCENT", "51"),
         ("SESSION_TTL_HOURS", "0"),
         ("LLM_REASONING_EFFORT", "extreme"),
     ],
@@ -68,7 +71,15 @@ def test_invalid_values_rejected(api_key_env, name, value):
         Settings(_env_file=None)
 
 
-@pytest.mark.parametrize(("name", "value"), [("LLM_VALIDATION_RETRIES", "0"), ("MAX_QUOTE_CHARS", "10")])
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("LLM_VALIDATION_RETRIES", "0"),
+        ("MAX_QUOTE_CHARS", "10"),
+        ("LENGTH_TOLERANCE_PERCENT", "0"),
+        ("LENGTH_TOLERANCE_PERCENT", "50"),
+    ],
+)
 def test_boundary_values_accepted(api_key_env, name, value):
     api_key_env.setenv(name, value)
 

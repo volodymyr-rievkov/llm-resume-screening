@@ -15,3 +15,7 @@ CATEGORY_WEIGHTS: Final[Mapping[Category, float]] = {
     Category.MUST_HAVE: 0.35,
     Category.NICE_TO_HAVE: 0.15,
 }
+
+
+def allowed_chars(limit: int, tolerance_percent: int) -> int:
+    return limit * (100 + tolerance_percent) // 100

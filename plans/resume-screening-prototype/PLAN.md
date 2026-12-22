@@ -259,7 +259,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Acceptance criteria: `.env.example` and SPEC §3.1 list the same fields; unit coverage 100%.
 - Out of scope: using the rule (Sessions 5, 6 and backend Session 3, 7).
 - Commit: `feature(config): add length tolerance setting and rule`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 2: Client protocol, fake client and rate-limit wrapper
