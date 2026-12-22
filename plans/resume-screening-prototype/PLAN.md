@@ -67,7 +67,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Out of scope: `UiSettings` (block `ui`).
 - Commit: `feature(config): add dependencies, test setup and backend settings`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 2: Domain models and rules
 - Goal: all domain enums and entities, category limits and weights, and their factories.
@@ -88,7 +88,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Out of scope: scoring.
 - Commit: `feature(domain): add domain models and category rules`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 3: Scoring
 - Goal: share, score with weight redistribution, groups, counts, ranking key.
@@ -108,7 +108,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Out of scope: rounding (done in results, block `backend`).
 - Commit: `feature(scoring): add score, group and ranking calculations`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 4: Text cleaning and quote matching
 - Goal: `clean_text`, `count_meaningful_chars`, `normalize_for_match`, `quote_exists`.
@@ -127,7 +127,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Out of scope: file reading.
 - Commit: `feature(text): add text cleaning and quote matching`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 5: File text extraction
 - Goal: `extract_text` for TXT, MD, PDF, DOCX with typed errors.
@@ -151,7 +151,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Out of scope: cleaning and length checks (done by callers).
 - Commit: `feature(text): add text extraction from txt, md, pdf and docx`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 6: Integration pair tests for the core block
 - Goal: raise integration-only coverage of `src` (CI `INTEGRATION_THRESHOLD`, 95% with branches) with real
@@ -189,7 +189,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Out of scope: changing the CI workflow or thresholds; integration tests for later blocks.
 - Commit: `test(integration): add core pair tests to reach integration coverage`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ## llm
 
