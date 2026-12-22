@@ -33,7 +33,7 @@ def ratings_json(*ratings: tuple[str, int, str, str | None]) -> str:
     return json.dumps(
         {
             "ratings": [
-                {"requirement_id": rid, "rating": rating, "explanation": explanation, "quote": quote}
+                {"requirement_id": rid, "quote": quote, "explanation": explanation, "rating": rating}
                 for rid, rating, explanation, quote in ratings
             ]
         }

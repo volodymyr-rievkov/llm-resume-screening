@@ -40,9 +40,9 @@ def ratings_schema(requirement_ids: Sequence[str]) -> dict[str, Any]:
         _object(
             {
                 "requirement_id": {"type": "string", "enum": list(requirement_ids)},
-                "rating": {"type": "integer", "enum": [0, 1, 2]},
-                "explanation": {"type": "string"},
                 "quote": {"type": ["string", "null"]},
+                "explanation": {"type": "string"},
+                "rating": {"type": "integer", "enum": [0, 1, 2]},
             }
         ),
     )
@@ -75,9 +75,9 @@ class RepairResponse(_StrictModel):
 
 class RatingItem(_StrictModel):
     requirement_id: str
-    rating: Literal[0, 1, 2]
-    explanation: str
     quote: str | None
+    explanation: str
+    rating: Literal[0, 1, 2]
 
 
 class RatingsResponse(_StrictModel):

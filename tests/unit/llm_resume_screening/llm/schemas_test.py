@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from llm_resume_screening.domain.models import Category
 from llm_resume_screening.llm.schemas import (
     ExtractionResponse,
+    RatingItem,
     RatingsResponse,
     RepairResponse,
     ratings_schema,
@@ -47,11 +48,11 @@ EXPECTED_RATINGS = _wrap(
     _object(
         {
             "requirement_id": {"type": "string", "enum": IDS},
-            "rating": {"type": "integer", "enum": [0, 1, 2]},
-            "explanation": {"type": "string"},
             "quote": {"type": ["string", "null"]},
+            "explanation": {"type": "string"},
+            "rating": {"type": "integer", "enum": [0, 1, 2]},
         },
-        ["requirement_id", "rating", "explanation", "quote"],
+        ["requirement_id", "quote", "explanation", "rating"],
     ),
 )
 
@@ -109,9 +110,12 @@ def test_property_and_required_order_follow_spec(schema, expected):
 def test_item_key_orders_put_evidence_first():
     extraction = requirements_schema()["properties"]["critical"]["items"]
     repair = repair_schema(IDS)["properties"]["fixes"]["items"]
+    rating = ratings_schema(IDS)["properties"]["ratings"]["items"]
 
     assert list(extraction["properties"]) == extraction["required"] == ["quote", "text"]
     assert list(repair["properties"]) == repair["required"] == ["requirement_id", "quote", "text"]
+    assert list(rating["properties"]) == rating["required"] == ["requirement_id", "quote", "explanation", "rating"]
+    assert list(RatingItem.model_fields) == ["requirement_id", "quote", "explanation", "rating"]
 
 
 def test_requirements_schema_keys_are_category_values_in_order():

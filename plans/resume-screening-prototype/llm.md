@@ -491,5 +491,5 @@ when a requirement changed, update the test to the new rule and name it in the r
   JSON (from Session 13's `_dump`) with only `id` and `text`; gates green with unit 100% and integration ≥95%.
 - Out of scope: the evaluator algorithm (unchanged).
 - Commit: `feature(evaluation): ask for the quote and explanation before the rating`
-- [ ] Done
+- [x] Done
 - [ ] Approved

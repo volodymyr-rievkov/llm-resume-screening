@@ -51,6 +51,18 @@ async def _evaluate(
     return await evaluate_resume(client, requirements, RESUME, settings, sleep)
 
 
+async def test_request_has_no_category_and_schema_keys_in_spec_order(settings: Settings, sleep: Sleep) -> None:
+    client = FakeLlmClient([ratings_json(GOOD_1, GOOD_2)])
+
+    await _evaluate(client, _two(), settings, sleep)
+
+    (request,) = client.requests
+    assert "category" not in request.user
+    assert all(set(item) == {"id", "text"} for item in _sent_payload(request))
+    item = request.schema["properties"]["ratings"]["items"]
+    assert list(item["properties"]) == item["required"] == ["requirement_id", "quote", "explanation", "rating"]
+
+
 async def test_requirements_are_sent_by_category_then_position_and_mapped_back(
     settings: Settings, sleep: Sleep
 ) -> None:
@@ -82,8 +94,8 @@ async def test_requirements_are_sent_by_category_then_position_and_mapped_back(
     assert request.system == build_evaluation_system(settings)
     assert request.schema_name == "ratings"
     assert request.schema == ratings_schema(["R1", "R2", "R3", "R4"])
-    assert [(p["id"], p["category"], p["text"]) for p in _sent_payload(request)] == [
-        (f"R{i}", by_id[rid].category.value, by_id[rid].text) for i, rid in enumerate([4, 2, 3, 1], start=1)
+    assert [(p["id"], p["text"]) for p in _sent_payload(request)] == [
+        (f"R{i}", by_id[rid].text) for i, rid in enumerate([4, 2, 3, 1], start=1)
     ]
     assert RESUME in request.user
     assert "Your previous answer was invalid" not in request.user
