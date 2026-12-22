@@ -6,12 +6,14 @@ from collections.abc import Awaitable, Callable
 from llm_resume_screening.config import Settings
 from llm_resume_screening.llm.client import LlmProviderClient, LlmRateLimitError, LlmRequest
 
+type Sleep = Callable[[float], Awaitable[None]]
+
 
 async def call_with_rate_limit(
     client: LlmProviderClient,
     request: LlmRequest,
     settings: Settings,
-    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    sleep: Sleep = asyncio.sleep,
 ) -> str:
     waits = 0
     while True:

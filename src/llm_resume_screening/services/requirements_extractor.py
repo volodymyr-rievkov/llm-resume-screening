@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -18,7 +17,7 @@ from llm_resume_screening.llm.prompts import (
     build_extraction_user,
     build_repair_user,
 )
-from llm_resume_screening.llm.rate_limit import call_with_rate_limit
+from llm_resume_screening.llm.rate_limit import Sleep, call_with_rate_limit
 from llm_resume_screening.llm.schemas import (
     ExtractionResponse,
     RepairResponse,
@@ -26,8 +25,6 @@ from llm_resume_screening.llm.schemas import (
     requirements_schema,
 )
 from llm_resume_screening.text.quotes import quote_exists
-
-type Sleep = Callable[[float], Awaitable[None]]
 
 EXTRACTION_SCHEMA_NAME = "requirements"
 REPAIR_SCHEMA_NAME = "requirement_fixes"

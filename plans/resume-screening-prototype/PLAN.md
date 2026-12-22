@@ -377,7 +377,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Acceptance criteria: no text is cut; attempts shared between full and partial requests.
 - Out of scope: storage and runner.
 - Commit: `feature(evaluation): add resume evaluation with partial retries`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 7: Integration pair tests for the llm block
