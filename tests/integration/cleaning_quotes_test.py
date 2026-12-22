@@ -9,6 +9,7 @@ from llm_resume_screening.text.quotes import quote_exists
     [
         ("Built\r\n  \ufb01nancial   systems\r\nfor banks", "\ufb01nancial systems"),
         ("He said \u201chello\u201d to the team", '"hello"'),
+        ("Needs 6-7 years of hands-on work", "6\u20117 years of hands\u2011on"),
         ("Led the infra\u00adstructure team", "infrastructure team"),
     ],
 )

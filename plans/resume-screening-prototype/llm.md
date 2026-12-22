@@ -345,7 +345,7 @@ when a requirement changed, update the test to the new rule and name it in the r
 - Acceptance criteria: SPEC §5.3 matches the code; gates green with unit 100% and integration ≥95%.
 - Out of scope: fuzzy matching, soft hyphen (U+00AD), line-break hyphenation.
 - Commit: `fix(quotes): treat dash variants as a hyphen when matching quotes`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 12: Provider retries and the rate-limit message
