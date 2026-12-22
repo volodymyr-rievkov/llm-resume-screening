@@ -1,21 +1,27 @@
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import openai
 import pytest
 
 from llm_resume_screening.llm import openai_client
 from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError
-from llm_resume_screening.llm.openai_client import OpenAiCompatibleClient
+from llm_resume_screening.llm.openai_client import (
+    CUT_RESPONSE,
+    EMPTY_RESPONSE,
+    UNFINISHED_RESPONSE,
+    OpenAiCompatibleClient,
+)
 from tests.shared.factories.llm import LlmProfileFactory, LlmRequestFactory
 
 
-def completion(content: str | None) -> SimpleNamespace:
-    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+def completion(content: str | None, finish_reason: str = "stop") -> SimpleNamespace:
+    choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=finish_reason)
+    return SimpleNamespace(choices=[choice])
 
 
-def http_response(status: int, headers: dict[str, str] | None = None) -> httpx.Response:
-    return httpx.Response(status, headers=headers, request=httpx.Request("POST", "http://test"))
+def http_response(status: int, headers: dict[str, str] | None = None) -> httpx2.Response:
+    return httpx2.Response(status, headers=headers, request=httpx2.Request("POST", "http://test"))
 
 
 @pytest.fixture
@@ -40,7 +46,7 @@ def test_model_property_returns_configured_model(sdk_class, profile):
 
 
 def test_sdk_client_built_from_profile_without_retries(sdk_class, profile):
-    http_client = httpx.AsyncClient()
+    http_client = httpx2.AsyncClient()
 
     OpenAiCompatibleClient(profile, http_client=http_client)
 
@@ -85,8 +91,27 @@ async def test_complete_json_sends_exact_kwargs_and_returns_content(create, prof
 async def test_empty_response_raises_provider_error(create, profile, response):
     create.return_value = response
 
-    with pytest.raises(LlmProviderError, match="empty response"):
+    with pytest.raises(LlmProviderError, match=EMPTY_RESPONSE):
         await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
+
+
+async def test_cut_response_raises_provider_error_even_with_content(create, profile):
+    create.return_value = completion('{"partial', finish_reason="length")
+
+    with pytest.raises(LlmProviderError) as caught:
+        await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
+
+    assert str(caught.value) == CUT_RESPONSE
+
+
+@pytest.mark.parametrize("finish_reason", ["content_filter", "tool_calls"])
+async def test_unfinished_response_raises_provider_error(create, profile, finish_reason):
+    create.return_value = completion("{}", finish_reason=finish_reason)
+
+    with pytest.raises(LlmProviderError) as caught:
+        await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
+
+    assert str(caught.value) == UNFINISHED_RESPONSE.format(finish_reason=finish_reason)
 
 
 @pytest.mark.parametrize(
@@ -94,7 +119,7 @@ async def test_empty_response_raises_provider_error(create, profile, response):
     [({"retry-after": "7"}, 7.0), ({}, None), ({"retry-after": "abc"}, None)],
 )
 async def test_rate_limit_error_carries_retry_after(create, profile, headers, expected):
-    create.side_effect = openai.RateLimitError("slow", response=http_response(429, headers), body=None)  # type: ignore[arg-type]
+    create.side_effect = openai.RateLimitError("slow", response=http_response(429, headers), body=None)
 
     with pytest.raises(LlmRateLimitError) as caught:
         await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
@@ -105,8 +130,8 @@ async def test_rate_limit_error_carries_retry_after(create, profile, headers, ex
 @pytest.mark.parametrize(
     "error",
     [
-        openai.InternalServerError("boom", response=http_response(500), body=None),  # type: ignore[arg-type]
-        openai.APIConnectionError(request=httpx.Request("POST", "http://test")),  # type: ignore[arg-type]
+        openai.InternalServerError("boom", response=http_response(500), body=None),
+        openai.APIConnectionError(request=httpx2.Request("POST", "http://test")),
     ],
 )
 async def test_other_api_errors_become_provider_error(create, profile, error):

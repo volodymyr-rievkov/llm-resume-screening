@@ -1,8 +1,8 @@
 """OpenAI-compatible provider adapter; see specs/resume-screening-prototype/SPEC.md section 7.1."""
 
-import httpx
+import httpx2
 from openai import APIError, AsyncOpenAI, RateLimitError
-from openai.types.chat import ChatCompletionSystemMessageParam, ChatCompletionUserMessageParam
+from openai.types.chat import ChatCompletion, ChatCompletionSystemMessageParam, ChatCompletionUserMessageParam
 from openai.types.shared_params import ResponseFormatJSONSchema
 from openai.types.shared_params.response_format_json_schema import JSONSchema
 
@@ -10,6 +10,8 @@ from llm_resume_screening.config import LlmProfile
 from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmRequest
 
 EMPTY_RESPONSE = "empty response"
+CUT_RESPONSE = "response was cut by the output token limit"
+UNFINISHED_RESPONSE = "response did not finish normally: {finish_reason}"
 
 
 def _retry_after_seconds(error: RateLimitError) -> float | None:
@@ -19,15 +21,28 @@ def _retry_after_seconds(error: RateLimitError) -> float | None:
         return None
 
 
+def _content_of(completion: ChatCompletion) -> str:
+    if not completion.choices:
+        raise LlmProviderError(EMPTY_RESPONSE)
+    choice = completion.choices[0]
+    if choice.finish_reason == "length":
+        raise LlmProviderError(CUT_RESPONSE)
+    if choice.finish_reason != "stop":
+        raise LlmProviderError(UNFINISHED_RESPONSE.format(finish_reason=choice.finish_reason))
+    if not choice.message.content:
+        raise LlmProviderError(EMPTY_RESPONSE)
+    return choice.message.content
+
+
 class OpenAiCompatibleClient:
-    def __init__(self, profile: LlmProfile, http_client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, profile: LlmProfile, http_client: httpx2.AsyncClient | None = None) -> None:
         self._profile = profile
         self._sdk = AsyncOpenAI(
             base_url=profile.base_url,
             api_key=profile.api_key.get_secret_value(),
             timeout=profile.timeout_seconds,
             max_retries=0,
-            http_client=http_client,  # type: ignore[arg-type]  # SDK stubs expect httpx2
+            http_client=http_client,
         )
 
     @property
@@ -53,7 +68,4 @@ class OpenAiCompatibleClient:
             raise LlmRateLimitError(_retry_after_seconds(error)) from error
         except APIError as error:
             raise LlmProviderError(str(error)) from error
-        content = completion.choices[0].message.content if completion.choices else None
-        if not content:
-            raise LlmProviderError(EMPTY_RESPONSE)
-        return str(content)
+        return _content_of(completion)

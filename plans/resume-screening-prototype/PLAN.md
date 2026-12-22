@@ -519,7 +519,7 @@ when a requirement changed, update the test to the new rule and name it in the r
   gates green with unit 100% and integration ≥95%.
 - Out of scope: retrying cut responses with more tokens (tuning is SPEC §1.2 item 12).
 - Commit: `feature(llm): use httpx2 and check finish reasons in openai client`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 10: Review follow-ups in extraction and evaluation
