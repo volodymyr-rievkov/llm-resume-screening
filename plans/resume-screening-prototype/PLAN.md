@@ -278,7 +278,7 @@ LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-s
 - Acceptance criteria: no test sleeps for real; FakeLlmClient records requests in order.
 - Out of scope: the OpenAI adapter.
 - Commit: `feature(llm): add llm client protocol and rate-limit handling`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 3: OpenAI-compatible client
