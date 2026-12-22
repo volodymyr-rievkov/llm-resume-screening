@@ -123,3 +123,26 @@ async def test_cut_response_maps_to_provider_error_with_one_http_call():
 
     assert str(caught.value) == CUT_RESPONSE
     assert len(server.requests) == 1
+
+
+async def test_auth_error_maps_to_fixed_message_without_provider_text():
+    body = {"error": {"message": "Incorrect API key provided: sk-secret-123"}}
+    server = Server(httpx2.Response(401, json=body))
+    client, _ = build_client(server)
+
+    with pytest.raises(LlmProviderError) as caught:
+        await client.complete_json(LlmRequestFactory.build())
+
+    assert str(caught.value) == "The AI provider rejected the API key (HTTP 401)."
+    assert "sk-secret" not in str(caught.value)
+
+
+async def test_infinite_retry_after_is_dropped_with_one_http_call():
+    server = Server(httpx2.Response(429, headers={"retry-after": "inf"}, json={"error": {"message": "slow"}}))
+    client, _ = build_client(server)
+
+    with pytest.raises(LlmRateLimitError) as caught:
+        await client.complete_json(LlmRequestFactory.build())
+
+    assert caught.value.retry_after_seconds is None
+    assert len(server.requests) == 1

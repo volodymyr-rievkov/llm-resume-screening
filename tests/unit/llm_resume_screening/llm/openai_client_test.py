@@ -5,10 +5,22 @@ import openai
 import pytest
 
 from llm_resume_screening.llm import openai_client
-from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmTransientError
+from llm_resume_screening.llm.client import (
+    RATE_LIMIT_LATER_MESSAGE,
+    LlmProviderError,
+    LlmRateLimitError,
+    LlmTransientError,
+)
 from llm_resume_screening.llm.openai_client import (
     CUT_RESPONSE,
     EMPTY_RESPONSE,
+    PROVIDER_AUTH_MESSAGE,
+    PROVIDER_FAILED_MESSAGE,
+    PROVIDER_INVALID_RESPONSE_MESSAGE,
+    PROVIDER_REJECTED_MESSAGE,
+    PROVIDER_TIMEOUT_MESSAGE,
+    PROVIDER_UNAVAILABLE_MESSAGE,
+    PROVIDER_UNREACHABLE_MESSAGE,
     UNFINISHED_RESPONSE,
     OpenAiCompatibleClient,
 )
@@ -116,7 +128,7 @@ async def test_unfinished_response_raises_provider_error(create, profile, finish
 
 @pytest.mark.parametrize(
     ("headers", "expected"),
-    [({"retry-after": "7"}, 7.0), ({}, None), ({"retry-after": "abc"}, None)],
+    [({"retry-after": "7"}, 7.0), ({"retry-after": "0"}, 0.0), ({}, None), ({"retry-after": "abc"}, None)],
 )
 async def test_rate_limit_error_carries_retry_after(create, profile, headers, expected):
     create.side_effect = openai.RateLimitError("slow", response=http_response(429, headers), body=None)
@@ -127,48 +139,70 @@ async def test_rate_limit_error_carries_retry_after(create, profile, headers, ex
     assert caught.value.retry_after_seconds == expected
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        openai.APIConnectionError(request=httpx2.Request("POST", "http://test")),
-        openai.InternalServerError("boom", response=http_response(500), body=None),
-        openai.InternalServerError("busy", response=http_response(503), body=None),
-    ],
-    ids=["connection", "500", "503"],
-)
-async def test_connection_and_server_errors_become_transient_error(create, profile, error):
-    create.side_effect = error
+@pytest.mark.parametrize("value", ["inf", "-inf", "1e400", "nan", "-5", "-0.1"])
+async def test_unusable_retry_after_is_dropped(create, profile, value):
+    create.side_effect = openai.RateLimitError("slow", response=http_response(429, {"retry-after": value}), body=None)
 
-    with pytest.raises(LlmTransientError) as caught:
+    with pytest.raises(LlmRateLimitError) as caught:
         await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
 
-    assert str(caught.value) == str(error)
+    assert caught.value.retry_after_seconds is None
+    assert str(caught.value) == RATE_LIMIT_LATER_MESSAGE
 
 
-async def test_timeout_becomes_plain_provider_error(create, profile):
-    error = openai.APITimeoutError(request=httpx2.Request("POST", "http://test"))
+PROVIDER_TEXT = "sk-secret-123"
+REQUEST = httpx2.Request("POST", "http://test")
+
+
+def _status_error(error_class: type[openai.APIStatusError], status: int) -> openai.APIStatusError:
+    return error_class(PROVIDER_TEXT, response=http_response(status), body={"error": {"message": PROVIDER_TEXT}})
+
+
+@pytest.mark.parametrize(
+    ("error", "raised", "message"),
+    [
+        (openai.APITimeoutError(request=REQUEST), LlmProviderError, PROVIDER_TIMEOUT_MESSAGE),
+        (
+            openai.APIConnectionError(message=PROVIDER_TEXT, request=REQUEST),
+            LlmTransientError,
+            PROVIDER_UNREACHABLE_MESSAGE,
+        ),
+        (
+            _status_error(openai.InternalServerError, 500),
+            LlmTransientError,
+            PROVIDER_UNAVAILABLE_MESSAGE.format(status=500),
+        ),
+        (
+            _status_error(openai.InternalServerError, 503),
+            LlmTransientError,
+            PROVIDER_UNAVAILABLE_MESSAGE.format(status=503),
+        ),
+        (_status_error(openai.AuthenticationError, 401), LlmProviderError, PROVIDER_AUTH_MESSAGE.format(status=401)),
+        (_status_error(openai.PermissionDeniedError, 403), LlmProviderError, PROVIDER_AUTH_MESSAGE.format(status=403)),
+        (_status_error(openai.BadRequestError, 400), LlmProviderError, PROVIDER_REJECTED_MESSAGE.format(status=400)),
+        (_status_error(openai.NotFoundError, 404), LlmProviderError, PROVIDER_REJECTED_MESSAGE.format(status=404)),
+        (
+            openai.APIResponseValidationError(
+                response=http_response(200), body={"x": PROVIDER_TEXT}, message=PROVIDER_TEXT
+            ),
+            LlmProviderError,
+            PROVIDER_INVALID_RESPONSE_MESSAGE,
+        ),
+        (
+            openai.APIError(PROVIDER_TEXT, request=REQUEST, body={"x": PROVIDER_TEXT}),
+            LlmProviderError,
+            PROVIDER_FAILED_MESSAGE,
+        ),
+    ],
+    ids=["timeout", "connection", "500", "503", "401", "403", "400", "404", "invalid-response", "other"],
+)
+async def test_sdk_errors_become_fixed_messages(create, profile, error, raised, message):
     create.side_effect = error
 
     with pytest.raises(LlmProviderError) as caught:
         await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
 
-    assert not isinstance(caught.value, LlmTransientError)
-    assert str(caught.value) == str(error)
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        openai.BadRequestError("bad", response=http_response(400), body=None),
-        openai.AuthenticationError("denied", response=http_response(401), body=None),
-    ],
-    ids=["400", "401"],
-)
-async def test_client_errors_become_plain_provider_error(create, profile, error):
-    create.side_effect = error
-
-    with pytest.raises(LlmProviderError) as caught:
-        await OpenAiCompatibleClient(profile).complete_json(LlmRequestFactory.build())
-
-    assert not isinstance(caught.value, LlmTransientError)
-    assert str(caught.value) == str(error)
+    assert type(caught.value) is raised
+    assert str(caught.value) == message
+    assert PROVIDER_TEXT not in str(caught.value)
+    assert caught.value.__cause__ is error

@@ -559,5 +559,5 @@ when a requirement changed, update the test to the new rule and name it in the r
 - Out of scope: logging (SPEC §1.2 item 13); random or per-request delimiters; any other prompt-injection defence;
   the HTTP mapping of these errors (backend block).
 - Commit: `fix(llm): harden retry-after parsing, prompt delimiters and provider error texts`
-- [ ] Done
+- [x] Done
 - [ ] Approved
