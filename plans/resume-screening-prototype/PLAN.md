@@ -126,7 +126,7 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - Acceptance criteria: SPEC §5.2–5.3 behavior covered, 100% coverage.
 - Out of scope: file reading.
 - Commit: `feature(text): add text cleaning and quote matching`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 5: File text extraction
