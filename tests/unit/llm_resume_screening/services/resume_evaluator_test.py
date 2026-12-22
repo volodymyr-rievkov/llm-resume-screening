@@ -58,7 +58,6 @@ QUOTE_PROBLEMS = [
 FATAL_PROBLEMS = [
     pytest.param(MISSING, id="missing"),
     pytest.param(EXPLANATION_EMPTY, id="explanation_empty"),
-    pytest.param(EXPLANATION_LONG, id="explanation_too_long"),
 ]
 
 
@@ -171,7 +170,7 @@ async def test_no_retries_means_single_call_and_unconfirmed(sleep):
 
 
 @pytest.mark.parametrize("bad", FATAL_PROBLEMS)
-async def test_missing_or_bad_explanation_never_fixed_fails(sleep, bad):
+async def test_missing_or_empty_explanation_never_fixed_fails(sleep, bad):
     with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
         await _run([_response(GOOD_1, bad)] * 3, sleep)
 
@@ -183,9 +182,55 @@ async def test_fatal_problem_next_to_quote_problem_fails(sleep):
         await _run([response] * 3, sleep)
 
 
-async def test_item_seen_then_missing_on_last_attempt_fails(sleep):
+async def test_quote_problem_item_then_missing_on_last_response_is_accepted_unconfirmed(sleep):
+    result, _ = await _run([_response(GOOD_1, QUOTE_ABSENT), _response(), _response()], sleep)
+
+    assert result[1] == _draft(12, 2, "ok", "not in the resume", confirmed=False)
+
+
+async def test_long_explanation_then_missing_is_accepted_uncut_and_confirmed(sleep):
+    result, _ = await _run([_response(GOOD_1, EXPLANATION_LONG), _response(), _response()], sleep)
+
+    assert result[1] == _draft(12, 1, "e" * 211, "Led a team", confirmed=True)
+
+
+async def test_empty_explanation_then_missing_fails(sleep):
     with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
-        await _run([_response(GOOD_1, QUOTE_ABSENT), _response(), _response()], sleep)
+        await _run([_response(GOOD_1, EXPLANATION_EMPTY), _response(), _response()], sleep)
+
+
+async def test_id_never_rated_in_any_response_fails(sleep):
+    with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
+        await _run([_response(GOOD_1)] * 3, sleep)
+
+
+async def test_long_explanation_never_fixed_is_accepted_uncut(sleep):
+    result, client = await _run([_response(GOOD_1, EXPLANATION_LONG)] * 3, sleep)
+
+    assert len(client.requests) == 3
+    assert result[1] == _draft(12, 1, "e" * 211, "Led a team", confirmed=True)
+
+
+async def test_long_explanation_with_quote_problem_never_fixed_is_unconfirmed(sleep):
+    bad = ("R2", 2, "e" * 211, "not in the resume")
+
+    result, _ = await _run([_response(GOOD_1, bad)] * 3, sleep)
+
+    assert result[1] == _draft(12, 2, "e" * 211, "not in the resume", confirmed=False)
+
+
+async def test_invalid_last_response_after_quote_problem_item_accepts_earlier_item(sleep):
+    result, _ = await _run([_response(GOOD_1, QUOTE_ABSENT), "bad", "bad"], sleep)
+
+    assert result[1] == _draft(12, 2, "ok", "not in the resume", confirmed=False)
+
+
+async def test_blank_quote_with_rating_never_fixed_is_none_and_unconfirmed(sleep):
+    bad = ("R2", 1, "ok", " ")
+
+    result, _ = await _run([_response(GOOD_1, bad)] * 3, sleep)
+
+    assert result[1] == _draft(12, 1, "ok", None, confirmed=False)
 
 
 async def test_never_any_valid_response_fails_after_all_attempts(sleep):

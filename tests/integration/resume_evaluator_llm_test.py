@@ -254,3 +254,28 @@ async def test_provider_error_fails_evaluation_without_waiting(
 
     assert str(raised.value) == "Provider error: boom"
     assert sleeps == []
+
+
+async def test_earlier_quote_problem_item_is_kept_when_missing_from_last_response(
+    settings: Settings, sleep: Sleep
+) -> None:
+    wrong = ("R2", 2, "Claims a team", "вигадана цитата")
+    client = FakeLlmClient([ratings_json(GOOD_1, wrong), ratings_json(), ratings_json()])
+
+    drafts = await _evaluate(client, _two(), settings, sleep)
+
+    assert len(client.requests) == 1 + settings.evaluation_llm_validation_retries
+    assert [(d.requirement_id, d.quote, d.evidence_confirmed) for d in drafts] == [
+        (11, PYTHON_QUOTE, True),
+        (12, "вигадана цитата", False),
+    ]
+
+
+async def test_long_explanation_never_fixed_is_accepted_uncut(settings: Settings, sleep: Sleep) -> None:
+    long_explanation = "e" * 300
+    response = ratings_json(GOOD_1, ("R2", 1, long_explanation, TEAM_QUOTE))
+    client = FakeLlmClient([response] * (1 + settings.evaluation_llm_validation_retries))
+
+    drafts = await _evaluate(client, _two(), settings, sleep)
+
+    assert (drafts[1].explanation, drafts[1].evidence_confirmed) == (long_explanation, True)

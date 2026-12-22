@@ -223,3 +223,12 @@ async def test_item_with_empty_text_that_stays_empty_is_dropped(settings: Settin
 
     assert [r.text for r in result] == [GOOD_CRITICAL[1]]
     assert "text is empty" in client.requests[1].user
+
+
+async def test_blank_quote_becomes_none_and_unconfirmed(settings: Settings, sleep: Sleep) -> None:
+    blank = (CRITICAL, "Django knowledge", " ")
+    client = FakeLlmClient([extraction_json(blank)] * (1 + settings.extraction_llm_validation_retries))
+
+    result = await _run(client, settings, sleep)
+
+    assert [(r.quote, r.quote_confirmed) for r in result] == [(None, False)]

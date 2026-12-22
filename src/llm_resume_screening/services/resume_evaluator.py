@@ -19,7 +19,11 @@ from llm_resume_screening.text.quotes import quote_exists
 RATINGS_SCHEMA_NAME = "ratings"
 FAILED_MESSAGE = "The model did not return a valid rating and explanation for every requirement after retries."
 RATE_LIMIT_MESSAGE = "Rate limit reached. Try again later."
-FATAL_PROBLEMS = {EvaluationProblem.MISSING, EvaluationProblem.EXPLANATION_INVALID}
+QUOTE_PROBLEMS = {
+    EvaluationProblem.QUOTE_MISSING,
+    EvaluationProblem.QUOTE_TOO_LONG,
+    EvaluationProblem.QUOTE_NOT_FOUND,
+}
 
 type Problems = tuple[EvaluationProblem, ...]
 
@@ -93,10 +97,6 @@ class _Outcome:
             else:
                 self.accepted[llm_id] = items[llm_id]
 
-    def has_fatal(self, ordered: list[tuple[str, Requirement]]) -> bool:
-        unresolved = [llm_id for llm_id, _ in ordered if llm_id not in self.accepted]
-        return any(llm_id not in self.last_item or FATAL_PROBLEMS & set(self.problems[llm_id]) for llm_id in unresolved)
-
 
 async def _request_ratings(
     ctx: _Context, pending: list[tuple[str, Requirement]], problems: dict[str, Problems]
@@ -137,13 +137,19 @@ async def _collect(ctx: _Context, ordered: list[tuple[str, Requirement]]) -> _Ou
     return outcome
 
 
-def _assemble(ordered: list[tuple[str, Requirement]], outcome: _Outcome) -> list[RatingDraft]:
-    if outcome.has_fatal(ordered):
+def _fallback_draft(requirement: Requirement, item: RatingItem | None, ctx: _Context) -> RatingDraft:
+    """Accept the last item seen for an id that never passed; fatal when it has none or no explanation."""
+    if item is None or not item.explanation:
         raise EvaluationFailedError(FAILED_MESSAGE)
+    problems = _classify(item, ctx.resume_text, ctx.settings)
+    return _draft(requirement, item, confirmed=not QUOTE_PROBLEMS & set(problems))
+
+
+def _assemble(ordered: list[tuple[str, Requirement]], outcome: _Outcome, ctx: _Context) -> list[RatingDraft]:
     return [
         _draft(requirement, outcome.accepted[llm_id], confirmed=True)
         if llm_id in outcome.accepted
-        else _draft(requirement, outcome.last_item[llm_id], confirmed=False)
+        else _fallback_draft(requirement, outcome.last_item.get(llm_id), ctx)
         for llm_id, requirement in ordered
     ]
 
@@ -160,10 +166,11 @@ async def evaluate_resume(
     sleep: Sleep = asyncio.sleep,
 ) -> list[RatingDraft]:
     ordered = _send_order(requirements)
+    ctx = _Context(client, resume_text, settings, settings.evaluation_llm, sleep)
     try:
-        outcome = await _collect(_Context(client, resume_text, settings, settings.evaluation_llm, sleep), ordered)
+        outcome = await _collect(ctx, ordered)
     except LlmRateLimitError as error:
         raise EvaluationFailedError(RATE_LIMIT_MESSAGE) from error
     except LlmProviderError as error:
         raise _provider_failure(error) from error
-    return _assemble(ordered, outcome)
+    return _assemble(ordered, outcome, ctx)

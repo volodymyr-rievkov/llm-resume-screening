@@ -35,7 +35,7 @@ class ExtractedRequirement(BaseModel):
 
     category: Category
     text: str
-    quote: str
+    quote: str | None
     quote_confirmed: bool
 
 
@@ -130,7 +130,7 @@ def _finalize(candidates: list[_Candidate]) -> list[ExtractedRequirement]:
         ExtractedRequirement(
             category=c.category,
             text=c.text,
-            quote=c.quote,
+            quote=c.quote or None,
             quote_confirmed=not any(p != ExtractionProblem.TEXT_INVALID for p in c.problems),
         )
         for c in candidates

@@ -122,6 +122,21 @@ async def test_no_retries_means_no_repair(sleep):
     assert result[0].quote_confirmed is False
 
 
+async def test_blank_quote_never_fixed_becomes_none_and_unconfirmed(sleep):
+    result, _ = await _run([extraction_json((CRITICAL, "Python", " ")), "bad", "bad"], sleep)
+
+    assert (result[0].quote, result[0].quote_confirmed) == (None, False)
+
+
+async def test_blank_quote_fixed_by_repair_is_confirmed_with_fixed_quote(sleep):
+    result, client = await _run(
+        [extraction_json((CRITICAL, "Python", " ")), repair_json(("R1", "Python", "Python and Django"))], sleep
+    )
+
+    assert len(client.requests) == 2
+    assert (result[0].quote, result[0].quote_confirmed) == ("Python and Django", True)
+
+
 async def test_attempts_are_shared_with_extraction(sleep):
     result, client = await _run(["bad", extraction_json(BAD_QUOTE)], sleep, extraction_llm_validation_retries=1)
 

@@ -560,7 +560,7 @@ when a requirement changed, update the test to the new rule and name it in the r
   the report with the old and the new expectation; gates green with unit 100% and integration ≥95%.
 - Out of scope: storage of `quote=None` (backend block, `Requirement.quote` already allows None).
 - Commit: `fix(evaluation): keep earlier ratings and accept long explanations after retries`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ## backend
