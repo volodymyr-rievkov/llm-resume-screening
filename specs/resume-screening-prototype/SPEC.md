@@ -114,7 +114,6 @@ src/llm_resume_screening/
   ui/api_client.py             ApiClient (sync httpx)
   ui/views/vacancy.py | requirements.py | resumes.py | results.py | session.py
 scripts/export_samples.py      dev tool, not part of the package
-.streamlit/config.toml
 .env.example
 ```
 
@@ -157,7 +156,8 @@ Every new package directory gets an empty `__init__.py`.
 ### 3.3 Other files
 
 - `.env.example`: every variable from 3.1 and 3.2 with its default and a one-line note; `LLM_API_KEY=`.
-- `.streamlit/config.toml`: `[server] maxUploadSize = 5` (MB, matches `MAX_FILE_BYTES`).
+- No `.streamlit/config.toml`: Streamlit keeps its default upload cap, and the API enforces `MAX_FILE_BYTES`
+  (413 `file_too_large`), so `.env` is the single place for the file size limit.
 - `.gitignore`: add `data/` and `samples/`.
 
 ## 4. Domain
@@ -168,7 +168,7 @@ All models are pydantic `BaseModel` with `model_config = ConfigDict(frozen=True)
 
 ```python
 class Category(StrEnum): CRITICAL = "critical"; MUST_HAVE = "must_have"; NICE_TO_HAVE = "nice_to_have"
-class RequirementSource(StrEnum): LLM = "llm"; RECRUITER = "recruiter"
+class RequirementSource(StrEnum): LLM = "llm"; MANUAL = "manual"
 class ResumeStatus(StrEnum): PENDING = "pending"; PROCESSING = "processing"; DONE = "done"; FAILED = "failed"
 class Group(StrEnum): ALL_CRITICAL_MET = "all_critical_met"; CRITICAL_PARTLY_MET = "critical_partly_met"; CRITICAL_NOT_FOUND = "critical_not_found"
 
@@ -185,10 +185,10 @@ class Requirement(BaseModel):
     position: int                  # insertion order within the session, 1-based
     category: Category
     text: str
-    quote: str | None              # None for recruiter-added
-    quote_confirmed: bool | None   # None for recruiter-added
-    source: RequirementSource
-    included: bool                 # False = listed as "not included"
+    quote: str | None              # None for manual
+    quote_confirmed: bool | None   # None for manual
+    source: RequirementSource      # how it was created: LLM extraction or manual entry
+    included: bool                 # True = counts toward the category limit and is evaluated
 
 class Resume(BaseModel):
     id: int
@@ -202,14 +202,21 @@ class Resume(BaseModel):
     model: str | None              # LLM model that produced the ratings
     created_at: datetime
 
-class Rating(BaseModel):
-    resume_id: int
+class RatingDraft(BaseModel):      # evaluator output, not yet tied to a resume (8.4)
     requirement_id: int
     rating: Literal[0, 1, 2]
     explanation: str
     quote: str | None              # None when rating == 0
     evidence_confirmed: bool       # True when rating == 0
+
+class Rating(RatingDraft):         # a stored rating: the draft plus its resume
+    resume_id: int
 ```
+
+`Requirement.included`: extraction can return more items than a category limit (4.2). Items past the limit are
+stored with `included=False` instead of being dropped; the UI lists them under "Not included" and the recruiter can
+swap them in before approval (8.2). Only included requirements count toward limits and are sent for evaluation.
+`models.py` carries a one-line comment on `included` pointing here.
 
 ### 4.2 Rules (`domain/rules.py`)
 
@@ -496,7 +503,7 @@ async def approve_requirements(repo, session, settings) -> None
   existing requirements of the session, calls 8.1, stores items in returned order with `source=LLM`. Per category,
   the first `CATEGORY_LIMITS[c]` items get `included=True`, the rest `included=False`.
 - `add_requirement`: text stripped, 1..`MAX_REQUIREMENT_CHARS` chars (else 422 `invalid_requirement`); category
-  must have room (`category_full`); stored with `source=RECRUITER`, `quote=None`, `quote_confirmed=None`,
+  must have room (`category_full`); stored with `source=MANUAL`, `quote=None`, `quote_confirmed=None`,
   `included=True`.
 - `update_requirement`: same text rule for a new text; the resulting (category, included) must fit the limit,
   counting the other included requirements (`category_full`). `source`, `quote` and `quote_confirmed` never change.
@@ -526,7 +533,7 @@ async def retry_resume(repo, session, resume_id: int) -> Resume
 class EvaluationFailedError(Exception)    # message is shown to the recruiter
 async def evaluate_resume(client, requirements: Sequence[Requirement], resume_text: str, settings, sleep=asyncio.sleep) -> list[RatingDraft]
 ```
-`RatingDraft(BaseModel, frozen)` has `requirement_id: int` and the `Rating` fields except `resume_id`.
+`RatingDraft` is defined in 4.1; `repo.save_ratings` attaches the `resume_id`.
 
 Algorithm (`attempts = 1 + LLM_VALIDATION_RETRIES`, shared by full and partial requests):
 1. `pending` = all requirement ids; `accepted` = {}; `last_item` = {} (last item seen per id); `problems` = None.
@@ -733,7 +740,7 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
 ### 11.4 Requirements (`ui/views/requirements.py`)
 
 - One section per category with "included / limit", then a "Not included" section.
-- Each requirement row: text, quote (or "manual"), badge `LLM` or `Recruiter`, ⚠ "Quote not found in vacancy"
+- Each requirement row: text, quote (or "manual"), badge `LLM` or `Manual`, ⚠ "Quote not found in vacancy"
   when `quote_confirmed is False`, ⚠ "Text too long, shorten it before approval" when `text_too_long`. Before
   approval: an expander with text input, category select, Included checkbox, Save and Delete.
 - An "Add requirement" form (category, text).
@@ -788,6 +795,8 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
   `repository_sqlite_test.py` (Repository ↔ SQLite file in `tmp_path`),
   `extraction_parsers_test.py` (extract_text ↔ pypdf/python-docx on factory bytes),
   `settings_env_file_test.py` (Settings/get_settings ↔ a real `.env` file in `tmp_path`),
+  `settings_env_example_test.py` (Settings ↔ the repo's `.env.example`: its keys equal the upper-cased field names of
+  `Settings` (plus `UiSettings` from block `ui`), and loading it gives every field default, `LLM_API_KEY` empty),
   `extraction_cleaning_test.py` (extract_text ↔ clean_text on factory PDF/DOCX/TXT bytes),
   `cleaning_quotes_test.py` (clean_text ↔ quote_exists on noisy raw text),
   `rules_scoring_test.py` (scoring ↔ the real `CATEGORY_WEIGHTS`: score, group, counts, ranking),

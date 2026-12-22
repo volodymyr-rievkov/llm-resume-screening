@@ -191,6 +191,51 @@ Foundation: dependencies, test infrastructure, settings, domain, text processing
 - [x] Done
 - [x] Approved
 
+### Session 7: Core PR review follow-ups
+- Goal: apply the PR #2 review: a single file size limit in `.env`, `RequirementSource.MANUAL`, a comment on
+  `Requirement.included`, `Rating` built on `RatingDraft`, and a `.env.example` sync check that also compares
+  defaults. The SPEC is already updated (§2, §3.3, §4.1, §8.2, §8.4, §11.4, §13); follow it.
+- Files to touch: `.streamlit/config.toml` (delete the file and the then-empty `.streamlit/` directory),
+  `src/llm_resume_screening/domain/models.py`, `tests/unit/llm_resume_screening/domain/models_test.py`,
+  `tests/unit/llm_resume_screening/config_test.py`, `tests/integration/settings_env_example_test.py` (new),
+  `tests/integration/conftest.py`. `domain/rules.py`, `scoring.py`, `config.py` and `.env.example` do not change
+  (category limits, weights and the 0/1/2 scale stay in code by decision).
+- Steps:
+  1. `RequirementSource`: replace `RECRUITER = "recruiter"` with `MANUAL = "manual"`. Nothing else in `src` or
+     `tests` refers to it (check with a literal search for `RECRUITER` and `recruiter`, ignoring `__pycache__`).
+  2. `Requirement.included`: add a trailing comment `# counted in limits and evaluated; see SPEC §4.1`.
+  3. Define `RatingDraft` before `Rating` and change `Rating` to `class Rating(RatingDraft): resume_id: int` (no
+     repeated fields). `RatingFactory` and `RatingDraftFactory` stay as they are.
+  4. Delete `.streamlit/config.toml`.
+  5. Move `test_env_example_keys_match_settings_fields` out of `tests/unit/llm_resume_screening/config_test.py`
+     (it reads a real file, so it is not a unit test) into `tests/integration/settings_env_example_test.py`,
+     unchanged in what it asserts but reading the file via a fixture. Add an `env_example_path` fixture to
+     `tests/integration/conftest.py` returning `Path(__file__).resolve().parents[2] / ".env.example"` (no
+     dependency on cwd).
+  6. In the same new file add the defaults test: delete every `Settings` env var (`name.upper()` for each field of
+     `Settings.model_fields`) with `monkeypatch.delenv(..., raising=False)`, then
+     `Settings(_env_file=env_example_path)`; its `model_dump(exclude={"llm_api_key"})` equals that of
+     `SettingsFactory.build()` (it uses the model defaults), and `llm_api_key.get_secret_value() == ""`. The env-var cleanup is a
+     fixture in `tests/integration/conftest.py` (reuse or extend the existing `env_dir`/`SETTINGS_ENV_VARS` instead
+     of duplicating it; extending `SETTINGS_ENV_VARS` to all fields is fine).
+- Tests to write first (red):
+  - `models_test.py` `test_enum_values`: the `(RequirementSource.RECRUITER, "recruiter")` case becomes
+    `(RequirementSource.MANUAL, "manual")`; red with `AttributeError` before step 1. This changes an existing case
+    because the requirement changed (SPEC §4.1).
+  - `models_test.py`: `issubclass(Rating, RatingDraft)` and `Rating.model_fields.keys() ==
+    RatingDraft.model_fields.keys() | {"resume_id"}` (one test); red before step 3.
+  - `settings_env_example_test.py` defaults test: show it red by temporarily changing one default in a copy of
+    `.env.example` written to `tmp_path` (or by inverting the assertion once), and say how in the report. The moved
+    keys test passes on arrival (it is a move, not new behavior); record that.
+  - No test for the deleted Streamlit config or the comment on `included` (no behavior).
+- Acceptance criteria: `uv run pytest -m unit` 100% coverage of `src`; `uv run pytest -m integration --cov=src
+  --cov-branch` stays ≥95%; no `RECRUITER`/`recruiter` left in `src`/`tests`; `.streamlit/` gone; no test case lost
+  (the keys test only moved).
+- Out of scope: category limits and weights in `.env`; the UI upload hint text (block `ui`).
+- Commit: `refactor(domain): apply core review follow-ups`
+- [ ] Done
+- [ ] Approved
+
 ## llm
 
 LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-screening-prototype-llm`.
@@ -457,8 +502,11 @@ Streamlit frontend, sample script, README. Branch `feat/resume-screening-prototy
 ### Session 1: UI settings and API client
 - Goal: `UiSettings`, `ApiClient`, `ApiError`.
 - Files to touch: `src/llm_resume_screening/ui/__init__.py`, `ui/settings.py`, `ui/api_client.py`,
-  `.env.example`, unit tests, `tests/integration/ui_client_api_test.py`.
-- Steps: SPEC §3.2 and §11.1; add `API_BASE_URL` and `UI_POLL_SECONDS` to `.env.example`.
+  `.env.example`, unit tests, `tests/integration/ui_client_api_test.py`,
+  `tests/integration/settings_env_example_test.py`.
+- Steps: SPEC §3.2 and §11.1; add `API_BASE_URL` and `UI_POLL_SECONDS` to `.env.example`. Extend
+  `settings_env_example_test.py` (SPEC §13) so the expected keys are the fields of `Settings` and `UiSettings` and the
+  defaults check covers `UiSettings` too.
 - Tests to write first (red):
   - unit with `httpx.MockTransport`: each method's method, path and body; response parsed into the UI models;
     non-2xx with the SPEC body → `ApiError(status, code, message)`; non-2xx without that body (e.g. FastAPI
