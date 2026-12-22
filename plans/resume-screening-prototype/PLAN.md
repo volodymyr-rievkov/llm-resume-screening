@@ -1,6 +1,7 @@
 # PLAN: Resume screening prototype
 
-Spec: `specs/resume-screening-prototype/SPEC.md` (cited as "SPEC §N"). The SPEC is the source of truth for every
+Spec: `specs/resume-screening-prototype/SPEC.md` and the part files its index lists (cited as "SPEC §N"; section
+numbers are global). The SPEC is the source of truth for every
 name, signature, text and rule; this plan only orders the work. If the SPEC is wrong or silent, stop and report.
 
 ## How to execute
