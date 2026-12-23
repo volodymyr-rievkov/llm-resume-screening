@@ -97,7 +97,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: no real sleeps; tasks cleaned up after completion.
 - Out of scope: routes.
 - Commit: `feature(evaluation): add async evaluation runner`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 5: Results and CSV export
