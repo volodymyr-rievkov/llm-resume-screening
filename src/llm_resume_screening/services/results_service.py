@@ -92,15 +92,15 @@ def _candidate(
 
 
 async def build_results(repo: Repository, session: Session, model: str) -> Results:
-    resumes = sorted(await repo.list_resumes(session.id), key=lambda r: r.position)
-    included = [r for r in await repo.list_requirements(session.id) if r.included]
+    inputs = await repo.read_results_inputs(session.id)
+    resumes = sorted(inputs.resumes, key=lambda r: r.position)
+    included = [r for r in inputs.requirements if r.included]
     ordered = [requirement for _, requirement in send_order(included)]
-    all_ratings = await repo.list_ratings(session.id)
     scored = []
     for resume in resumes:
         if resume.status is not ResumeStatus.DONE:
             continue
-        ratings = {x.requirement_id: x for x in all_ratings if x.resume_id == resume.id}
+        ratings = {x.requirement_id: x for x in inputs.ratings if x.resume_id == resume.id}
         group, score, result = _candidate(resume, ordered, ratings)
         scored.append((ranking_key(group, score, resume.position), result))
     evaluated = [

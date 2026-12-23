@@ -6,10 +6,11 @@ from pathlib import Path
 
 import aiosqlite
 import pytest
+from pytest_mock import MockerFixture
 
 from llm_resume_screening.domain.models import Category, Rating, RatingDraft, Requirement, Resume, ResumeStatus
 from llm_resume_screening.storage.database import connect
-from llm_resume_screening.storage.repository import Repository
+from llm_resume_screening.storage.repository import Repository, ResultsInputs
 from tests.integration.conftest import Clock
 from tests.shared.factories.domain import NewRequirementFactory, NewResumeFactory, RatingDraftFactory
 
@@ -290,7 +291,7 @@ async def test_resume_of_another_session_is_not_found_or_deleted(repository: Rep
     other = await repository.create_session()
 
     assert await repository.get_resume(other.id, resume.id) is None
-    await repository.delete_resume(other.id, resume.id)
+    assert await repository.delete_resume(other.id, resume.id) is False
     assert await repository.get_resume(session_id, resume.id) == resume
 
 
@@ -465,3 +466,77 @@ async def test_concurrent_set_vacancy_and_add_requirement_complete_and_stay_cons
     assert stored is not None
     assert stored.vacancy_text == "new vacancy"
     assert len(await repository.list_requirements(session.id)) in (0, 1)  # either order is consistent
+
+
+@pytest.mark.parametrize(
+    ("status", "deleted"),
+    [
+        (ResumeStatus.PENDING, True),
+        (ResumeStatus.DONE, True),
+        (ResumeStatus.FAILED, True),
+        (ResumeStatus.PROCESSING, False),
+    ],
+)
+async def test_delete_resume_is_conditional_on_not_processing(
+    repository: Repository, status: ResumeStatus, deleted: bool
+) -> None:
+    session_id, (resume,) = await _session_with_resumes(repository, 1)
+    await repository.set_resume_status(resume.id, status)
+
+    assert await repository.delete_resume(session_id, resume.id) is deleted
+
+    assert (await repository.get_resume(session_id, resume.id) is None) is deleted
+
+
+async def test_delete_resume_of_another_session_or_unknown_id_reports_false(repository: Repository) -> None:
+    session_id, (resume,) = await _session_with_resumes(repository, 1)
+    other = await repository.create_session()
+
+    assert await repository.delete_resume(other.id, resume.id) is False
+    assert await repository.delete_resume(session_id, resume.id + 100) is False
+
+
+async def test_read_results_inputs_returns_only_the_session_data_by_position(repository: Repository) -> None:
+    session_id, resume, requirements = await _rated_resume(repository)
+    other_id, other_resume, other_requirements = await _rated_resume(repository)
+    await repository.save_ratings(resume.id, _drafts(requirements, 2))
+    await repository.save_ratings(other_resume.id, _drafts(other_requirements, 1))
+
+    inputs = await repository.read_results_inputs(session_id)
+
+    assert inputs == ResultsInputs(
+        resumes=await repository.list_resumes(session_id),
+        requirements=requirements,
+        ratings=await repository.list_ratings(session_id),
+    )
+    assert [r.id for r in inputs.resumes] == [resume.id]
+    assert {rating.resume_id for rating in inputs.ratings} == {resume.id}
+    assert other_id != session_id
+
+
+async def test_read_results_inputs_never_sees_a_replacement_half_way(
+    repository: Repository, mocker: MockerFixture
+) -> None:
+    session_id, resume, requirements = await _rated_resume(repository)
+    await repository.save_ratings(resume.id, _drafts(requirements, 2))
+    await repository.set_resume_status(resume.id, ResumeStatus.DONE, model="m")
+    reading, release = asyncio.Event(), asyncio.Event()
+    original = repository._list_requirements
+
+    async def gated(sid: str) -> list[Requirement]:
+        reading.set()
+        await asyncio.wait_for(release.wait(), timeout=5)
+        return await original(sid)
+
+    mocker.patch.object(repository, "_list_requirements", side_effect=gated)
+
+    read = asyncio.create_task(repository.read_results_inputs(session_id))
+    await asyncio.wait_for(reading.wait(), timeout=5)
+    replace = asyncio.create_task(repository.replace_requirements(session_id, NewRequirementFactory.batch(2)))
+    await asyncio.wait({replace}, timeout=0.1)  # an unprotected replacement would commit here
+    release.set()
+    inputs, _ = await asyncio.wait_for(asyncio.gather(read, replace), timeout=5)
+
+    assert [r.status for r in inputs.resumes] == [ResumeStatus.DONE]
+    assert [r.id for r in inputs.requirements] == [r.id for r in requirements]
+    assert len(inputs.ratings) == len(requirements)

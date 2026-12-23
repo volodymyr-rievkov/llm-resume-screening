@@ -10,6 +10,7 @@ from llm_resume_screening.api.dependencies import (
     get_extraction_client,
     get_repository,
     get_runner,
+    get_session_locks,
 )
 from llm_resume_screening.api.schemas import (
     ExtractRequest,
@@ -24,6 +25,7 @@ from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
 from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.services import requirements_service
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
+from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.storage.repository import Repository
 
 router = APIRouter(prefix="/sessions/{session_id}/requirements")
@@ -49,10 +51,12 @@ async def extract_requirements(  # noqa: PLR0913, PLR0917 - one dependency per c
     client: Annotated[LlmProviderClient, Depends(get_extraction_client)],
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
     settings: Annotated[Settings, Depends(get_app_settings)],
+    locks: Annotated[SessionLocks, Depends(get_session_locks)],
     body: ExtractRequest | None = None,
 ) -> RequirementsOut:
     replace = body.replace if body else False
-    requirements = await requirements_service.run_extraction(repo, client, runner, session, settings, replace=replace)
+    async with locks.hold(repo, session.id) as fresh:
+        requirements = await requirements_service.run_extraction(repo, client, runner, fresh, settings, replace=replace)
     return _to_list_out(requirements, approved=False, settings=settings)
 
 
@@ -73,22 +77,32 @@ async def add_requirement(
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
     settings: Annotated[Settings, Depends(get_app_settings)],
+    locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> RequirementOut:
-    created = await requirements_service.add_requirement(repo, session, body.category, body.text, settings)
+    async with locks.hold(repo, session.id) as fresh:
+        created = await requirements_service.add_requirement(repo, fresh, body.category, body.text, settings)
     return _to_out(created, settings)
 
 
 @router.patch("/{requirement_id}")
-async def update_requirement(
+async def update_requirement(  # noqa: PLR0913, PLR0917 - one dependency per collaborator
     requirement_id: int,
     body: RequirementPatch,
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
     settings: Annotated[Settings, Depends(get_app_settings)],
+    locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> RequirementOut:
-    updated = await requirements_service.update_requirement(
-        repo, session, requirement_id, text=body.text, category=body.category, included=body.included, settings=settings
-    )
+    async with locks.hold(repo, session.id) as fresh:
+        updated = await requirements_service.update_requirement(
+            repo,
+            fresh,
+            requirement_id,
+            text=body.text,
+            category=body.category,
+            included=body.included,
+            settings=settings,
+        )
     return _to_out(updated, settings)
 
 
@@ -97,8 +111,10 @@ async def delete_requirement(
     requirement_id: int,
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
+    locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> Response:
-    await requirements_service.delete_requirement(repo, session, requirement_id)
+    async with locks.hold(repo, session.id) as fresh:
+        await requirements_service.delete_requirement(repo, fresh, requirement_id)
     return Response(status_code=204)
 
 
@@ -107,6 +123,8 @@ async def approve_requirements(
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
     settings: Annotated[Settings, Depends(get_app_settings)],
+    locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> Response:
-    await requirements_service.approve_requirements(repo, session, settings)
+    async with locks.hold(repo, session.id) as fresh:
+        await requirements_service.approve_requirements(repo, fresh, settings)
     return Response(status_code=204)

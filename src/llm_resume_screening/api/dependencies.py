@@ -6,11 +6,12 @@ from typing import Annotated, cast
 
 from fastapi import Depends, Request
 
-from llm_resume_screening.api.errors import AppError
+from llm_resume_screening.api.errors import SESSION_NOT_FOUND_MESSAGE, AppError
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
+from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.storage.repository import Repository
 
 Clock = Callable[[], datetime]
@@ -22,6 +23,10 @@ def get_repository(request: Request) -> Repository:
 
 def get_runner(request: Request) -> EvaluationRunner:
     return cast("EvaluationRunner", request.app.state.runner)
+
+
+def get_session_locks(request: Request) -> SessionLocks:
+    return cast("SessionLocks", request.app.state.session_locks)
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -51,6 +56,6 @@ async def get_active_session(
         await repo.delete_session(session_id)
         session = None
     if session is None:
-        raise AppError(404, "session_not_found", "Session not found.")
+        raise AppError(404, "session_not_found", SESSION_NOT_FOUND_MESSAGE)
     await repo.touch_session(session_id)
     return session

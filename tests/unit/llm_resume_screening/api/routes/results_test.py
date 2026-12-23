@@ -39,7 +39,9 @@ async def test_get_results_builds_with_evaluation_model(
     response = await http.get(_url(session))
 
     assert (response.status_code, response.json()) == (200, results.model_dump(mode="json"))
-    build.assert_awaited_once_with(repo, session, evaluation_client.model)
+    (call,) = build.await_args_list  # GET routes read the unlocked session
+    called_repo, called_session, model = call.args
+    assert (called_repo, called_session.id, model) == (repo, session.id, evaluation_client.model)
 
 
 async def test_get_csv_has_headers_bom_and_rows(http, mocker: MockerFixture, use_session, evaluation_client):

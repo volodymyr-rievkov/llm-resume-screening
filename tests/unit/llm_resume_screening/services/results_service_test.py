@@ -4,6 +4,7 @@ from llm_resume_screening.domain.models import Category, Rating, Requirement, Re
 from llm_resume_screening.domain.scoring import CategoryCount
 from llm_resume_screening.services import results_service as service
 from llm_resume_screening.services.results_service import Results
+from llm_resume_screening.storage.repository import ResultsInputs
 from tests.shared.factories.domain import RatingFactory, RequirementFactory, ResumeFactory, SessionFactory
 
 CRITICAL, MUST_HAVE, NICE = Category.CRITICAL, Category.MUST_HAVE, Category.NICE_TO_HAVE
@@ -19,9 +20,7 @@ def _resume(id_: int, position: int, status: ResumeStatus = ResumeStatus.DONE, *
 
 
 def _setup(repo: Any, resumes: list[Resume], requirements: list[Requirement], ratings: list[Rating]) -> Session:
-    repo.list_resumes.return_value = resumes
-    repo.list_requirements.return_value = requirements
-    repo.list_ratings.return_value = ratings
+    repo.read_results_inputs.return_value = ResultsInputs(resumes=resumes, requirements=requirements, ratings=ratings)
     return SessionFactory.build()
 
 
@@ -36,9 +35,10 @@ async def test_loads_data_of_the_session_and_reports_the_model(repo):
     results = await service.build_results(repo, session, MODEL)
 
     assert results.model == MODEL
-    repo.list_resumes.assert_awaited_once_with(session.id)
-    repo.list_requirements.assert_awaited_once_with(session.id)
-    repo.list_ratings.assert_awaited_once_with(session.id)
+    repo.read_results_inputs.assert_awaited_once_with(session.id)
+    repo.list_resumes.assert_not_called()
+    repo.list_requirements.assert_not_called()
+    repo.list_ratings.assert_not_called()
 
 
 async def test_no_done_resumes_gives_empty_evaluated(repo):

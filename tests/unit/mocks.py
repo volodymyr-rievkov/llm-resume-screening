@@ -1,5 +1,7 @@
 """Reusable unit-test mocks; unit-only (integration tests use real components)."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -9,6 +11,7 @@ import aiosqlite
 from pydantic import BaseModel
 from pytest_mock import MockerFixture
 
+from llm_resume_screening.domain.models import Session
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.storage.repository import Repository
 
@@ -49,3 +52,21 @@ def make_repository(mocker: MockerFixture) -> Any:
 def make_runner(mocker: MockerFixture) -> Any:
     """Autospec `EvaluationRunner` (`start` stays sync, `cancel` and `wait` are `AsyncMock`)."""
     return mocker.create_autospec(EvaluationRunner, instance=True)
+
+
+class FakeSessionLocks:
+    """Stand-in for `SessionLocks`: `hold` yields `fresh` and records `held` (repo, id) and `events`."""
+
+    def __init__(self) -> None:
+        self.fresh: Session | None = None
+        self.held: list[tuple[Any, str]] = []
+        self.events: list[str] = []
+
+    @asynccontextmanager
+    async def hold(self, repo: Any, session_id: str) -> AsyncIterator[Session | None]:
+        self.held.append((repo, session_id))
+        self.events.append("enter")
+        try:
+            yield self.fresh
+        finally:
+            self.events.append("exit")

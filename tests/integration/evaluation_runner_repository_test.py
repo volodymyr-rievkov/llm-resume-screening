@@ -1,5 +1,9 @@
 """Evaluation runner with the real repository (SQLite) and a scripted LLM client; SPEC section 8.5."""
 
+import asyncio
+
+from pytest_mock import MockerFixture
+
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, Resume, ResumeStatus
 from llm_resume_screening.llm.client import LlmError, LlmRateLimitError, LlmRequest
@@ -16,6 +20,7 @@ TEAM_QUOTE = "leads a team"
 GOOD = ratings_json(("R1", 2, "Uses Python", PYTHON_QUOTE), ("R2", 1, "Leads a team", TEAM_QUOTE))
 INVALID = "not json"
 RATE_LIMIT_MESSAGE = "Rate limit reached. Try again in 12 s."
+WAIT_SECONDS = 5
 
 
 class _GrowingClient(FakeLlmClient):
@@ -43,6 +48,7 @@ async def _session_with_resumes(repository: Repository, count: int) -> str:
     await repository.add_requirement(session.id, NewRequirementFactory.build(included=False))
     for _ in range(count):
         await repository.add_resume(session.id, NewResumeFactory.build(text=RESUME))
+    await repository.set_requirements_approved(session.id, approved=True)
     return session.id
 
 
@@ -132,3 +138,33 @@ async def test_rate_limit_stops_the_batch_and_a_later_start_finishes_the_rest(
         ResumeStatus.FAILED,
         ResumeStatus.DONE,
     ]
+
+
+async def test_resume_retried_while_the_last_worker_is_exiting_is_evaluated(
+    repository: Repository, settings: Settings, sleep: Sleep, mocker: MockerFixture
+) -> None:
+    session_id = await _session_with_resumes(repository, 1)
+    (resume,) = await _resumes(repository, session_id)
+    client = FakeLlmClient([GOOD, GOOD])
+    runner = _runner(repository, client, settings, sleep)
+    claim, exiting, release = repository.claim_next_pending, asyncio.Event(), asyncio.Event()
+
+    async def gated_claim(sid: str) -> Resume | None:
+        claimed = await claim(sid)
+        if claimed is None:  # the worker already decided to exit
+            exiting.set()
+            await asyncio.wait_for(release.wait(), timeout=WAIT_SECONDS)
+        return claimed
+
+    mocker.patch.object(repository, "claim_next_pending", side_effect=gated_claim)
+    runner.start(session_id)
+    await asyncio.wait_for(exiting.wait(), timeout=WAIT_SECONDS)  # first resume done, worker about to end
+
+    await repository.set_resume_status(resume.id, ResumeStatus.PENDING)  # a retry arrives now
+    runner.start(session_id)
+    release.set()
+    while runner.is_running(session_id):
+        await asyncio.wait_for(runner.wait(session_id), timeout=WAIT_SECONDS)
+
+    assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.DONE]
+    assert len(client.requests) == 2

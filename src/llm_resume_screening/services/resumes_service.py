@@ -47,9 +47,8 @@ async def get_resume(repo: Repository, session: Session, resume_id: int) -> Resu
 
 async def delete_resume(repo: Repository, session: Session, resume_id: int) -> None:
     resume = await get_resume(repo, session, resume_id)
-    if resume.status is ResumeStatus.PROCESSING:
+    if resume.status is ResumeStatus.PROCESSING or not await repo.delete_resume(session.id, resume_id):
         raise AppError(409, "resume_processing", "The resume is being evaluated.")
-    await repo.delete_resume(session.id, resume_id)
 
 
 async def retry_resume(repo: Repository, session: Session, resume_id: int) -> Resume:

@@ -10,7 +10,7 @@ from llm_resume_screening.domain.models import RatingDraft, Resume, ResumeStatus
 from llm_resume_screening.services import evaluation_runner
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.services.resume_evaluator import EvaluationFailedError, EvaluationRateLimitedError
-from tests.shared.factories.domain import RatingDraftFactory, RequirementFactory, ResumeFactory
+from tests.shared.factories.domain import RatingDraftFactory, RequirementFactory, ResumeFactory, SessionFactory
 from tests.shared.fake_llm import FakeLlmClient
 
 SESSION_ID = "session-1"
@@ -48,6 +48,7 @@ def evaluate(mocker: MockerFixture, drafts: list[RatingDraft]) -> Any:
 def build_runner(
     repo: Any, client: FakeLlmClient, sleep: Any, included: list[Any], settings: Settings
 ) -> Callable[[int], EvaluationRunner]:
+    repo.get_session.return_value = SessionFactory.build(id=SESSION_ID, requirements_approved=True)
     repo.list_requirements.return_value = [*included, RequirementFactory.build(included=False)]
 
     def build(concurrency: int = 1) -> EvaluationRunner:
@@ -379,3 +380,154 @@ async def test_cancel_all_cancels_every_session_and_resets_their_processing_resu
 
 async def test_cancel_all_without_tasks_is_a_no_op(runner: EvaluationRunner) -> None:
     await asyncio.wait_for(runner.cancel_all(), timeout=WAIT_TIMEOUT)
+
+
+async def _settle(runner: EvaluationRunner) -> None:
+    """Wait until no task runs for the session, including tasks started by a restart request."""
+    while runner.is_running(SESSION_ID):
+        await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+
+@pytest.mark.parametrize(
+    "session",
+    [None, SessionFactory.build(id=SESSION_ID, requirements_approved=False)],
+    ids=["deleted", "not_approved"],
+)
+async def test_task_for_a_missing_or_unapproved_session_claims_nothing(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, session: Any
+) -> None:
+    repo.get_session.return_value = session
+    _queue(repo, ResumeFactory.batch(1))
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.get_session.assert_awaited_once_with(SESSION_ID)
+    repo.claim_next_pending.assert_not_called()
+    evaluate.assert_not_called()
+
+
+async def test_start_while_the_task_is_ending_runs_a_new_task_for_the_late_resume(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    late = ResumeFactory.build()
+    claims: list[Resume | None] = [None, late, None]  # the first worker already got None when start is called
+    first_claim_started, release = asyncio.Event(), asyncio.Event()
+
+    async def claim(_session_id: str) -> Resume | None:
+        result = claims.pop(0)
+        if result is None and not first_claim_started.is_set():
+            first_claim_started.set()
+            await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
+        return result
+
+    repo.claim_next_pending.side_effect = claim
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(first_claim_started.wait(), timeout=WAIT_TIMEOUT)
+    runner.start(SESSION_ID)
+    release.set()
+    await _settle(runner)
+
+    repo.save_ratings.assert_awaited_once()
+    assert repo.save_ratings.await_args.args[0] == late.id
+    assert repo.get_session.await_count == 2
+
+
+async def test_start_during_a_rate_limit_stop_continues_after_the_stop(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient, drafts: list[RatingDraft]
+) -> None:
+    limited, waiting = ResumeFactory.batch(2)
+    _queue(repo, [limited, waiting])
+    evaluating, release = asyncio.Event(), asyncio.Event()
+
+    async def run(_client: Any, _requirements: Any, text: str, *_rest: Any) -> list[RatingDraft]:
+        if text == limited.text:
+            evaluating.set()
+            await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
+            raise EvaluationRateLimitedError(RATE_LIMIT_MESSAGE)
+        return drafts
+
+    evaluate.side_effect = run
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(evaluating.wait(), timeout=WAIT_TIMEOUT)
+    runner.start(SESSION_ID)
+    release.set()
+    await _settle(runner)
+
+    repo.set_resume_status.assert_any_await(limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE)
+    repo.set_resume_status.assert_any_await(waiting.id, ResumeStatus.DONE, model=client.model)
+
+
+async def test_start_while_idle_after_a_finished_task_starts_one_task_only(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    _queue(repo, [])
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+    await _settle(runner)
+
+    assert repo.get_session.await_count == 1
+
+
+@pytest.mark.parametrize("cancel_all", [False, True], ids=["cancel", "cancel_all"])
+async def test_cancel_clears_a_restart_request(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, cancel_all: bool
+) -> None:
+    _queue(repo, [ResumeFactory.build()])
+    started = asyncio.Event()
+
+    async def run(*_args: Any) -> list[RatingDraft]:
+        started.set()
+        await asyncio.Event().wait()
+        return []
+
+    evaluate.side_effect = run
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(started.wait(), timeout=WAIT_TIMEOUT)
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.cancel_all() if cancel_all else runner.cancel(SESSION_ID), timeout=WAIT_TIMEOUT)
+    await asyncio.sleep(0)  # a wrongly restarted task would begin here
+
+    assert not runner.is_running(SESSION_ID)
+    assert repo.get_session.await_count == 1
+
+
+async def test_start_while_a_cancel_is_finishing_does_not_restart(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    _queue(repo, [ResumeFactory.build()])
+    started, resetting, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def run(*_args: Any) -> list[RatingDraft]:
+        started.set()
+        await asyncio.Event().wait()
+        return []
+
+    async def record(*_args: Any, **_kwargs: Any) -> None:
+        resetting.set()
+        await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
+
+    evaluate.side_effect = run
+    repo.set_resume_status.side_effect = record
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(started.wait(), timeout=WAIT_TIMEOUT)
+    cancelling = asyncio.create_task(runner.cancel(SESSION_ID))
+    await asyncio.wait_for(resetting.wait(), timeout=WAIT_TIMEOUT)
+    runner.start(SESSION_ID)  # the cancelled task is still registered, so this is only a restart request
+    release.set()
+    await asyncio.wait_for(cancelling, timeout=WAIT_TIMEOUT)
+    await asyncio.sleep(0)
+    assert not runner.is_running(SESSION_ID)
+    assert repo.get_session.await_count == 1
+
+    repo.set_resume_status.side_effect = None
+    _queue(repo, [])
+    runner.start(SESSION_ID)  # a leftover request would make this task start once more
+    await _settle(runner)
+
+    assert repo.get_session.await_count == 2

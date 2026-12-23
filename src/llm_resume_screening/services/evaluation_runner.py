@@ -27,18 +27,28 @@ class EvaluationRunner:
         self._settings = settings
         self._sleep = sleep
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._restart_requests: set[str] = set()
 
     def start(self, session_id: str) -> None:
         if session_id in self._tasks:
+            self._restart_requests.add(session_id)  # the running task may be ending and miss new work
             return
         task = asyncio.create_task(self._run(session_id))
         self._tasks[session_id] = task
-        task.add_done_callback(lambda _: self._tasks.pop(session_id, None))
+        task.add_done_callback(lambda done: self._on_done(session_id, done))
+
+    def _on_done(self, session_id: str, task: asyncio.Task[None]) -> None:
+        self._tasks.pop(session_id, None)
+        restart = session_id in self._restart_requests
+        self._restart_requests.discard(session_id)
+        if restart and not task.cancelled():
+            self.start(session_id)
 
     def is_running(self, session_id: str) -> bool:
         return session_id in self._tasks
 
     async def cancel(self, session_id: str) -> None:
+        self._restart_requests.discard(session_id)
         if (task := self._tasks.get(session_id)) is None:
             return
         task.cancel()
@@ -46,6 +56,7 @@ class EvaluationRunner:
             await task
 
     async def cancel_all(self) -> None:
+        self._restart_requests.clear()
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -56,6 +67,9 @@ class EvaluationRunner:
             await task
 
     async def _run(self, session_id: str) -> None:
+        session = await self._repo.get_session(session_id)
+        if session is None or not session.requirements_approved:
+            return
         requirements = [r for r in await self._repo.list_requirements(session_id) if r.included]
         stop = asyncio.Event()
         async with asyncio.TaskGroup() as group:

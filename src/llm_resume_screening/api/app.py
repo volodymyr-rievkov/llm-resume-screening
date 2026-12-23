@@ -15,6 +15,7 @@ from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.llm.openai_client import OpenAiCompatibleClient
 from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
+from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.storage.database import connect
 from llm_resume_screening.storage.repository import Repository
 
@@ -65,6 +66,7 @@ def create_app(
     app = FastAPI(lifespan=lifespan)
     app.state.settings = settings
     app.state.clock = now
+    app.state.session_locks = SessionLocks()
     app.add_exception_handler(AppError, app_error_handler)  # type: ignore[arg-type]
     for error_type in LLM_ERROR_TYPES:
         app.add_exception_handler(error_type, llm_error_handler)

@@ -7,6 +7,7 @@ from llm_resume_screening.domain.models import Rating, Requirement, Resume, Resu
 from llm_resume_screening.storage.repository import (
     NewRequirement,
     Repository,
+    ResultsInputs,
     rating_from_row,
     requirement_from_row,
     resume_from_row,
@@ -233,10 +234,15 @@ async def test_count_resumes_returns_count() -> None:
     assert await repository.count_resumes("s1") == 4
 
 
-async def test_delete_resume_commits(repository: Repository, conn) -> None:
-    await repository.delete_resume("s1", 5)
+@pytest.mark.parametrize(("rowcount", "deleted"), [(1, True), (0, False)])
+async def test_delete_resume_reports_whether_a_row_was_deleted(rowcount: int, deleted: bool) -> None:
+    conn = make_connection(rowcount=rowcount)
 
-    assert conn.execute.call_args.args[1] == (5, "s1")
+    result = await Repository(conn, lambda: FIXED_TIME).delete_resume("s1", 5)
+
+    assert result is deleted
+    assert conn.execute.call_args.args[1] == (5, "s1", ResumeStatus.PROCESSING.value)
+    assert "status != ?" in conn.execute.call_args.args[0]
     conn.commit.assert_awaited_once()
 
 
@@ -291,6 +297,22 @@ async def test_list_ratings_maps_rows() -> None:
     assert await repository.list_ratings("s1") == ratings
 
 
+async def test_read_results_inputs_reads_all_three_in_one_transaction() -> None:
+    resumes, requirements, ratings = ResumeFactory.batch(2), RequirementFactory.batch(2), RatingFactory.batch(2)
+    conn = make_connection()
+    conn.cursor.fetchall.side_effect = [
+        [row_of(m) for m in resumes],
+        [row_of(m) for m in requirements],
+        [row_of(m) for m in ratings],
+    ]
+
+    inputs = await Repository(conn, lambda: FIXED_TIME).read_results_inputs("s1")
+
+    assert inputs == ResultsInputs(resumes=resumes, requirements=requirements, ratings=ratings)
+    assert conn.execute.call_count == 3
+    conn.commit.assert_awaited_once()
+
+
 READ_CASES = [
     pytest.param(lambda r: r.get_session("s"), [], id="get_session"),
     pytest.param(lambda r: r.get_requirement("s", 1), [], id="get_requirement"),
@@ -300,6 +322,7 @@ READ_CASES = [
     pytest.param(lambda r: r.list_resumes("s"), [], id="list_resumes"),
     pytest.param(lambda r: r.count_resumes("s"), [{"count": 0}], id="count_resumes"),
     pytest.param(lambda r: r.list_ratings("s"), [], id="list_ratings"),
+    pytest.param(lambda r: r.read_results_inputs("s"), [], id="read_results_inputs"),
 ]
 WRITE_CASES = [
     pytest.param(lambda r: r.create_session(), id="create_session"),

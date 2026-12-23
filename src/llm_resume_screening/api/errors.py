@@ -9,6 +9,8 @@ from fastapi.responses import JSONResponse
 from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError
 from llm_resume_screening.services.requirements_extractor import ExtractionFailedError
 
+SESSION_NOT_FOUND_MESSAGE = "Session not found."
+
 
 class AppError(Exception):
     def __init__(self, status_code: int, code: str, message: str, headers: Mapping[str, str] | None = None) -> None:

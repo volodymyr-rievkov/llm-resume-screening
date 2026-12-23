@@ -151,9 +151,19 @@ async def test_delete_resume_processing(repo):
 async def test_delete_resume_deletes(repo, status):
     session = _session()
     repo.get_resume.return_value = ResumeFactory.build(status=status)
+    repo.delete_resume.return_value = True
 
     await service.delete_resume(repo, session, 7)
 
+    repo.delete_resume.assert_awaited_once_with(session.id, 7)
+
+
+async def test_delete_resume_claimed_after_the_check_is_processing(repo):
+    session = _session()
+    repo.get_resume.return_value = ResumeFactory.build(status=ResumeStatus.PENDING)
+    repo.delete_resume.return_value = False
+
+    assert await _code(service.delete_resume(repo, session, 7)) == (409, "resume_processing")
     repo.delete_resume.assert_awaited_once_with(session.id, 7)
 
 

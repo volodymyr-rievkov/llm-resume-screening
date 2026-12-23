@@ -42,6 +42,12 @@ class NewResume(FrozenModel):
     model: str | None
 
 
+class ResultsInputs(FrozenModel):
+    resumes: list[Resume]
+    requirements: list[Requirement]
+    ratings: list[Rating]
+
+
 def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat(timespec="microseconds")
 
@@ -213,10 +219,13 @@ class Repository:
             )
             return requirement_from_row(rows[0]) if rows else None
 
+    async def _list_requirements(self, session_id: str) -> list[Requirement]:
+        rows = await self._query("SELECT * FROM requirements WHERE session_id = ? ORDER BY position", (session_id,))
+        return [requirement_from_row(row) for row in rows]
+
     async def list_requirements(self, session_id: str) -> list[Requirement]:
         async with self._transaction():
-            rows = await self._query("SELECT * FROM requirements WHERE session_id = ? ORDER BY position", (session_id,))
-            return [requirement_from_row(row) for row in rows]
+            return await self._list_requirements(session_id)
 
     async def update_requirement(self, requirement: Requirement) -> Requirement:
         async with self._transaction():
@@ -276,19 +285,26 @@ class Repository:
             )
             return resume_from_row(rows[0]) if rows else None
 
+    async def _list_resumes(self, session_id: str) -> list[Resume]:
+        rows = await self._query("SELECT * FROM resumes WHERE session_id = ? ORDER BY position", (session_id,))
+        return [resume_from_row(row) for row in rows]
+
     async def list_resumes(self, session_id: str) -> list[Resume]:
         async with self._transaction():
-            rows = await self._query("SELECT * FROM resumes WHERE session_id = ? ORDER BY position", (session_id,))
-            return [resume_from_row(row) for row in rows]
+            return await self._list_resumes(session_id)
 
     async def count_resumes(self, session_id: str) -> int:
         async with self._transaction():
             rows = await self._query("SELECT COUNT(*) AS count FROM resumes WHERE session_id = ?", (session_id,))
             return int(rows[0]["count"])
 
-    async def delete_resume(self, session_id: str, resume_id: int) -> None:
+    async def delete_resume(self, session_id: str, resume_id: int) -> bool:
         async with self._transaction():
-            await self._execute("DELETE FROM resumes WHERE id = ? AND session_id = ?", (resume_id, session_id))
+            deleted = await self._execute(
+                "DELETE FROM resumes WHERE id = ? AND session_id = ? AND status != ?",
+                (resume_id, session_id, ResumeStatus.PROCESSING.value),
+            )
+            return deleted > 0
 
     async def set_resume_status(
         self, resume_id: int, status: ResumeStatus, error: str | None = None, model: str | None = None
@@ -327,11 +343,22 @@ class Repository:
                 ],
             )
 
+    async def _list_ratings(self, session_id: str) -> list[Rating]:
+        rows = await self._query(
+            "SELECT ratings.* FROM ratings JOIN resumes ON resumes.id = ratings.resume_id "
+            "WHERE resumes.session_id = ? ORDER BY ratings.resume_id, ratings.requirement_id",
+            (session_id,),
+        )
+        return [rating_from_row(row) for row in rows]
+
     async def list_ratings(self, session_id: str) -> list[Rating]:
         async with self._transaction():
-            rows = await self._query(
-                "SELECT ratings.* FROM ratings JOIN resumes ON resumes.id = ratings.resume_id "
-                "WHERE resumes.session_id = ? ORDER BY ratings.resume_id, ratings.requirement_id",
-                (session_id,),
+            return await self._list_ratings(session_id)
+
+    async def read_results_inputs(self, session_id: str) -> ResultsInputs:
+        async with self._transaction():
+            return ResultsInputs(
+                resumes=await self._list_resumes(session_id),
+                requirements=await self._list_requirements(session_id),
+                ratings=await self._list_ratings(session_id),
             )
-            return [rating_from_row(row) for row in rows]

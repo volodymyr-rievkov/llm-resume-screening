@@ -308,7 +308,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: every mutating route from SPEC §8.8 runs inside `hold`; unit coverage 100%, integration ≥95%;
   no test waits without a timeout.
 - Commit: `fix(backend): serialize session changes and close evaluation races`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 11: Lifecycle and file handling hardening

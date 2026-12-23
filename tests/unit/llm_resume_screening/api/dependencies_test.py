@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from llm_resume_screening.api import dependencies
-from llm_resume_screening.api.errors import AppError
+from llm_resume_screening.api.errors import SESSION_NOT_FOUND_MESSAGE, AppError
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from tests.shared.factories.domain import FIXED_TIME, SessionFactory
@@ -35,6 +35,7 @@ async def test_missing_session_is_not_found(repo, ttl_settings):
         await _active(repo, ttl_settings)
 
     assert (info.value.status_code, info.value.code) == (404, "session_not_found")
+    assert info.value.message == SESSION_NOT_FOUND_MESSAGE
     repo.get_session.assert_awaited_once_with("sid")
     repo.touch_session.assert_not_awaited()
 
@@ -67,6 +68,7 @@ async def test_active_session_is_touched_and_returned(repo, ttl_settings, offset
     [
         (dependencies.get_repository, "repository"),
         (dependencies.get_runner, "runner"),
+        (dependencies.get_session_locks, "session_locks"),
         (dependencies.get_app_settings, "settings"),
         (dependencies.get_clock, "clock"),
         (dependencies.get_extraction_client, "extraction_client"),

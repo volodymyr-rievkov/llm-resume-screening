@@ -9,11 +9,13 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from pytest_mock import MockerFixture
 
 from llm_resume_screening.api.app import create_app, utc_now
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category
-from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateLimitError
+from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateLimitError, LlmRequest
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.services.requirements_extractor import EXTRACTION_SCHEMA_NAME
 from llm_resume_screening.services.resume_evaluator import RATINGS_SCHEMA_NAME
@@ -22,6 +24,7 @@ from tests.shared.fake_llm import FakeLlmClient
 from tests.shared.llm_responses import extraction_json, ratings_json
 
 WAIT_SECONDS = 10
+PROBE_SECONDS = 0.1  # how long a request that must stay blocked is watched
 VACANCY = "Потрібен Python розробник. Знання Django є обов'язковим. Досвід з Docker буде перевагою."
 DJANGO_QUOTE = "Знання Django є обов'язковим"
 PYTHON_QUOTE = "Потрібен Python розробник"
@@ -45,19 +48,30 @@ RATINGS_B_ALL = ratings_json(
 
 
 @asynccontextmanager
-async def _serve(
+async def _serve_app(
     settings: Settings,
     extraction_client: FakeLlmClient,
     evaluation_client: FakeLlmClient,
     now: Clock | None = None,
-) -> AsyncIterator[tuple[httpx.AsyncClient, EvaluationRunner]]:
+) -> AsyncIterator[tuple[httpx.AsyncClient, FastAPI]]:
     app = create_app(
         settings, extraction_client=extraction_client, evaluation_client=evaluation_client, now=now or utc_now
     )
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
-            yield http, app.state.runner
+            yield http, app
+
+
+@asynccontextmanager
+async def _serve(
+    settings: Settings,
+    extraction_client: FakeLlmClient,
+    evaluation_client: FakeLlmClient,
+    now: Clock | None = None,
+) -> AsyncIterator[tuple[httpx.AsyncClient, EvaluationRunner]]:
+    async with _serve_app(settings, extraction_client, evaluation_client, now) as (http, app):
+        yield http, app.state.runner
 
 
 async def _post_resume(http: httpx.AsyncClient, base: str, filename: str, text: str) -> httpx.Response:
@@ -297,3 +311,203 @@ async def test_resume_rules_text_delete_and_failed_retry_flow(api_settings: Sett
         assert _code(await http.delete(f"{base}/resumes/999")) == (404, "resume_not_found")
         assert (await http.delete(f"{base}/resumes/{second['id']}")).status_code == 204
         assert (await http.get(f"{base}")).json()["resume_count"] == 1
+
+
+# ---- concurrent changes of one session (SPEC section 8.8) ----
+
+
+class _GatedClient(FakeLlmClient):
+    """Holds every call until `release` is set, so a request can be kept inside its LLM call."""
+
+    def __init__(self, responses: list[str | LlmError]) -> None:
+        super().__init__(responses)
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def complete_json(self, request: LlmRequest) -> str:
+        self.started.set()
+        await asyncio.wait_for(self.release.wait(), WAIT_SECONDS)
+        return await super().complete_json(request)
+
+
+class _Gate:
+    def __init__(self) -> None:
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+
+
+def _gate_first_call(mocker: MockerFixture, target: object, name: str) -> _Gate:
+    """After its first call ran, `target.name` waits for `release`: the check is made, the write is not."""
+    gate, original, calls = _Gate(), getattr(target, name), 0
+
+    async def gated(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        result = await original(*args, **kwargs)
+        calls += 1
+        if calls == 1:
+            gate.reached.set()
+            await asyncio.wait_for(gate.release.wait(), WAIT_SECONDS)
+        return result
+
+    mocker.patch.object(target, name, side_effect=gated)
+    return gate
+
+
+async def _still_waiting(task: asyncio.Task[httpx.Response]) -> bool:
+    done, _ = await asyncio.wait({task}, timeout=PROBE_SECONDS)
+    return not done
+
+
+async def test_approve_during_a_running_extraction_waits_and_approves_the_new_requirements(
+    api_settings: Settings,
+) -> None:
+    extraction_client = _GatedClient([EXTRACTION, EXTRACTION])
+
+    async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http)
+        extraction_client.release.set()
+        first = (await http.post(f"{base}/requirements/extract")).json()
+        extraction_client.release.clear()
+        extraction_client.started.clear()
+        second = asyncio.create_task(http.post(f"{base}/requirements/extract"))
+        await asyncio.wait_for(extraction_client.started.wait(), WAIT_SECONDS)
+        approve = asyncio.create_task(http.post(f"{base}/requirements/approve"))
+
+        assert await _still_waiting(approve)
+        extraction_client.release.set()
+        extracted, approved = await asyncio.wait_for(asyncio.gather(second, approve), WAIT_SECONDS)
+
+        assert (extracted.status_code, approved.status_code) == (200, 204)
+        listed = (await http.get(f"{base}/requirements")).json()
+        assert listed["approved"] is True
+        new_ids = [item["id"] for item in extracted.json()["items"]]
+        assert [item["id"] for item in listed["items"]] == new_ids
+        assert set(new_ids).isdisjoint(item["id"] for item in first["items"])
+        assert (await http.get(f"{base}/results")).status_code == 200
+
+
+async def test_vacancy_replaced_during_an_extraction_leaves_no_requirements_of_the_old_vacancy(
+    api_settings: Settings,
+) -> None:
+    extraction_client = _GatedClient([EXTRACTION])
+
+    async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http)
+        extracting = asyncio.create_task(http.post(f"{base}/requirements/extract"))
+        await asyncio.wait_for(extraction_client.started.wait(), WAIT_SECONDS)
+        new_vacancy = VACANCY + " Ще одна вимога."
+        replacing = asyncio.create_task(http.put(f"{base}/vacancy", json={"text": new_vacancy, "replace": True}))
+
+        assert await _still_waiting(replacing)
+        extraction_client.release.set()
+        extracted, replaced = await asyncio.wait_for(asyncio.gather(extracting, replacing), WAIT_SECONDS)
+
+        assert (extracted.status_code, replaced.status_code, replaced.json()["changed"]) == (200, 200, True)
+        assert (await http.get(f"{base}/requirements")).json()["items"] == []
+        assert (await http.get(f"{base}/vacancy")).json() == {"text": new_vacancy}
+
+
+async def test_simultaneous_uploads_of_the_same_text_give_one_created_and_one_duplicate(
+    api_settings: Settings, mocker: MockerFixture
+) -> None:
+    async with _serve_app(api_settings, FakeLlmClient([]), FakeLlmClient([])) as (http, app):
+        base = await _new_session(http)
+        gate = _gate_first_call(mocker, app.state.repository, "find_resume_by_hash")
+        first = asyncio.create_task(_post_resume(http, base, "a.txt", RESUME_A))
+        await asyncio.wait_for(gate.reached.wait(), WAIT_SECONDS)
+        second = asyncio.create_task(_post_resume(http, base, "a-copy.txt", RESUME_A))
+
+        assert await _still_waiting(second)
+        gate.release.set()
+        created, duplicate = await asyncio.wait_for(asyncio.gather(first, second), WAIT_SECONDS)
+
+        assert (created.status_code, duplicate.status_code) == (201, 200)
+        assert duplicate.json() == {"resume": created.json()["resume"], "duplicate": True}
+        assert len((await http.get(f"{base}/resumes")).json()) == 1
+
+
+async def test_simultaneous_uploads_never_exceed_the_resume_limit(
+    api_settings: Settings, mocker: MockerFixture
+) -> None:
+    settings = api_settings.model_copy(update={"max_resumes_per_session": 1})
+    async with _serve_app(settings, FakeLlmClient([]), FakeLlmClient([])) as (http, app):
+        base = await _new_session(http)
+        gate = _gate_first_call(mocker, app.state.repository, "count_resumes")
+        first = asyncio.create_task(_post_resume(http, base, "a.txt", RESUME_A))
+        await asyncio.wait_for(gate.reached.wait(), WAIT_SECONDS)
+        second = asyncio.create_task(_post_resume(http, base, "b.txt", RESUME_B))
+
+        assert await _still_waiting(second)
+        gate.release.set()
+        accepted, rejected = await asyncio.wait_for(asyncio.gather(first, second), WAIT_SECONDS)
+
+        assert (accepted.status_code, _code(rejected)) == (201, (409, "resume_limit_reached"))
+        assert len((await http.get(f"{base}/resumes")).json()) == 1
+
+
+async def test_double_retry_of_a_failed_resume_succeeds_once_and_evaluates_once(
+    api_settings: Settings, mocker: MockerFixture
+) -> None:
+    evaluation_client = FakeLlmClient([LlmProviderError("down"), RATINGS_B_ALL])
+
+    async with _serve_app(api_settings, FakeLlmClient([EXTRACTION]), evaluation_client) as (http, app):
+        base = await _new_session(http)
+        await http.post(f"{base}/requirements/extract")
+        await http.post(f"{base}/requirements/approve")
+        resume_id = (await _post_resume(http, base, "b.txt", RESUME_B)).json()["resume"]["id"]
+        await http.post(f"{base}/evaluation")
+        await asyncio.wait_for(app.state.runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+        gate = _gate_first_call(mocker, app.state.repository, "get_resume")
+        first = asyncio.create_task(http.post(f"{base}/resumes/{resume_id}/retry"))
+        await asyncio.wait_for(gate.reached.wait(), WAIT_SECONDS)
+        second = asyncio.create_task(http.post(f"{base}/resumes/{resume_id}/retry"))
+
+        assert await _still_waiting(second)
+        gate.release.set()
+        retried, rejected = await asyncio.wait_for(asyncio.gather(first, second), WAIT_SECONDS)
+        await asyncio.wait_for(app.state.runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+
+        assert (retried.status_code, _code(rejected)) == (200, (409, "invalid_state"))
+        assert (await http.get(f"{base}/resumes")).json()[0]["status"] == "done"
+        assert len(evaluation_client.requests) == 2  # the failed run and one retry
+
+
+async def test_exclusion_racing_approval_never_leaves_an_approved_session_without_requirements(
+    api_settings: Settings, mocker: MockerFixture
+) -> None:
+    async with _serve_app(api_settings, FakeLlmClient([]), FakeLlmClient([])) as (http, app):
+        base = await _new_session(http)
+        requirement_id = (
+            await http.post(f"{base}/requirements", json={"category": "critical", "text": "Django"})
+        ).json()["id"]
+        gate = _gate_first_call(mocker, app.state.repository, "list_requirements")
+        approve = asyncio.create_task(http.post(f"{base}/requirements/approve"))
+        await asyncio.wait_for(gate.reached.wait(), WAIT_SECONDS)
+        exclude = asyncio.create_task(http.patch(f"{base}/requirements/{requirement_id}", json={"included": False}))
+
+        assert await _still_waiting(exclude)
+        gate.release.set()
+        approved, excluded = await asyncio.wait_for(asyncio.gather(approve, exclude), WAIT_SECONDS)
+
+        assert (approved.status_code, _code(excluded)) == (204, (409, "requirements_locked"))
+        listed = (await http.get(f"{base}/requirements")).json()
+        assert listed["approved"] is True
+        assert [item["included"] for item in listed["items"]] == [True]
+
+
+async def test_delete_of_a_resume_claimed_after_the_check_is_refused(
+    api_settings: Settings, mocker: MockerFixture
+) -> None:
+    async with _serve_app(api_settings, FakeLlmClient([]), FakeLlmClient([])) as (http, app):
+        base = await _new_session(http)
+        resume_id = (await _post_resume(http, base, "a.txt", RESUME_A)).json()["resume"]["id"]
+        gate = _gate_first_call(mocker, app.state.repository, "get_resume")
+        deleting = asyncio.create_task(http.delete(f"{base}/resumes/{resume_id}"))
+        await asyncio.wait_for(gate.reached.wait(), WAIT_SECONDS)
+
+        claimed = await app.state.repository.claim_next_pending(base.rsplit("/", 1)[1])  # the runner's claim
+        gate.release.set()
+        response = await asyncio.wait_for(deleting, WAIT_SECONDS)
+
+        assert (claimed.id, _code(response)) == (resume_id, (409, "resume_processing"))
+        assert [r["status"] for r in (await http.get(f"{base}/resumes")).json()] == ["processing"]

@@ -4,12 +4,19 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 
-from llm_resume_screening.api.dependencies import get_active_session, get_app_settings, get_repository, get_runner
+from llm_resume_screening.api.dependencies import (
+    get_active_session,
+    get_app_settings,
+    get_repository,
+    get_runner,
+    get_session_locks,
+)
 from llm_resume_screening.api.errors import AppError
 from llm_resume_screening.api.schemas import VacancyIn, VacancyOut, VacancyTextOut
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
+from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.services.text_checks import check_length
 from llm_resume_screening.storage.repository import Repository
 from llm_resume_screening.text.cleaning import clean_text
@@ -18,22 +25,24 @@ router = APIRouter(prefix="/sessions/{session_id}/vacancy")
 
 
 @router.put("")
-async def put_vacancy(
+async def put_vacancy(  # noqa: PLR0913, PLR0917 - one dependency per collaborator
     body: VacancyIn,
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
     settings: Annotated[Settings, Depends(get_app_settings)],
+    locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> VacancyOut:
     text = clean_text(body.text)
     check_length(text, settings, "vacancy")
-    if text == session.vacancy_text:
-        return VacancyOut(char_count=len(text), changed=False)
-    if session.vacancy_text is not None:
-        if not body.replace:
-            raise AppError(409, "vacancy_exists", "The session already has a vacancy.")
-        await runner.cancel(session.id)
-    await repo.set_vacancy(session.id, text)
+    async with locks.hold(repo, session.id) as fresh:
+        if text == fresh.vacancy_text:
+            return VacancyOut(char_count=len(text), changed=False)
+        if fresh.vacancy_text is not None:
+            if not body.replace:
+                raise AppError(409, "vacancy_exists", "The session already has a vacancy.")
+            await runner.cancel(fresh.id)
+        await repo.set_vacancy(fresh.id, text)
     return VacancyOut(char_count=len(text), changed=True)
 
 

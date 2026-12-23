@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -16,11 +17,13 @@ from llm_resume_screening.api.dependencies import (
     get_extraction_client,
     get_repository,
     get_runner,
+    get_session_locks,
 )
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from tests.shared.factories.domain import SessionFactory
 from tests.shared.fake_llm import FakeLlmClient
+from tests.unit.mocks import FakeSessionLocks
 
 
 @pytest.fixture
@@ -34,12 +37,23 @@ def evaluation_client() -> FakeLlmClient:
 
 
 @pytest.fixture
-def app(
-    settings: Settings, repo: Any, runner: Any, extraction_client: FakeLlmClient, evaluation_client: FakeLlmClient
+def locks() -> FakeSessionLocks:
+    return FakeSessionLocks()
+
+
+@pytest.fixture
+def app(  # noqa: PLR0913, PLR0917 - one fixture per collaborator
+    settings: Settings,
+    repo: Any,
+    runner: Any,
+    locks: FakeSessionLocks,
+    extraction_client: FakeLlmClient,
+    evaluation_client: FakeLlmClient,
 ) -> FastAPI:
     app = create_app(settings, extraction_client=extraction_client, evaluation_client=evaluation_client)
     app.dependency_overrides[get_repository] = lambda: repo
     app.dependency_overrides[get_runner] = lambda: runner
+    app.dependency_overrides[get_session_locks] = lambda: locks
     app.dependency_overrides[get_extraction_client] = lambda: extraction_client
     app.dependency_overrides[get_evaluation_client] = lambda: evaluation_client
     return app
@@ -52,12 +66,14 @@ async def http(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.fixture
-def use_session(app: FastAPI) -> Callable[..., Session]:
-    """Make `get_active_session` return a built session (kwargs go to the factory)."""
+def use_session(app: FastAPI, locks: FakeSessionLocks) -> Callable[..., Session]:
+    """Built session (kwargs go to the factory) that the lock yields; `get_active_session` returns a stale copy."""
 
     def install(**kwargs: Any) -> Session:
         session = SessionFactory.build(**kwargs)
-        app.dependency_overrides[get_active_session] = lambda: session
+        stale = session.model_copy(update={"last_activity_at": session.last_activity_at - timedelta(seconds=1)})
+        locks.fresh = session
+        app.dependency_overrides[get_active_session] = lambda: stale
         return session
 
     return install
