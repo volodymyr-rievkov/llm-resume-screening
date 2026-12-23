@@ -537,5 +537,5 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
   `STATUS_BY_CODE`, `SESSION_NOT_FOUND_MESSAGE` or `_to_out` left; `services/` imports nothing from `api/` or FastAPI
   for errors; unit coverage 100%, integration ≥95%.
 - Commit: `refactor(api): move error codes to services, add extraction handler and response builders`
-- [ ] Done
+- [x] Done
 - [ ] Approved

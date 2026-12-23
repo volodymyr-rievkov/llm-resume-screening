@@ -3,9 +3,9 @@ from typing import Any
 import pytest
 from pytest_mock import MockerFixture
 
-from llm_resume_screening.api.errors import AppError
 from llm_resume_screening.domain.models import Resume, ResumeStatus
 from llm_resume_screening.services import resumes_service
+from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.services.resumes_service import AddResumeResult
 from tests.shared.factories.domain import ResumeFactory
 
@@ -42,7 +42,7 @@ async def test_post_returns_201_for_new_and_200_for_duplicate(  # noqa: PLR0913,
 
 async def test_post_passes_service_error_through(http, mocker: MockerFixture, use_session):
     session = use_session()
-    mocker.patch.object(resumes_service, "add_resume", side_effect=AppError(422, "text_too_short", "short"))
+    mocker.patch.object(resumes_service, "add_resume", side_effect=AppError(ErrorCode.TEXT_TOO_SHORT, "short"))
 
     response = await http.post(_url(session), json={"filename": "cv.txt", "text": "x"})
 
@@ -97,7 +97,7 @@ async def test_delete_returns_204(http, mocker: MockerFixture, repo, use_session
 
 async def test_delete_passes_service_error_through(http, mocker: MockerFixture, use_session):
     session = use_session()
-    mocker.patch.object(resumes_service, "delete_resume", side_effect=AppError(409, "resume_processing", "busy"))
+    mocker.patch.object(resumes_service, "delete_resume", side_effect=AppError(ErrorCode.RESUME_PROCESSING, "busy"))
 
     response = await http.delete(_url(session, "/5"))
 
@@ -118,7 +118,7 @@ async def test_retry_resets_resume_then_starts_runner(http, mocker: MockerFixtur
 
 async def test_retry_error_does_not_start_runner(http, mocker: MockerFixture, runner, use_session):
     session = use_session()
-    mocker.patch.object(resumes_service, "retry_resume", side_effect=AppError(409, "invalid_state", "no"))
+    mocker.patch.object(resumes_service, "retry_resume", side_effect=AppError(ErrorCode.INVALID_STATE, "no"))
 
     response = await http.post(_url(session, "/5/retry"))
 

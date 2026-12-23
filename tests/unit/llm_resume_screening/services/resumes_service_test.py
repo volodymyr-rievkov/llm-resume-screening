@@ -4,10 +4,10 @@ from typing import Any
 
 import pytest
 
-from llm_resume_screening.api.errors import AppError
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import ResumeStatus, Session
 from llm_resume_screening.services import resumes_service as service
+from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.storage.repository import NewResume
 from llm_resume_screening.text.cleaning import clean_text
 from tests.shared.factories.domain import ResumeFactory, SessionFactory
@@ -19,10 +19,10 @@ def _session(**kwargs: Any) -> Session:
     return SessionFactory.build(**kwargs)
 
 
-async def _code(coro: Awaitable[Any]) -> tuple[int, str]:
+async def _code(coro: Awaitable[Any]) -> ErrorCode:
     with pytest.raises(AppError) as info:
         await coro
-    return info.value.status_code, info.value.code
+    return info.value.code
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ async def _add(repo: Any, settings: Settings, text: str, session: Session | None
 
 
 async def test_add_resume_requires_vacancy(repo, small_settings):
-    assert await _code(_add(repo, small_settings, "x" * 20, _session(vacancy_text=None))) == (409, "no_vacancy")
+    assert await _code(_add(repo, small_settings, "x" * 20, _session(vacancy_text=None))) == ErrorCode.NO_VACANCY
 
 
 async def test_add_resume_stores_cleaned_text_with_hash(free_repo, small_settings):
@@ -77,13 +77,13 @@ async def test_add_resume_min_boundary(free_repo, small_settings, length, ok):
         await coro
         free_repo.add_resume.assert_awaited_once()
     else:
-        assert await _code(coro) == (422, "text_too_short")
+        assert await _code(coro) == ErrorCode.TEXT_TOO_SHORT
 
 
 async def test_add_resume_whitespace_does_not_count_as_meaningful(free_repo, small_settings):
     text = "ab " * 4 + "\n" * 2 + "c"  # 9 meaningful chars, longer when whitespace is counted
 
-    assert await _code(_add(free_repo, small_settings, text)) == (422, "text_too_short")
+    assert await _code(_add(free_repo, small_settings, text)) == ErrorCode.TEXT_TOO_SHORT
 
 
 @pytest.mark.parametrize(("length", "ok"), [(50, True), (51, False)])
@@ -93,7 +93,7 @@ async def test_add_resume_max_boundary(free_repo, small_settings, length, ok):
     if ok:
         await coro
     else:
-        assert await _code(coro) == (422, "text_too_long")
+        assert await _code(coro) == ErrorCode.TEXT_TOO_LONG
 
 
 async def test_add_resume_duplicate_returns_existing(repo, small_settings):
@@ -115,7 +115,7 @@ async def test_add_resume_count_limit(free_repo, small_settings, count, ok):
     if ok:
         await coro
     else:
-        assert await _code(coro) == (409, "resume_limit_reached")
+        assert await _code(coro) == ErrorCode.RESUME_LIMIT_REACHED
         free_repo.add_resume.assert_not_called()
 
 
@@ -124,11 +124,11 @@ async def test_add_resume_check_order(repo, small_settings):
     repo.find_resume_by_hash.return_value = ResumeFactory.build()
     repo.count_resumes.return_value = 99
 
-    assert await _code(_add(repo, small_settings, "x")) == (422, "text_too_short")
-    assert await _code(_add(repo, small_settings, "x" * 100)) == (422, "text_too_long")
+    assert await _code(_add(repo, small_settings, "x")) == ErrorCode.TEXT_TOO_SHORT
+    assert await _code(_add(repo, small_settings, "x" * 100)) == ErrorCode.TEXT_TOO_LONG
     assert (await _add(repo, small_settings, "x" * 20)).duplicate is True
     repo.find_resume_by_hash.return_value = None
-    assert await _code(_add(repo, small_settings, "x" * 20)) == (409, "resume_limit_reached")
+    assert await _code(_add(repo, small_settings, "x" * 20)) == ErrorCode.RESUME_LIMIT_REACHED
 
 
 # ---- delete_resume ----
@@ -137,13 +137,13 @@ async def test_add_resume_check_order(repo, small_settings):
 async def test_delete_resume_not_found(repo):
     repo.get_resume.return_value = None
 
-    assert await _code(service.delete_resume(repo, _session(), 1)) == (404, "resume_not_found")
+    assert await _code(service.delete_resume(repo, _session(), 1)) == ErrorCode.RESUME_NOT_FOUND
 
 
 async def test_delete_resume_processing(repo):
     repo.get_resume.return_value = ResumeFactory.build(status=ResumeStatus.PROCESSING)
 
-    assert await _code(service.delete_resume(repo, _session(), 1)) == (409, "resume_processing")
+    assert await _code(service.delete_resume(repo, _session(), 1)) == ErrorCode.RESUME_PROCESSING
     repo.delete_resume.assert_not_called()
 
 
@@ -163,7 +163,7 @@ async def test_delete_resume_claimed_after_the_check_is_processing(repo):
     repo.get_resume.return_value = ResumeFactory.build(status=ResumeStatus.PENDING)
     repo.delete_resume.return_value = False
 
-    assert await _code(service.delete_resume(repo, session, 7)) == (409, "resume_processing")
+    assert await _code(service.delete_resume(repo, session, 7)) == ErrorCode.RESUME_PROCESSING
     repo.delete_resume.assert_awaited_once_with(session.id, 7)
 
 
@@ -173,14 +173,14 @@ async def test_delete_resume_claimed_after_the_check_is_processing(repo):
 async def test_retry_resume_not_found(repo):
     repo.get_resume.return_value = None
 
-    assert await _code(service.retry_resume(repo, _session(), 1)) == (404, "resume_not_found")
+    assert await _code(service.retry_resume(repo, _session(), 1)) == ErrorCode.RESUME_NOT_FOUND
 
 
 @pytest.mark.parametrize("status", [ResumeStatus.PENDING, ResumeStatus.PROCESSING, ResumeStatus.DONE])
 async def test_retry_resume_only_from_failed(repo, status):
     repo.get_resume.return_value = ResumeFactory.build(status=status)
 
-    assert await _code(service.retry_resume(repo, _session(), 1)) == (409, "invalid_state")
+    assert await _code(service.retry_resume(repo, _session(), 1)) == ErrorCode.INVALID_STATE
     repo.set_resume_status.assert_not_called()
 
 

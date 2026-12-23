@@ -6,9 +6,10 @@ from typing import Any
 import pytest
 
 from llm_resume_screening.api import dependencies
-from llm_resume_screening.api.errors import SESSION_NOT_FOUND_MESSAGE, AppError
+from llm_resume_screening.api.errors import HTTP_STATUS
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
+from llm_resume_screening.services.errors import DEFAULT_MESSAGES, AppError, ErrorCode
 from tests.shared.factories.domain import FIXED_TIME, SessionFactory
 from tests.shared.factories.settings import SettingsFactory
 
@@ -34,8 +35,8 @@ async def test_missing_session_is_not_found(repo, ttl_settings):
     with pytest.raises(AppError) as info:
         await _active(repo, ttl_settings)
 
-    assert (info.value.status_code, info.value.code) == (404, "session_not_found")
-    assert info.value.message == SESSION_NOT_FOUND_MESSAGE
+    assert (HTTP_STATUS[info.value.code], info.value.code) == (404, "session_not_found")
+    assert info.value.message == DEFAULT_MESSAGES[ErrorCode.SESSION_NOT_FOUND]
     repo.get_session.assert_awaited_once_with("sid")
     repo.touch_session.assert_not_awaited()
 
@@ -47,7 +48,7 @@ async def test_expired_session_is_deleted_and_not_found(repo, ttl_settings):
     with pytest.raises(AppError) as info:
         await _active(repo, ttl_settings, TTL + timedelta(seconds=1))
 
-    assert (info.value.status_code, info.value.code) == (404, "session_not_found")
+    assert (HTTP_STATUS[info.value.code], info.value.code) == (404, "session_not_found")
     repo.delete_session.assert_awaited_once_with("sid")
     repo.touch_session.assert_not_awaited()
 

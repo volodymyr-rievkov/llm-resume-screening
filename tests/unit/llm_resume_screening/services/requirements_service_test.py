@@ -3,11 +3,11 @@ from typing import Any
 
 import pytest
 
-from llm_resume_screening.api.errors import AppError
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, Requirement, RequirementSource, Session
 from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
 from llm_resume_screening.services import requirements_service as service
+from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.services.requirements_extractor import ExtractedRequirement, ExtractionFailedError
 from llm_resume_screening.storage.repository import NewRequirement
 from tests.shared.factories.domain import RequirementFactory, SessionFactory
@@ -30,10 +30,10 @@ def _extracted(category: Category, text: str = "text", **kwargs: Any) -> Extract
     return ExtractedRequirement(category=category, text=text, **kwargs)
 
 
-async def _code(coro: Awaitable[Any]) -> tuple[int, str]:
+async def _code(coro: Awaitable[Any]) -> ErrorCode:
     with pytest.raises(AppError) as info:
         await coro
-    return info.value.status_code, info.value.code
+    return info.value.code
 
 
 # ---- run_extraction ----
@@ -42,9 +42,9 @@ async def _code(coro: Awaitable[Any]) -> tuple[int, str]:
 async def test_run_extraction_requires_vacancy(repo, runner, mocker, settings):
     session = _session(vacancy_text=None, requirements_approved=True)
 
-    assert await _code(service.run_extraction(repo, mocker.Mock(), runner, session, settings, replace=True)) == (
-        409,
-        "no_vacancy",
+    assert (
+        await _code(service.run_extraction(repo, mocker.Mock(), runner, session, settings, replace=True))
+        == ErrorCode.NO_VACANCY
     )
     runner.cancel.assert_not_awaited()
 
@@ -53,9 +53,9 @@ async def test_run_extraction_approved_needs_replace(repo, runner, mocker, setti
     extract = mocker.patch.object(service, "extract_requirements")
     session = _session(requirements_approved=True)
 
-    assert await _code(service.run_extraction(repo, mocker.Mock(), runner, session, settings)) == (
-        409,
-        "requirements_approved",
+    assert (
+        await _code(service.run_extraction(repo, mocker.Mock(), runner, session, settings))
+        == ErrorCode.REQUIREMENTS_APPROVED
     )
     extract.assert_not_awaited()
     runner.cancel.assert_not_awaited()
@@ -169,18 +169,18 @@ async def test_add_requirement_length_boundaries(repo, settings, offset):
 
 @pytest.mark.parametrize("text", ["", "   "])
 async def test_add_requirement_empty_text_invalid(repo, settings, text):
-    assert await _code(service.add_requirement(repo, _session(), Category.CRITICAL, text, settings)) == (
-        422,
-        "invalid_requirement",
+    assert (
+        await _code(service.add_requirement(repo, _session(), Category.CRITICAL, text, settings))
+        == ErrorCode.INVALID_REQUIREMENT
     )
 
 
 async def test_add_requirement_over_allowed_length_invalid(repo, settings):
     text = "x" * (_allowed(settings) + 1)
 
-    assert await _code(service.add_requirement(repo, _session(), Category.CRITICAL, text, settings)) == (
-        422,
-        "invalid_requirement",
+    assert (
+        await _code(service.add_requirement(repo, _session(), Category.CRITICAL, text, settings))
+        == ErrorCode.INVALID_REQUIREMENT
     )
     repo.add_requirement.assert_not_called()
 
@@ -192,9 +192,9 @@ async def test_add_requirement_category_full(repo, settings):
     ]
     repo.list_requirements.return_value = full
 
-    assert await _code(service.add_requirement(repo, _session(), Category.CRITICAL, "t", settings)) == (
-        409,
-        "category_full",
+    assert (
+        await _code(service.add_requirement(repo, _session(), Category.CRITICAL, "t", settings))
+        == ErrorCode.CATEGORY_FULL
     )
 
 
@@ -215,9 +215,9 @@ async def test_add_requirement_not_included_do_not_count_and_other_category_igno
 async def test_add_requirement_locked(repo, settings):
     session = _session(requirements_approved=True)
 
-    assert await _code(service.add_requirement(repo, session, Category.CRITICAL, "t", settings)) == (
-        409,
-        "requirements_locked",
+    assert (
+        await _code(service.add_requirement(repo, session, Category.CRITICAL, "t", settings))
+        == ErrorCode.REQUIREMENTS_LOCKED
     )
 
 
@@ -232,13 +232,13 @@ async def _update(repo: Any, settings: Settings, session: Session | None = None,
 async def test_update_requirement_not_found(repo, settings):
     repo.get_requirement.return_value = None
 
-    assert await _code(_update(repo, settings, text="x")) == (404, "requirement_not_found")
+    assert await _code(_update(repo, settings, text="x")) == ErrorCode.REQUIREMENT_NOT_FOUND
 
 
 async def test_update_requirement_locked(repo, settings):
     session = _session(requirements_approved=True)
 
-    assert await _code(_update(repo, settings, session, text="x")) == (409, "requirements_locked")
+    assert await _code(_update(repo, settings, session, text="x")) == ErrorCode.REQUIREMENTS_LOCKED
 
 
 async def test_update_requirement_text_changes_only_text(repo, settings):
@@ -258,7 +258,7 @@ async def test_update_requirement_text_changes_only_text(repo, settings):
 async def test_update_requirement_invalid_text(repo, settings, text):
     repo.get_requirement.return_value = RequirementFactory.build()
 
-    assert await _code(_update(repo, settings, text=text)) == (422, "invalid_requirement")
+    assert await _code(_update(repo, settings, text=text)) == ErrorCode.INVALID_REQUIREMENT
 
 
 @pytest.mark.parametrize(
@@ -284,9 +284,8 @@ async def test_update_requirement_changed_over_long_text_is_invalid(repo, settin
     current = RequirementFactory.build(text="x" * (_allowed(settings) + 1))
     repo.get_requirement.return_value = current
 
-    assert await _code(_update(repo, settings, text=f"{current.text}y", included=False)) == (
-        422,
-        "invalid_requirement",
+    assert (
+        await _code(_update(repo, settings, text=f"{current.text}y", included=False)) == ErrorCode.INVALID_REQUIREMENT
     )
     repo.update_requirement.assert_not_called()
 
@@ -300,7 +299,7 @@ async def test_update_requirement_moving_into_full_category(repo, settings):
     repo.get_requirement.return_value = current
     repo.list_requirements.return_value = [current, *full]
 
-    assert await _code(_update(repo, settings, category=Category.CRITICAL)) == (409, "category_full")
+    assert await _code(_update(repo, settings, category=Category.CRITICAL)) == ErrorCode.CATEGORY_FULL
     repo.update_requirement.assert_not_called()
 
 
@@ -313,7 +312,7 @@ async def test_update_requirement_including_into_full_category(repo, settings):
     repo.get_requirement.return_value = current
     repo.list_requirements.return_value = [current, *full]
 
-    assert await _code(_update(repo, settings, included=True)) == (409, "category_full")
+    assert await _code(_update(repo, settings, included=True)) == ErrorCode.CATEGORY_FULL
 
 
 async def test_update_requirement_excluding_is_always_allowed(repo, settings):
@@ -366,13 +365,13 @@ async def test_update_requirement_move_to_room_keeps_source_and_quote(repo, sett
 async def test_delete_requirement_not_found(repo):
     repo.get_requirement.return_value = None
 
-    assert await _code(service.delete_requirement(repo, _session(), 5)) == (404, "requirement_not_found")
+    assert await _code(service.delete_requirement(repo, _session(), 5)) == ErrorCode.REQUIREMENT_NOT_FOUND
 
 
 async def test_delete_requirement_locked(repo):
-    assert await _code(service.delete_requirement(repo, _session(requirements_approved=True), 5)) == (
-        409,
-        "requirements_locked",
+    assert (
+        await _code(service.delete_requirement(repo, _session(requirements_approved=True), 5))
+        == ErrorCode.REQUIREMENTS_LOCKED
     )
 
 
@@ -391,17 +390,14 @@ async def test_delete_requirement_deletes(repo):
 async def test_approve_requires_included(repo, settings):
     repo.list_requirements.return_value = [RequirementFactory.build(included=False)]
 
-    assert await _code(service.approve_requirements(repo, _session(), settings)) == (
-        409,
-        "no_included_requirements",
-    )
+    assert await _code(service.approve_requirements(repo, _session(), settings)) == ErrorCode.NO_INCLUDED_REQUIREMENTS
     repo.set_requirements_approved.assert_not_called()
 
 
 async def test_approve_locked(repo, settings):
-    assert await _code(service.approve_requirements(repo, _session(requirements_approved=True), settings)) == (
-        409,
-        "requirements_locked",
+    assert (
+        await _code(service.approve_requirements(repo, _session(requirements_approved=True), settings))
+        == ErrorCode.REQUIREMENTS_LOCKED
     )
 
 

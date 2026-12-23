@@ -3,16 +3,16 @@ from typing import Any
 import pytest
 from pytest_mock import MockerFixture
 
-from llm_resume_screening.api.errors import AppError
 from llm_resume_screening.domain.models import Category, Requirement
 from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
 from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmTransientError
 from llm_resume_screening.services import requirements_service
+from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.services.requirements_extractor import ExtractionFailedError
 from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
 from tests.shared.factories.domain import RequirementFactory
 
-SERVICE_ERROR = AppError(409, "requirements_locked", "locked")
+SERVICE_ERROR = AppError(ErrorCode.REQUIREMENTS_LOCKED, "locked")
 
 
 def _url(session, suffix: str = "") -> str:
@@ -86,7 +86,7 @@ async def test_extract_replacing_approved_session_answers_not_approved(http, moc
 @pytest.mark.parametrize(
     ("error", "expected", "retry_after"),
     [
-        (AppError(409, "requirements_approved", "approved"), (409, "requirements_approved"), None),
+        (AppError(ErrorCode.REQUIREMENTS_APPROVED, "approved"), (409, "requirements_approved"), None),
         (ExtractionFailedError("no valid extraction"), (502, "llm_failed"), None),
         (LlmProviderError("provider down"), (502, "llm_failed"), None),
         (LlmTransientError("5xx"), (502, "llm_failed"), None),
@@ -126,7 +126,7 @@ async def test_post_rejects_unknown_category_with_default_422(http, use_session)
 
 async def test_post_passes_service_error_through(http, mocker: MockerFixture, use_session):
     session = use_session()
-    mocker.patch.object(requirements_service, "add_requirement", side_effect=AppError(409, "category_full", "full"))
+    mocker.patch.object(requirements_service, "add_requirement", side_effect=AppError(ErrorCode.CATEGORY_FULL, "full"))
 
     response = await http.post(_url(session), json={"category": "critical", "text": "Python"})
 
@@ -165,7 +165,7 @@ async def test_patch_flags_too_long_text(http, mocker: MockerFixture, settings, 
 async def test_patch_passes_service_error_through(http, mocker: MockerFixture, use_session):
     session = use_session()
     mocker.patch.object(
-        requirements_service, "update_requirement", side_effect=AppError(404, "requirement_not_found", "nf")
+        requirements_service, "update_requirement", side_effect=AppError(ErrorCode.REQUIREMENT_NOT_FOUND, "nf")
     )
 
     response = await http.patch(_url(session, "/7"), json={})
@@ -203,7 +203,7 @@ async def test_approve_returns_204(http, mocker: MockerFixture, repo, settings, 
 async def test_approve_passes_service_error_through(http, mocker: MockerFixture, use_session):
     session = use_session()
     mocker.patch.object(
-        requirements_service, "approve_requirements", side_effect=AppError(409, "no_included_requirements", "none")
+        requirements_service, "approve_requirements", side_effect=AppError(ErrorCode.NO_INCLUDED_REQUIREMENTS, "none")
     )
 
     response = await http.post(_url(session, "/approve"))

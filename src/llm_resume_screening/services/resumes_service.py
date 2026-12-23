@@ -4,9 +4,9 @@ import hashlib
 
 from pydantic import BaseModel, ConfigDict
 
-from llm_resume_screening.api.errors import AppError
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Resume, ResumeStatus, Session
+from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.services.text_checks import check_length
 from llm_resume_screening.storage.repository import NewResume, Repository
 from llm_resume_screening.text.cleaning import clean_text
@@ -23,7 +23,7 @@ async def add_resume(
     repo: Repository, session: Session, filename: str, text: str, settings: Settings
 ) -> AddResumeResult:
     if session.vacancy_text is None:
-        raise AppError(409, "no_vacancy", "The session has no vacancy.")
+        raise AppError(ErrorCode.NO_VACANCY)
     cleaned = clean_text(text)
     check_length(cleaned, settings, "resume")
     text_hash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
@@ -31,7 +31,9 @@ async def add_resume(
     if existing is not None:
         return AddResumeResult(resume=existing, duplicate=True)
     if await repo.count_resumes(session.id) >= settings.max_resumes_per_session:
-        raise AppError(409, "resume_limit_reached", f"At most {settings.max_resumes_per_session} resumes per session.")
+        raise AppError(
+            ErrorCode.RESUME_LIMIT_REACHED, f"At most {settings.max_resumes_per_session} resumes per session."
+        )
     item = NewResume(
         filename=filename, text=cleaned, text_hash=text_hash, status=ResumeStatus.PENDING, error=None, model=None
     )
@@ -41,19 +43,19 @@ async def add_resume(
 async def get_resume(repo: Repository, session: Session, resume_id: int) -> Resume:
     resume = await repo.get_resume(session.id, resume_id)
     if resume is None:
-        raise AppError(404, "resume_not_found", "Resume not found.")
+        raise AppError(ErrorCode.RESUME_NOT_FOUND)
     return resume
 
 
 async def delete_resume(repo: Repository, session: Session, resume_id: int) -> None:
     resume = await get_resume(repo, session, resume_id)
     if resume.status is ResumeStatus.PROCESSING or not await repo.delete_resume(session.id, resume_id):
-        raise AppError(409, "resume_processing", "The resume is being evaluated.")
+        raise AppError(ErrorCode.RESUME_PROCESSING)
 
 
 async def retry_resume(repo: Repository, session: Session, resume_id: int) -> Resume:
     resume = await get_resume(repo, session, resume_id)
     if resume.status is not ResumeStatus.FAILED:
-        raise AppError(409, "invalid_state", "Only failed resumes can be retried.")
+        raise AppError(ErrorCode.INVALID_STATE)
     await repo.set_resume_status(resume_id, ResumeStatus.PENDING, None)
     return resume.model_copy(update={"status": ResumeStatus.PENDING, "error": None, "model": None})

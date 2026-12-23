@@ -11,10 +11,10 @@ from llm_resume_screening.api.dependencies import (
     get_runner,
     get_session_locks,
 )
-from llm_resume_screening.api.errors import AppError
 from llm_resume_screening.api.schemas import VacancyIn, VacancyOut, VacancyTextOut
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
+from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.services.text_checks import check_length
@@ -40,7 +40,7 @@ async def put_vacancy(  # noqa: PLR0913, PLR0917 - one dependency per collaborat
             return VacancyOut(char_count=len(text), changed=False)
         if fresh.vacancy_text is not None:
             if not body.replace:
-                raise AppError(409, "vacancy_exists", "The session already has a vacancy.")
+                raise AppError(ErrorCode.VACANCY_EXISTS)
             await runner.cancel(fresh.id)
         await repo.set_vacancy(fresh.id, text)
     return VacancyOut(char_count=len(text), changed=True)
@@ -49,5 +49,5 @@ async def put_vacancy(  # noqa: PLR0913, PLR0917 - one dependency per collaborat
 @router.get("")
 async def get_vacancy(session: Annotated[Session, Depends(get_active_session)]) -> VacancyTextOut:
     if session.vacancy_text is None:
-        raise AppError(409, "no_vacancy", "The session has no vacancy.")
+        raise AppError(ErrorCode.NO_VACANCY)
     return VacancyTextOut(text=session.vacancy_text)

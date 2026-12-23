@@ -1,5 +1,6 @@
 """Session routes; see specs/resume-screening-prototype/SPEC.md sections 9.3 and 10."""
 
+from http import HTTPStatus
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
@@ -21,7 +22,7 @@ from llm_resume_screening.storage.repository import Repository
 router = APIRouter(prefix="/sessions")
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=HTTPStatus.CREATED)
 async def create_session(repo: Annotated[Repository, Depends(get_repository)]) -> SessionCreatedOut:
     return SessionCreatedOut(session_id=(await repo.create_session()).id)
 
@@ -41,7 +42,7 @@ async def get_session(
     )
 
 
-@router.delete("/{session_id}", status_code=204)
+@router.delete("/{session_id}", status_code=HTTPStatus.NO_CONTENT)
 async def delete_session(
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
@@ -51,4 +52,4 @@ async def delete_session(
     async with locks.hold(repo, session.id):
         await runner.cancel(session.id)
         await repo.delete_session(session.id)
-    return Response(status_code=204)
+    return Response(status_code=HTTPStatus.NO_CONTENT)

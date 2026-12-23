@@ -5,8 +5,8 @@ import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from llm_resume_screening.api.errors import SESSION_NOT_FOUND_MESSAGE, AppError
 from llm_resume_screening.domain.models import Session
+from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.storage.repository import Repository
 
 
@@ -22,5 +22,5 @@ class SessionLocks:
         async with lock:
             session = await repo.get_session(session_id)
             if session is None:
-                raise AppError(404, "session_not_found", SESSION_NOT_FOUND_MESSAGE)
+                raise AppError(ErrorCode.SESSION_NOT_FOUND)
             yield session

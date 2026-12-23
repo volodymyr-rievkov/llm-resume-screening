@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from llm_resume_screening.api.errors import SESSION_NOT_FOUND_MESSAGE, AppError
+from llm_resume_screening.services.errors import DEFAULT_MESSAGES, AppError, ErrorCode
 from llm_resume_screening.services.session_locks import SessionLocks
 from tests.shared.factories.domain import SessionFactory
 
@@ -33,10 +33,9 @@ async def test_missing_session_is_not_found_and_releases_the_lock(locks: Session
         async with locks.hold(repo, "gone"):
             pytest.fail("the body must not run")
 
-    assert (info.value.status_code, info.value.code, info.value.message) == (
-        404,
-        "session_not_found",
-        SESSION_NOT_FOUND_MESSAGE,
+    assert (info.value.code, info.value.message) == (
+        ErrorCode.SESSION_NOT_FOUND,
+        DEFAULT_MESSAGES[ErrorCode.SESSION_NOT_FOUND],
     )
     repo.get_session.return_value = SessionFactory.build()
     async with asyncio.timeout(WAIT_TIMEOUT), locks.hold(repo, "gone"):
