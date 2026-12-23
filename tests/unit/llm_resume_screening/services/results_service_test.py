@@ -8,7 +8,6 @@ from llm_resume_screening.storage.repository import ResultsInputs
 from tests.shared.factories.domain import RatingFactory, RequirementFactory, ResumeFactory, SessionFactory
 
 CRITICAL, MUST_HAVE, NICE = Category.CRITICAL, Category.MUST_HAVE, Category.NICE_TO_HAVE
-MODEL = "test-model"
 
 
 def _req(id_: int, category: Category, position: int, **kwargs: Any) -> Requirement:
@@ -26,15 +25,15 @@ def _setup(repo: Any, resumes: list[Resume], requirements: list[Requirement], ra
 
 async def _results(repo: Any, resumes: list[Resume], requirements: list[Requirement], ratings: list[Rating]) -> Results:
     session = _setup(repo, resumes, requirements, ratings)
-    return await service.build_results(repo, session, MODEL)
+    return await service.build_results(repo, session)
 
 
-async def test_loads_data_of_the_session_and_reports_the_model(repo):
+async def test_loads_data_of_the_session(repo):
     session = _setup(repo, [], [], [])
 
-    results = await service.build_results(repo, session, MODEL)
+    results = await service.build_results(repo, session)
 
-    assert results.model == MODEL
+    assert results == Results(evaluated=[], not_evaluated=[])
     repo.read_results_inputs.assert_awaited_once_with(session.id)
     repo.list_resumes.assert_not_called()
     repo.list_requirements.assert_not_called()
@@ -179,3 +178,13 @@ async def test_not_evaluated_listed_by_position_with_status_and_error(repo):
         resumes[0].filename,
     ]
     assert [c.resume_id for c in results.evaluated] == [4]
+
+
+async def test_each_candidate_shows_the_model_stored_on_its_resume(repo):
+    reqs = [_req(1, CRITICAL, 1)]
+    resumes = [_resume(1, 1, model="model-a"), _resume(2, 2, model="model-b")]
+    ratings = [RatingFactory.build(resume_id=r, requirement_id=1, rating=2) for r in (1, 2)]
+
+    results = await _results(repo, resumes, reqs, ratings)
+
+    assert {c.resume_id: c.model for c in results.evaluated} == {1: "model-a", 2: "model-b"}

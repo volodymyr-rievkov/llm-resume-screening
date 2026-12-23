@@ -36,6 +36,7 @@ class RatingView(FrozenModel):
 class CandidateResult(FrozenModel):
     resume_id: int
     filename: str
+    model: str
     rank: int
     group: Group
     score: float
@@ -52,7 +53,6 @@ class PendingCandidate(FrozenModel):
 
 
 class Results(FrozenModel):
-    model: str
     evaluated: list[CandidateResult]
     not_evaluated: list[PendingCandidate]
 
@@ -81,6 +81,7 @@ def _candidate(
     result = CandidateResult(
         resume_id=resume.id,
         filename=resume.filename,
+        model=resume.model or "",
         rank=0,
         group=group,
         score=score,
@@ -91,7 +92,7 @@ def _candidate(
     return group, score, result
 
 
-async def build_results(repo: Repository, session: Session, model: str) -> Results:
+async def build_results(repo: Repository, session: Session) -> Results:
     inputs = await repo.read_results_inputs(session.id)
     resumes = sorted(inputs.resumes, key=lambda r: r.position)
     included = [r for r in inputs.requirements if r.included]
@@ -112,4 +113,4 @@ async def build_results(repo: Repository, session: Session, model: str) -> Resul
         for r in resumes
         if r.status is not ResumeStatus.DONE
     ]
-    return Results(model=model, evaluated=evaluated, not_evaluated=pending)
+    return Results(evaluated=evaluated, not_evaluated=pending)

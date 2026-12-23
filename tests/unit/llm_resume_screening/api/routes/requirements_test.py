@@ -9,6 +9,7 @@ from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
 from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmTransientError
 from llm_resume_screening.services import requirements_service
 from llm_resume_screening.services.requirements_extractor import ExtractionFailedError
+from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
 from tests.shared.factories.domain import RequirementFactory
 
 SERVICE_ERROR = AppError(409, "requirements_locked", "locked")
@@ -208,3 +209,15 @@ async def test_approve_passes_service_error_through(http, mocker: MockerFixture,
     response = await http.post(_url(session, "/approve"))
 
     assert (response.status_code, response.json()["detail"]["code"]) == (409, "no_included_requirements")
+
+
+async def test_extract_exhausted_attempts_answers_502_with_the_spec_message(
+    http, mocker: MockerFixture, use_session, extraction_client
+):
+    session = use_session(vacancy_text="Vacancy text", requirements_approved=False)
+    mocker.patch.object(extraction_client, "complete_json", return_value="not json")
+
+    response = await http.post(_url(session, "/extract"))
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == {"code": "llm_failed", "message": EXTRACTION_FAILED_MESSAGE}

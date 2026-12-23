@@ -13,6 +13,7 @@ from llm_resume_screening.services.requirements_extractor import (
     ExtractionFailedError,
     extract_requirements,
 )
+from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
 from tests.shared.fake_llm import FakeLlmClient
 from tests.shared.llm_responses import extraction_json, repair_json, schema_ids
 
@@ -139,9 +140,10 @@ async def test_provider_failures_propagate(
 async def test_structurally_invalid_every_attempt_fails(settings: Settings, sleep: Sleep, raw: str) -> None:
     client = FakeLlmClient([raw] * (1 + settings.extraction_llm_validation_retries))
 
-    with pytest.raises(ExtractionFailedError):
+    with pytest.raises(ExtractionFailedError) as raised:
         await _run(client, settings, sleep)
 
+    assert str(raised.value) == EXTRACTION_FAILED_MESSAGE
     assert len(client.requests) == 1 + settings.extraction_llm_validation_retries
     assert {r.schema_name for r in client.requests} == {"requirements"}
 

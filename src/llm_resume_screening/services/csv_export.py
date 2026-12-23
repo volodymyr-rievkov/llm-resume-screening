@@ -23,6 +23,14 @@ HEADER = [
 ]
 
 
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _safe(text: str) -> str:
+    """Neutralize spreadsheet formulas (SPEC 8.7)."""
+    return f"'{text}" if text.startswith(FORMULA_PREFIXES) else text
+
+
 def results_to_csv(results: Results) -> str:
     out = io.StringIO(newline="")
     writer = csv.writer(out, lineterminator="\r\n")
@@ -32,22 +40,22 @@ def results_to_csv(results: Results) -> str:
             writer.writerow(
                 [
                     candidate.rank,
-                    candidate.filename,
+                    _safe(candidate.filename),
                     ResumeStatus.DONE.value,
                     candidate.group.value,
                     candidate.score,
                     view.category.value,
-                    view.requirement_text,
+                    _safe(view.requirement_text),
                     view.rating,
-                    view.explanation,
-                    view.quote or "",
+                    _safe(view.explanation),
+                    _safe(view.quote or ""),
                     "yes" if view.evidence_confirmed else "no",
-                    results.model,
+                    _safe(candidate.model),
                     "",
                 ]
             )
     for pending in results.not_evaluated:
         row = [""] * len(HEADER)
-        row[1], row[2], row[12] = pending.filename, pending.status.value, pending.error or ""
+        row[1], row[2], row[12] = _safe(pending.filename), pending.status.value, _safe(pending.error or "")
         writer.writerow(row)
     return out.getvalue()

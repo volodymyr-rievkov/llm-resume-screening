@@ -41,10 +41,6 @@ def get_extraction_client(request: Request) -> LlmProviderClient:
     return cast("LlmProviderClient", request.app.state.extraction_client)
 
 
-def get_evaluation_client(request: Request) -> LlmProviderClient:
-    return cast("LlmProviderClient", request.app.state.evaluation_client)
-
-
 async def get_active_session(
     session_id: str,
     repo: Annotated[Repository, Depends(get_repository)],

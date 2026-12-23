@@ -353,7 +353,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: unit coverage 100%, integration ≥95%; no dead code left (`Results.model`, unused client
   dependency).
 - Commit: `fix(results): per-candidate model, csv formula escaping and extraction error text`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 13: Runner and storage: rate-limit restart, stuck PROCESSING, failed connect

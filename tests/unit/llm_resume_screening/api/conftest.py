@@ -13,7 +13,6 @@ from llm_resume_screening.api import app as app_module
 from llm_resume_screening.api.app import create_app
 from llm_resume_screening.api.dependencies import (
     get_active_session,
-    get_evaluation_client,
     get_extraction_client,
     get_repository,
     get_runner,
@@ -55,7 +54,6 @@ def app(  # noqa: PLR0913, PLR0917 - one fixture per collaborator
     app.dependency_overrides[get_runner] = lambda: runner
     app.dependency_overrides[get_session_locks] = lambda: locks
     app.dependency_overrides[get_extraction_client] = lambda: extraction_client
-    app.dependency_overrides[get_evaluation_client] = lambda: evaluation_client
     return app
 
 

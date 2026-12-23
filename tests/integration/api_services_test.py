@@ -20,6 +20,7 @@ from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.services.requirements_extractor import EXTRACTION_SCHEMA_NAME
 from llm_resume_screening.services.resume_evaluator import RATINGS_SCHEMA_NAME
 from tests.integration.conftest import Clock
+from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
 from tests.shared.fake_llm import FakeLlmClient
 from tests.shared.llm_responses import extraction_json, ratings_json
 
@@ -112,7 +113,7 @@ async def test_full_flow_from_vacancy_to_ranked_results_and_csv(api_settings: Se
         assert status == {"running": False, "pending": 0, "processing": 0, "done": 2, "failed": 0}
 
         results = (await http.get(f"{base}/results")).json()
-        assert results["model"] == evaluation_client.model
+        assert {c["model"] for c in results["evaluated"]} == {evaluation_client.model}
         assert [(c["rank"], c["filename"], c["group"]) for c in results["evaluated"]] == [
             (1, "a.txt", "all_critical_met"),
             (2, "b.txt", "critical_partly_met"),
@@ -177,6 +178,31 @@ async def test_reextraction_after_approval_resets_scores_and_vacancy_resave_is_n
         assert [(c["rank"], c["filename"]) for c in ranked["evaluated"]] == [(1, "a.txt"), (2, "b.txt")]
 
 
+async def test_results_and_csv_show_the_model_each_candidate_was_rated_with(api_settings: Settings) -> None:
+    evaluation_client = FakeLlmClient([RATINGS_A, RATINGS_B])
+
+    async with _serve(api_settings, FakeLlmClient([EXTRACTION]), evaluation_client) as (http, runner):
+        base = await _new_session(http)
+        await http.post(f"{base}/requirements/extract")
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await _approve_and_evaluate(http, runner, base)
+        first_model = evaluation_client.model
+        evaluation_client.model = "switched-model"
+        await _post_resume(http, base, "b.txt", RESUME_B)
+        assert (await http.post(f"{base}/evaluation")).status_code == 202
+        await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+
+        results = (await http.get(f"{base}/results")).json()
+        csv_response = await http.get(f"{base}/results.csv")
+
+    assert {c["filename"]: c["model"] for c in results["evaluated"]} == {
+        "a.txt": first_model,
+        "b.txt": "switched-model",
+    }
+    rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
+    assert {(row[1], row[11]) for row in rows[1:]} == {("a.txt", first_model), ("b.txt", "switched-model")}
+
+
 async def _new_session(http: httpx.AsyncClient, vacancy: str | None = VACANCY) -> str:
     base = f"/api/sessions/{(await http.post('/api/sessions')).json()['session_id']}"
     if vacancy is not None:
@@ -217,6 +243,7 @@ async def test_unusable_extraction_is_502_llm_failed(api_settings: Settings) -> 
         response = await http.post(f"{await _new_session(http)}/requirements/extract")
 
     assert _code(response) == (502, "llm_failed")
+    assert response.json()["detail"]["message"] == EXTRACTION_FAILED_MESSAGE
 
 
 async def test_vacancy_extract_upload_and_session_management(api_settings: Settings, clock: Clock) -> None:

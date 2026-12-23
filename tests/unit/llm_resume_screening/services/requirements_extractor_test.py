@@ -12,6 +12,7 @@ from llm_resume_screening.services.requirements_extractor import (
     ExtractionFailedError,
     extract_requirements,
 )
+from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
 from tests.shared.factories.settings import SettingsFactory
 from tests.shared.fake_llm import FakeLlmClient
 from tests.shared.llm_responses import extraction_json, repair_json, schema_ids
@@ -117,9 +118,10 @@ async def test_invalid_on_every_attempt_fails_after_all_attempts(sleep, retries)
     client = FakeLlmClient(["bad"] * 5)
     settings = SettingsFactory.build(extraction_llm_validation_retries=retries)
 
-    with pytest.raises(ExtractionFailedError):
+    with pytest.raises(ExtractionFailedError) as raised:
         await extract_requirements(client, VACANCY, settings, sleep)
 
+    assert str(raised.value) == EXTRACTION_FAILED_MESSAGE
     assert len(client.requests) == 1 + retries
 
 

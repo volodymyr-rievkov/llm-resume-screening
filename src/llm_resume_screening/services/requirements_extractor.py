@@ -28,6 +28,7 @@ from llm_resume_screening.text.quotes import quote_exists
 
 EXTRACTION_SCHEMA_NAME = "requirements"
 REPAIR_SCHEMA_NAME = "requirement_fixes"
+EXTRACTION_FAILED_MESSAGE = "The model did not return a valid requirements list after retries."
 
 
 class ExtractedRequirement(BaseModel):
@@ -92,7 +93,7 @@ async def _extract_once(
             for index, (category, item) in enumerate(flattened, start=1)
         ]
         return items, used
-    raise ExtractionFailedError
+    raise ExtractionFailedError(EXTRACTION_FAILED_MESSAGE)
 
 
 async def _repair_once(
