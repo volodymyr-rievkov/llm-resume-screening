@@ -73,7 +73,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: every error code from SPEC §8.2–8.3 has a test.
 - Out of scope: routes.
 - Commit: `feature(services): add requirements and resumes services`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 4: Evaluation runner

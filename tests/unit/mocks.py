@@ -7,6 +7,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import aiosqlite
 from pydantic import BaseModel
+from pytest_mock import MockerFixture
+
+from llm_resume_screening.storage.repository import Repository
 
 
 def make_connection(rows: list[dict[str, Any]] | None = None, rowcount: int = 0) -> MagicMock:
@@ -35,3 +38,8 @@ def row_of(model: BaseModel) -> dict[str, Any]:
         else:
             row[name] = value
     return row
+
+
+def make_repository(mocker: MockerFixture) -> Any:
+    """Autospec `Repository` (async methods become `AsyncMock`); set `return_value`s per test."""
+    return mocker.create_autospec(Repository, instance=True)
