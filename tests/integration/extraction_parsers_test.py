@@ -1,3 +1,6 @@
+import zipfile
+from io import BytesIO
+
 import pytest
 
 from llm_resume_screening.text.extraction import (
@@ -45,3 +48,13 @@ def test_docx_bytes_named_doc_are_unsupported() -> None:
 def test_undecodable_txt_is_unreadable() -> None:
     with pytest.raises(UnreadableFileError):
         extract_text("cv.txt", b"\x98", MAX_BYTES)
+
+
+def test_docx_with_malformed_document_xml_is_unreadable() -> None:
+    source, target = BytesIO(docx_bytes(["text"], [])), BytesIO()
+    with zipfile.ZipFile(source) as zin, zipfile.ZipFile(target, "w") as zout:
+        for item in zin.infolist():
+            content = b"<w:document><unclosed>" if item.filename == "word/document.xml" else zin.read(item.filename)
+            zout.writestr(item, content)
+    with pytest.raises(UnreadableFileError):
+        extract_text("cv.docx", target.getvalue(), MAX_BYTES)

@@ -1,5 +1,6 @@
 """POST /extract; see specs/resume-screening-prototype/SPEC.md section 10."""
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, UploadFile
@@ -24,9 +25,9 @@ STATUS_BY_CODE = {"file_too_large": 413, "unsupported_format": 415, "unreadable_
 
 @router.post("/extract")
 async def extract(file: UploadFile, settings: Annotated[Settings, Depends(get_app_settings)]) -> ExtractOut:
-    data = await file.read()
+    data = await file.read(settings.max_file_bytes + 1)
     try:
-        raw = extract_text(file.filename or "", data, settings.max_file_bytes)
+        raw = await asyncio.to_thread(extract_text, file.filename or "", data, settings.max_file_bytes)
     except (FileTooLargeError, UnsupportedFormatError, UnreadableFileError) as error:
         raise AppError(STATUS_BY_CODE[error.code], error.code, str(error)) from error
     text = clean_text(raw)

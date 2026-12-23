@@ -5,6 +5,7 @@ import contextlib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
+import aiosqlite
 from fastapi import FastAPI
 
 from llm_resume_screening.api.dependencies import Clock
@@ -30,7 +31,20 @@ def utc_now() -> datetime:
 async def _cleanup_loop(repo: Repository, ttl: timedelta, sleep: Sleep) -> None:
     while True:
         await sleep(CLEANUP_INTERVAL_SECONDS)
-        await repo.delete_expired_sessions(ttl)
+        with contextlib.suppress(Exception):  # a failed pass is retried on the next one
+            await repo.delete_expired_sessions(ttl)
+
+
+async def _stop(app: FastAPI, conn: aiosqlite.Connection) -> None:
+    """Shutdown in order: cleanup task, runner, connection; skips what never started."""
+    cleanup_task = getattr(app.state, "cleanup_task", None)
+    if cleanup_task:
+        cleanup_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await cleanup_task
+    if runner := getattr(app.state, "runner", None):
+        await runner.cancel_all()
+    await conn.close()
 
 
 def create_app(
@@ -45,23 +59,19 @@ def create_app(
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         conn = await connect(settings.database_path)
-        repo = Repository(conn, now)
-        ttl = timedelta(hours=settings.session_ttl_hours)
-        await repo.delete_expired_sessions(ttl)
-        await repo.reset_processing()
-        app.state.repository = repo
-        app.state.extraction_client = extraction_client or OpenAiCompatibleClient(settings.extraction_llm)
-        app.state.evaluation_client = evaluation_client or OpenAiCompatibleClient(settings.evaluation_llm)
-        app.state.runner = EvaluationRunner(repo, app.state.evaluation_client, settings)
-        app.state.cleanup_task = asyncio.create_task(_cleanup_loop(repo, ttl, sleep))
         try:
+            repo = Repository(conn, now)
+            ttl = timedelta(hours=settings.session_ttl_hours)
+            await repo.delete_expired_sessions(ttl)
+            await repo.reset_processing()
+            app.state.repository = repo
+            app.state.extraction_client = extraction_client or OpenAiCompatibleClient(settings.extraction_llm)
+            app.state.evaluation_client = evaluation_client or OpenAiCompatibleClient(settings.evaluation_llm)
+            app.state.runner = EvaluationRunner(repo, app.state.evaluation_client, settings)
+            app.state.cleanup_task = asyncio.create_task(_cleanup_loop(repo, ttl, sleep))
             yield
         finally:
-            app.state.cleanup_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await app.state.cleanup_task
-            await app.state.runner.cancel_all()
-            await conn.close()
+            await _stop(app, conn)
 
     app = FastAPI(lifespan=lifespan)
     app.state.settings = settings

@@ -115,3 +115,25 @@ def test_docx_errors_are_unreadable(mocker: MockerFixture, error: Exception) -> 
     with pytest.raises(UnreadableFileError) as info:
         extract_text("a.docx", b"data", MAX_BYTES)
     assert info.value.code == "unreadable_file"
+
+
+def test_pdf_unexpected_parser_error_is_unreadable(mocker: MockerFixture) -> None:
+    page = mocker.Mock()
+    page.extract_text.side_effect = RecursionError("deep")
+    reader = mocker.Mock(is_encrypted=False, pages=[page])
+    mocker.patch.object(extraction, "PdfReader", return_value=reader)
+    with pytest.raises(UnreadableFileError) as info:
+        extract_text("a.pdf", b"data", MAX_BYTES)
+    assert info.value.code == "unreadable_file"
+
+
+def test_pdf_constructor_unexpected_error_is_unreadable(mocker: MockerFixture) -> None:
+    mocker.patch.object(extraction, "PdfReader", side_effect=AttributeError("x"))
+    with pytest.raises(UnreadableFileError):
+        extract_text("a.pdf", b"data", MAX_BYTES)
+
+
+def test_docx_unexpected_parser_error_is_unreadable(mocker: MockerFixture) -> None:
+    mocker.patch.object(extraction, "Document", side_effect=RuntimeError("bad xml"))
+    with pytest.raises(UnreadableFileError):
+        extract_text("a.docx", b"data", MAX_BYTES)

@@ -1,13 +1,11 @@
 """Raw text extraction from uploaded files; see specs/resume-screening-prototype/SPEC.md §5.1."""
 
-import zipfile
 from io import BytesIO
 from pathlib import Path
 from typing import Final
 
 from docx import Document
 from pypdf import PdfReader
-from pypdf.errors import PyPdfError
 
 SUPPORTED_EXTENSIONS: Final = frozenset({".txt", ".md", ".pdf", ".docx"})
 
@@ -45,13 +43,15 @@ def _read_plain_text(data: bytes) -> str:
 def _read_pdf(data: bytes) -> str:
     try:
         reader = PdfReader(BytesIO(data))
-        if reader.is_encrypted:
-            msg = "The PDF file is encrypted."
-            raise UnreadableFileError(msg)
-        return "\n".join(page.extract_text() or "" for page in reader.pages)
-    except PyPdfError as error:
+        encrypted = reader.is_encrypted
+        text = "" if encrypted else "\n".join(page.extract_text() or "" for page in reader.pages)
+    except Exception as error:
         msg = "The PDF file cannot be read."
         raise UnreadableFileError(msg) from error
+    if encrypted:
+        msg = "The PDF file is encrypted."
+        raise UnreadableFileError(msg)
+    return text
 
 
 def _read_docx(data: bytes) -> str:
@@ -59,7 +59,7 @@ def _read_docx(data: bytes) -> str:
         document = Document(BytesIO(data))
         parts = [paragraph.text for paragraph in document.paragraphs]
         parts.extend(cell.text for table in document.tables for row in table.rows for cell in row.cells)
-    except (zipfile.BadZipFile, KeyError, ValueError) as error:
+    except Exception as error:
         msg = "The DOCX file cannot be read."
         raise UnreadableFileError(msg) from error
     return "\n".join(parts)

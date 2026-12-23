@@ -331,7 +331,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
     existing BadZipFile/encrypted cases keep passing.
 - Acceptance criteria: unit coverage 100%, integration ≥95%.
 - Commit: `fix(backend): harden lifespan, cleanup loop and file extraction`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 12: Correct output: extraction error text, per-candidate model, CSV formula escaping

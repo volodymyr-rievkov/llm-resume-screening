@@ -1,6 +1,10 @@
+import asyncio
+
 import httpx
 import pytest
+from starlette.datastructures import UploadFile
 
+from llm_resume_screening.api.routes import extract as extract_module
 from tests.shared.constants import MAX_FILE_BYTES, MAX_TEXT_CHARS
 
 PATH = "/api/extract"
@@ -50,3 +54,22 @@ async def test_missing_file_keeps_default_validation_error(http):
 
     assert response.status_code == 422
     assert isinstance(response.json()["detail"], list)
+
+
+async def test_upload_is_read_with_one_byte_over_the_limit(http, mocker):
+    read = mocker.spy(UploadFile, "read")
+
+    response = await _post(http, "cv.txt", b"x" * (MAX_FILE_BYTES + 10))
+
+    assert response.status_code == 413
+    read.assert_awaited_once_with(mocker.ANY, MAX_FILE_BYTES + 1)
+
+
+async def test_extraction_runs_in_a_worker_thread(http, mocker):
+    to_thread = mocker.spy(asyncio, "to_thread")
+    extract_text = mocker.spy(extract_module, "extract_text")
+
+    response = await _post(http, "cv.txt", b"Python developer")
+
+    assert response.status_code == 200
+    to_thread.assert_awaited_once_with(extract_text, "cv.txt", b"Python developer", MAX_FILE_BYTES)

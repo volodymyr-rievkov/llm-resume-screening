@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, timedelta
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 
 from llm_resume_screening.api import app as app_module
@@ -138,3 +139,45 @@ async def test_shutdown_cancels_cleanup_then_runner_then_closes_connection(mocke
         pass
 
     assert order == ["cancel_all", "close"]
+
+
+async def test_failing_cleanup_pass_does_not_end_loop_or_break_shutdown(settings, repo, db, forever):
+    after_next_pass = asyncio.Event()
+
+    async def sleep(seconds: float) -> None:
+        if repo.delete_expired_sessions.await_count >= 3:  # startup, failing and next pass are over
+            after_next_pass.set()
+            await forever(seconds)
+
+    repo.delete_expired_sessions.side_effect = [0, RuntimeError("database is locked"), 0]
+    app = _build(settings, sleep)
+
+    async with app.router.lifespan_context(app):
+        await asyncio.wait_for(after_next_pass.wait(), timeout=WAIT_SECONDS)
+
+    db.conn.close.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize("step", ["delete_expired_sessions", "reset_processing"])
+async def test_failing_startup_step_closes_connection_and_propagates(settings, repo, db, forever, step):
+    getattr(repo, step).side_effect = RuntimeError("startup failed")
+    app = _build(settings, forever)
+
+    with pytest.raises(RuntimeError, match="startup failed"):
+        async with app.router.lifespan_context(app):
+            pytest.fail("the lifespan body must not run")
+
+    db.conn.close.assert_awaited_once_with()
+
+
+async def test_failing_startup_cancels_what_was_started(mocker, settings, db, forever, runner):
+    mocker.patch.object(app_module, "EvaluationRunner", return_value=runner)
+    mocker.patch.object(app_module, "_cleanup_loop", new=mocker.Mock(side_effect=RuntimeError("startup failed")))
+    app = _build(settings, forever)
+
+    with pytest.raises(RuntimeError, match="startup failed"):
+        async with app.router.lifespan_context(app):
+            pytest.fail("the lifespan body must not run")
+
+    runner.cancel_all.assert_awaited_once_with()
+    db.conn.close.assert_awaited_once_with()

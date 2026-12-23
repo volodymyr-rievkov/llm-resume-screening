@@ -4,6 +4,9 @@ import asyncio
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
+
+from llm_resume_screening.api import app as app_module
 from llm_resume_screening.api.app import CLEANUP_INTERVAL_SECONDS, create_app
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import ResumeStatus
@@ -87,3 +90,25 @@ async def test_leaving_the_lifespan_during_evaluation_leaves_the_resume_pending(
         await conn.close()
     assert stored is not None
     assert stored.status == ResumeStatus.PENDING
+
+
+async def test_failing_startup_closes_the_connection(mocker, api_settings: Settings, clock: Clock) -> None:
+    mocker.patch.object(Repository, "reset_processing", side_effect=RuntimeError("startup failed"))
+    real_connect = connect
+    closes: list[object] = []
+
+    async def tracking_connect(path: Path):
+        conn = await real_connect(path)
+        closes.append(mocker.patch.object(conn, "close", wraps=conn.close))
+        return conn
+
+    mocker.patch.object(app_module, "connect", tracking_connect)
+    app = create_app(api_settings, extraction_client=FakeLlmClient([]), evaluation_client=FakeLlmClient([]), now=clock)
+
+    async def start() -> None:
+        async with app.router.lifespan_context(app):
+            pytest.fail("the lifespan body must not run")
+
+    with pytest.raises(RuntimeError, match="startup failed"):
+        await asyncio.wait_for(start(), timeout=WAIT_SECONDS)
+    closes[0].assert_awaited_once_with()  # type: ignore[attr-defined]
