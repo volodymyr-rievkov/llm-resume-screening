@@ -6,14 +6,20 @@ import unicodedata
 _INVISIBLE_CHARS = re.compile("[\u200b\u200c\u200d\ufeff\u00ad]")
 _HORIZONTAL_SPACE_RUN = re.compile(r"[^\S\n]+")
 _NEWLINE_RUN = re.compile(r"\n{3,}")
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 def _is_removable_control(char: str) -> bool:
     return unicodedata.category(char) == "Cc" and char not in "\n\t"
 
 
+def replace_lone_surrogates(text: str) -> str:
+    """Replace code points that cannot be encoded as UTF-8."""
+    return _LONE_SURROGATE.sub("\ufffd", text)
+
+
 def clean_text(raw: str) -> str:
-    text = unicodedata.normalize("NFKC", raw)
+    text = unicodedata.normalize("NFKC", replace_lone_surrogates(raw))
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = "".join(c for c in text if not _is_removable_control(c))
     text = _INVISIBLE_CHARS.sub("", text)

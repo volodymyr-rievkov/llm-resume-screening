@@ -8,8 +8,10 @@ from llm_resume_screening.domain.models import (
     RatingDraft,
     Requirement,
     Resume,
+    ResumeStatus,
     Session,
 )
+from llm_resume_screening.storage.repository import NewRequirement, NewResume
 
 FIXED_TIME = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -61,3 +63,15 @@ class RatingDraftFactory(ModelFactory[RatingDraft]):
     @classmethod
     def build(cls, factory_use_construct: bool = False, **kwargs: Any) -> RatingDraft:
         return super().build(factory_use_construct, **_normalize_rating_kwargs(kwargs))
+
+
+class NewRequirementFactory(ModelFactory[NewRequirement]):
+    __model__ = NewRequirement
+
+
+class NewResumeFactory(ModelFactory[NewResume]):
+    __model__ = NewResume
+
+    status = ResumeStatus.PENDING
+    error = None
+    model = None

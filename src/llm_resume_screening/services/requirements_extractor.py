@@ -28,6 +28,7 @@ from llm_resume_screening.text.quotes import quote_exists
 
 EXTRACTION_SCHEMA_NAME = "requirements"
 REPAIR_SCHEMA_NAME = "requirement_fixes"
+EXTRACTION_FAILED_MESSAGE = "The model did not return a valid requirements list after retries."
 
 
 class ExtractedRequirement(BaseModel):
@@ -87,12 +88,14 @@ async def _extract_once(
         except (json.JSONDecodeError, ValidationError):
             continue
         flattened = [(category, item) for category in Category for item in getattr(response, category.value)]
+        if not flattened:
+            continue
         items = [
             _candidate((f"R{index}", category), item.text, item.quote, vacancy_text, settings)
             for index, (category, item) in enumerate(flattened, start=1)
         ]
         return items, used
-    raise ExtractionFailedError
+    raise ExtractionFailedError(EXTRACTION_FAILED_MESSAGE)
 
 
 async def _repair_once(
@@ -151,4 +154,7 @@ async def extract_requirements(
         used += 1
         fixed = await _repair_once(client, broken, vacancy_text, settings, sleep)
         candidates = [fixed.get(c.llm_id, c) for c in candidates]
-    return _finalize(candidates)
+    requirements = _finalize(candidates)
+    if not requirements:
+        raise ExtractionFailedError(EXTRACTION_FAILED_MESSAGE)
+    return requirements

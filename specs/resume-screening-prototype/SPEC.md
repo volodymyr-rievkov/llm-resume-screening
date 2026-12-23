@@ -21,7 +21,7 @@ provider and is for public test data only (the Djinni dataset). The UI says so.
 | # | Feature | Section |
 |---|---|---|
 | 1 | Vacancy from pasted text or a file; LLM extracts requirements; quotes checked against the vacancy; repair retries for failed items | 7, 8.1 |
-| 2 | Before approval, recruiter adds, edits, deletes, includes/excludes, re-categorizes requirements within limits; approval is final | 8.2 |
+| 2 | Before approval, recruiter adds, edits, deletes, includes/excludes, re-categorizes requirements within limits; after approval only a confirmed re-extraction (scores reset, resumes evaluated again) or a new vacancy changes them | 8.2 |
 | 3 | Resume upload (TXT, MD, PDF, DOCX): size/char limits, cut with warning in UI, reject empty, skip duplicates; preview of the exact text sent to the LLM | 6, 8.3 |
 | 4 | One LLM request per resume; structure, length and quote validation; up to 2 retries for failed items only | 7, 8.4 |
 | 5 | Scores, groups A/B/C, per-category counts, ranked list, candidate details, CSV export | 4.3, 8.6, 8.7 |
@@ -56,6 +56,12 @@ Each item needs its own spec later.
     timeout and prompt texts are recorded there already).
 13. Logging: the project has no logging yet. At least log the raw provider error (7.1 keeps it as `__cause__` of
     the `LlmProviderError`) for operators, since the user only sees a fixed message.
+14. Upload size before parsing: the multipart parser writes the whole request body to a temporary file before
+    `/extract` sees it, so the 413 for a file over `MAX_FILE_BYTES` comes after the upload is stored. Reject early
+    by `Content-Length` and a streaming body limit (a middleware) before exposing the server beyond local use.
+15. CPU-bound PDFs: the unpacking limit (5.1) bounds memory, but a crafted PDF can still keep a worker thread busy
+    (e.g. many pages drawing one stream that yields no text). Add a time limit for the extraction (a page limit
+    for files was dropped, see below).
 
 Dropped: flags for results from mixed models (§9); recruiter-added masks (§6); a page limit for files (§4).
 

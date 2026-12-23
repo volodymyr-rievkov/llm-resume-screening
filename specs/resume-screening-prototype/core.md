@@ -55,7 +55,8 @@ src/llm_resume_screening/
   storage/database.py          connect, schema creation
   storage/repository.py        Repository
   api/app.py                   create_app, lifespan
-  api/errors.py                AppError and handler
+  services/errors.py           ErrorCode, AppError, default messages (no HTTP)
+  api/errors.py                HTTP status per error code, exception handlers
   api/dependencies.py          request-scoped accessors
   api/schemas.py               request/response models
   api/routes/sessions.py | vacancy.py | requirements.py | resumes.py | evaluation.py | results.py | extract.py
@@ -260,16 +261,37 @@ def extract_text(filename: str, data: bytes, max_bytes: int) -> str
 - Order: size check (`len(data) > max_bytes` → FileTooLargeError) → extension (lower-cased `Path(filename).suffix`;
   not in the set → UnsupportedFormatError) → format reader.
 - `.txt`/`.md`: decode `utf-8-sig`; on `UnicodeDecodeError` decode `cp1251`; a failure there → UnreadableFileError.
-- `.pdf`: `pypdf.PdfReader(BytesIO(data))`; join `page.extract_text() or ""` with `"\n"`. Any `pypdf.errors.PyPdfError`
-  or an encrypted file (`reader.is_encrypted`) → UnreadableFileError.
-- `.docx`: `docx.Document(BytesIO(data))`; paragraphs' text, then each table cell's text, joined with `"\n"`.
-  `zipfile.BadZipFile`, `KeyError`, `ValueError` → UnreadableFileError.
+- **Unpacking limit:** `max_bytes` also bounds what one PDF or DOCX may unpack to, because a small compressed file
+  can expand to gigabytes (a "zip bomb") before any text length check runs. Over the limit →
+  FileTooLargeError ("The PDF file is too large when unpacked." / "The DOCX file is too large when unpacked."),
+  never UnreadableFileError.
+- `.pdf`: `pypdf.PdfReader(BytesIO(data))` inside `pypdf.apply_configuration(...)` that sets every pypdf
+  decompression limit (`maximum_declared_stream_length`, `array_based_stream_maximum_output_length` and every
+  `*_maximum_output_length` field of `pypdf.Configuration`) to `max_bytes`; `pypdf.errors.LimitReachedError` →
+  FileTooLargeError. Join `page.extract_text() or ""` with `"\n"`, page by page; once the text collected so far is
+  longer than `max_bytes` characters → FileTooLargeError (pages that share one large stream). pypdf itself catches
+  the limit inside a form XObject (and never unpacks a page without fonts), logging a warning and skipping that
+  content: memory stays bounded, the text is just missing (an empty result then fails `text_too_short`). Accepted;
+  no detection of pypdf's warnings. An encrypted file
+  (`reader.is_encrypted`) → UnreadableFileError.
+- `.docx`: first open the archive with `zipfile.ZipFile`; when the sum of `file_size` over all entries is over
+  `max_bytes` → FileTooLargeError (python-docx loads every part into memory; `zipfile` never unpacks an entry past
+  its declared size, a lying entry fails its CRC → UnreadableFileError). Then `docx.Document(BytesIO(data))`;
+  paragraphs' text, then each table cell's text, joined with `"\n"`.
+- Damaged files raise many exception types from the parsers (pypdf, python-docx, zipfile, lxml), so **any
+  other `Exception` raised while reading a PDF or DOCX** → UnreadableFileError ("The PDF file cannot be read." /
+  "The DOCX file cannot be read."). The FileTooLargeError cases above are not turned into UnreadableFileError.
 - Returns raw text; no cleaning, no length checks.
 
 ### 5.2 Cleaning (`text/cleaning.py`)
 
+`def replace_lone_surrogates(text: str) -> str` replaces every code point U+D800–U+DFFF with U+FFFD. Such code
+points come from JSON escapes like `"\ud800"` or from parsers; they cannot be encoded as UTF-8, so storing or
+returning them failed with a 500. Used by `clean_text` and by the API request text fields (10).
+
 `def clean_text(raw: str) -> str`, applied in this order:
-1. `unicodedata.normalize("NFKC", raw)` (splits PDF ligatures, unifies width forms).
+0. `replace_lone_surrogates(raw)`.
+1. `unicodedata.normalize("NFKC", …)` (splits PDF ligatures, unifies width forms).
 2. `\r\n` and `\r` → `\n`.
 3. Remove control characters (Unicode category `Cc`) except `\n` and `\t`; remove zero-width chars
    `\u200b \u200c \u200d \ufeff`; replace soft hyphen `\u00ad` with nothing.
@@ -300,6 +322,7 @@ def quote_exists(quote: str, source: str) -> bool
 | Check | Where | Result |
 |---|---|---|
 | File bytes > `MAX_FILE_BYTES` | `/extract` | 413 `file_too_large` |
+| PDF/DOCX unpacks to > `MAX_FILE_BYTES` (5.1) | `/extract` | 413 `file_too_large` |
 | Extension not supported | `/extract` | 415 `unsupported_format` |
 | File cannot be parsed | `/extract` | 422 `unreadable_file` |
 | Clean text has < `MIN_TEXT_CHARS` meaningful chars | `/extract`, vacancy and resume submit | 422 `text_too_short` ("empty or scanned") |

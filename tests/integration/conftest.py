@@ -1,9 +1,13 @@
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from llm_resume_screening.config import Settings, get_settings
+from llm_resume_screening.storage.database import connect
+from llm_resume_screening.storage.repository import Repository
+from tests.shared.factories.domain import FIXED_TIME
 from tests.shared.factories.settings import SettingsFactory
 
 SETTINGS_ENV_VARS = tuple(name.upper() for name in Settings.model_fields)
@@ -39,4 +43,34 @@ def settings() -> Settings:
         evaluation_llm_validation_retries=2,
         evaluation_llm_max_retries=2,
         evaluation_llm_retry_wait_seconds=30,
+    )
+
+
+class Clock:
+    """Settable `now` for the repository."""
+
+    def __init__(self) -> None:
+        self.current = FIXED_TIME
+
+    def __call__(self) -> datetime:
+        return self.current
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+async def repository(tmp_path: Path, clock: Clock) -> AsyncIterator[Repository]:
+    conn = await connect(tmp_path / "data" / "app.db")
+    yield Repository(conn, clock)
+    await conn.close()
+
+
+@pytest.fixture
+def api_settings(settings: Settings, tmp_path: Path) -> Settings:
+    """Settings for a real app: database in `tmp_path`, one evaluation worker for a deterministic order."""
+    return settings.model_copy(
+        update={"database_path": tmp_path / "data" / "app.db", "evaluation_llm_max_concurrency": 1}
     )

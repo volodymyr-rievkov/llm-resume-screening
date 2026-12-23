@@ -13,6 +13,7 @@ from llm_resume_screening.services.requirements_extractor import (
     ExtractionFailedError,
     extract_requirements,
 )
+from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
 from tests.shared.fake_llm import FakeLlmClient
 from tests.shared.llm_responses import extraction_json, repair_json, schema_ids
 
@@ -134,14 +135,16 @@ async def test_provider_failures_propagate(
         pytest.param("not json at all", id="invalid_json"),
         pytest.param('{"critical": [{"quote": "q"}], "must_have": [], "nice_to_have": []}', id="missing_fields"),
         pytest.param('{"critical": [], "must_have": [], "nice_to_have": [], "extra": 1}', id="extra_key"),
+        pytest.param(extraction_json(), id="zero_items"),
     ],
 )
 async def test_structurally_invalid_every_attempt_fails(settings: Settings, sleep: Sleep, raw: str) -> None:
     client = FakeLlmClient([raw] * (1 + settings.extraction_llm_validation_retries))
 
-    with pytest.raises(ExtractionFailedError):
+    with pytest.raises(ExtractionFailedError) as raised:
         await _run(client, settings, sleep)
 
+    assert str(raised.value) == EXTRACTION_FAILED_MESSAGE
     assert len(client.requests) == 1 + settings.extraction_llm_validation_retries
     assert {r.schema_name for r in client.requests} == {"requirements"}
 
@@ -235,6 +238,19 @@ async def test_item_with_empty_text_that_stays_empty_is_dropped(settings: Settin
 
     assert [r.text for r in result] == [GOOD_CRITICAL[1]]
     assert "text is empty" in client.requests[1].user
+
+
+async def test_only_empty_texts_after_the_attempts_fail(settings: Settings, sleep: Sleep) -> None:
+    attempts = 1 + settings.extraction_llm_validation_retries
+    client = FakeLlmClient(
+        [extraction_json((CRITICAL, "  ", GOOD_NICE[2]))] + [repair_json(("R1", "", "Docker"))] * (attempts - 1)
+    )
+
+    with pytest.raises(ExtractionFailedError) as raised:
+        await _run(client, settings, sleep)
+
+    assert str(raised.value) == EXTRACTION_FAILED_MESSAGE
+    assert len(client.requests) == attempts
 
 
 async def test_blank_quote_becomes_none_and_unconfirmed(settings: Settings, sleep: Sleep) -> None:
