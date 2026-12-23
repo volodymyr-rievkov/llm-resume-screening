@@ -1,0 +1,163 @@
+from datetime import timedelta
+
+import pytest
+
+from llm_resume_screening.domain.models import Requirement, Session
+from llm_resume_screening.storage.repository import (
+    NewRequirement,
+    Repository,
+    requirement_from_row,
+    session_from_row,
+)
+from tests.shared.factories.domain import FIXED_TIME, NewRequirementFactory, RequirementFactory, SessionFactory
+from tests.unit.mocks import make_connection, row_of
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_session_from_row_round_trips(approved: bool) -> None:
+    session = SessionFactory.build(requirements_approved=approved)
+
+    assert session_from_row(row_of(session)) == session
+
+
+@pytest.mark.parametrize("quote_confirmed", [True, False, None])
+@pytest.mark.parametrize("included", [True, False])
+def test_requirement_from_row_round_trips(quote_confirmed: bool | None, included: bool) -> None:
+    requirement = RequirementFactory.build(quote_confirmed=quote_confirmed, included=included)
+
+    assert requirement_from_row(row_of(requirement)) == requirement
+
+
+async def test_create_session_inserts_new_session_with_now_and_commits(repository: Repository, conn) -> None:
+    session = await repository.create_session()
+
+    assert session == Session(
+        id=session.id,
+        created_at=FIXED_TIME,
+        last_activity_at=FIXED_TIME,
+        vacancy_text=None,
+        requirements_approved=False,
+    )
+    assert len(session.id) == 32
+    conn.execute.assert_called_once()
+    assert session.id in conn.execute.call_args.args[1]
+    conn.commit.assert_awaited_once()
+
+
+async def test_get_session_returns_session_or_none() -> None:
+    session = SessionFactory.build()
+    found = Repository(make_connection([row_of(session)]), lambda: FIXED_TIME)
+    missing = Repository(make_connection([]), lambda: FIXED_TIME)
+
+    assert await found.get_session(session.id) == session
+    assert await missing.get_session(session.id) is None
+
+
+async def test_touch_session_sets_last_activity_to_now(repository: Repository, conn) -> None:
+    await repository.touch_session("s1")
+
+    assert conn.execute.call_args.args[1] == (FIXED_TIME.isoformat(timespec="microseconds"), "s1")
+    conn.commit.assert_awaited_once()
+
+
+async def test_delete_session_commits(repository: Repository, conn) -> None:
+    await repository.delete_session("s1")
+
+    assert conn.execute.call_args.args[1] == ("s1",)
+    conn.commit.assert_awaited_once()
+
+
+async def test_delete_expired_sessions_uses_cutoff_and_returns_count() -> None:
+    conn = make_connection(rowcount=3)
+    repository = Repository(conn, lambda: FIXED_TIME)
+
+    count = await repository.delete_expired_sessions(timedelta(hours=2))
+
+    assert count == 3
+    cutoff = (FIXED_TIME - timedelta(hours=2)).isoformat(timespec="microseconds")
+    assert conn.execute.call_args.args[1] == (cutoff,)
+    conn.commit.assert_awaited_once()
+
+
+async def test_set_vacancy_updates_session_and_clears_children_in_one_commit(repository: Repository, conn) -> None:
+    await repository.set_vacancy("s1", "vacancy text")
+
+    statements = [call.args[0] for call in conn.execute.call_args_list]
+    assert len(statements) == 3
+    assert conn.execute.call_args_list[0].args[1] == ("vacancy text", "s1")
+    conn.commit.assert_awaited_once()
+
+
+async def test_set_requirements_approved_stores_flag_as_int(repository: Repository, conn) -> None:
+    await repository.set_requirements_approved("s1", True)
+
+    assert conn.execute.call_args.args[1] == (1, "s1")
+    conn.commit.assert_awaited_once()
+
+
+async def test_add_requirement_returns_inserted_row_and_commits() -> None:
+    requirement = RequirementFactory.build()
+    conn = make_connection([row_of(requirement)])
+    repository = Repository(conn, lambda: FIXED_TIME)
+    item = NewRequirementFactory.build()
+
+    result = await repository.add_requirement(requirement.session_id, item)
+
+    assert result == requirement
+    conn.commit.assert_awaited_once()
+
+
+async def test_replace_requirements_deletes_old_inserts_each_and_commits_once() -> None:
+    requirement = RequirementFactory.build()
+    conn = make_connection([row_of(requirement)])
+    repository = Repository(conn, lambda: FIXED_TIME)
+    items: list[NewRequirement] = NewRequirementFactory.batch(2)
+
+    result = await repository.replace_requirements(requirement.session_id, items)
+
+    assert result == [requirement, requirement]
+    assert conn.execute.call_count == 3
+    conn.commit.assert_awaited_once()
+
+
+async def test_replace_requirements_with_no_items_only_deletes() -> None:
+    conn = make_connection()
+    repository = Repository(conn, lambda: FIXED_TIME)
+
+    assert await repository.replace_requirements("s1", []) == []
+    conn.execute.assert_called_once()
+    conn.commit.assert_awaited_once()
+
+
+async def test_get_requirement_returns_requirement_or_none() -> None:
+    requirement = RequirementFactory.build()
+    found = Repository(make_connection([row_of(requirement)]), lambda: FIXED_TIME)
+    missing = Repository(make_connection([]), lambda: FIXED_TIME)
+
+    assert await found.get_requirement(requirement.session_id, requirement.id) == requirement
+    assert await missing.get_requirement(requirement.session_id, requirement.id) is None
+
+
+async def test_list_requirements_maps_rows() -> None:
+    requirements: list[Requirement] = RequirementFactory.batch(2)
+    repository = Repository(make_connection([row_of(r) for r in requirements]), lambda: FIXED_TIME)
+
+    assert await repository.list_requirements("s1") == requirements
+
+
+async def test_update_requirement_writes_all_fields_and_returns_it(repository: Repository, conn) -> None:
+    requirement = RequirementFactory.build(quote_confirmed=None)
+
+    result = await repository.update_requirement(requirement)
+
+    assert result == requirement
+    params = conn.execute.call_args.args[1]
+    assert params[-2:] == (requirement.id, requirement.session_id)
+    conn.commit.assert_awaited_once()
+
+
+async def test_delete_requirement_commits(repository: Repository, conn) -> None:
+    await repository.delete_requirement("s1", 7)
+
+    assert conn.execute.call_args.args[1] == (7, "s1")
+    conn.commit.assert_awaited_once()

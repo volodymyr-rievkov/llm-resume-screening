@@ -25,7 +25,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: every method commits; datetimes stored as ISO UTC.
 - Out of scope: resumes and ratings methods.
 - Commit: `feature(storage): add sqlite schema and session repository`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 2: Repository, resumes and ratings

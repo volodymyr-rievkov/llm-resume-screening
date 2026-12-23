@@ -10,6 +10,7 @@ from llm_resume_screening.domain.models import (
     Resume,
     Session,
 )
+from llm_resume_screening.storage.repository import NewRequirement
 
 FIXED_TIME = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -61,3 +62,7 @@ class RatingDraftFactory(ModelFactory[RatingDraft]):
     @classmethod
     def build(cls, factory_use_construct: bool = False, **kwargs: Any) -> RatingDraft:
         return super().build(factory_use_construct, **_normalize_rating_kwargs(kwargs))
+
+
+class NewRequirementFactory(ModelFactory[NewRequirement]):
+    __model__ = NewRequirement
