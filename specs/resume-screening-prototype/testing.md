@@ -38,6 +38,9 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
   `resume_evaluator_llm_test.py` (evaluate_resume ↔ the same real `llm` package, FakeLlmClient and recording
   `sleep`; includes the length tolerance at its boundaries),
   `evaluation_runner_repository_test.py` (runner ↔ Repository with FakeLlmClient),
+  `app_lifespan_test.py` (the `create_app` lifespan ↔ Repository and EvaluationRunner on real SQLite in `tmp_path`:
+  the hourly cleanup loop, driven by an injected `sleep` and clock, deletes an expired session and keeps a fresh
+  one; leaving the lifespan while a resume is being evaluated leaves it PENDING in the database),
   `api_services_test.py` (routes ↔ services through `httpx.AsyncClient(transport=ASGITransport(app))`, real SQLite,
   FakeLlmClient: full flow vacancy → extract → approve → upload → evaluate → results → CSV),
   `ui_client_api_test.py` (ApiClient ↔ FastAPI app via `TestClient`).

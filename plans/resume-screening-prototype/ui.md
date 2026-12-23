@@ -36,7 +36,8 @@ Streamlit frontend, sample script, README. Branch `feat/resume-screening-prototy
 - Tests to write first (red): no session param → session created and param set; unknown session (ApiError 404) →
   new session; sidebar shows the unmasked-data warning; "Clear session" dialog deletes and recreates; vacancy from
   text; from file with over-limit text → warning and cut text sent; extract error → `st.error`; existing vacancy →
-  replace dialog with CSV download; save triggers extraction.
+  replace dialog with CSV download; save triggers extraction; same text (`changed=false`) → "Vacancy unchanged." and
+  no extraction.
 - Acceptance criteria: SPEC §11.2–11.3 texts used verbatim.
 - Out of scope: other tabs.
 - Commit: `feature(ui): add app shell, session and vacancy views`
@@ -48,7 +49,8 @@ Streamlit frontend, sample script, README. Branch `feat/resume-screening-prototy
 - Tests to write first (red): sections with included/limit; Not included section; badges; both flags; edit, add,
   delete call the client; `category_full` error shown; Approve disabled with no included requirement and
   enabled with an included too-long text (the warning is shown);
-  approved view is read-only with the notice; the no-critical notice (SPEC §11.4) is shown before approval when no
+  approved view is read-only with the notice; "Re-extract requirements" calls extract directly before approval and,
+  when approved, opens the warning dialog (CSV download; Re-extract sends `replace=true`; Cancel sends nothing); the no-critical notice (SPEC §11.4) is shown before approval when no
   included requirement is critical (none at all, or only excluded ones), hidden when one is included, hidden after
   approval.
 - Commit: `feature(ui): add requirements view`
@@ -66,7 +68,7 @@ Streamlit frontend, sample script, README. Branch `feat/resume-screening-prototy
 
 ### Session 5: Results view
 - Goal: `views/results.py` per SPEC §11.6.
-- Tests to write first (red): table columns and group labels; `x/y` and `–` for empty categories; ⚠ blank when 0;
+- Tests to write first (red): table columns (incl. the per-candidate Model) and group labels; `x/y` and `–` for empty categories; ⚠ blank when 0;
   caption; details table with the unconfirmed flag; not-evaluated table; CSV download bytes; results refetched only
   when evaluation counts change.
 - Commit: `feature(ui): add results view and csv download`

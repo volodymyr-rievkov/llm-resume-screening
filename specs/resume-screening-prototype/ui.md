@@ -25,8 +25,10 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
 - Two inputs: a text area and `st.file_uploader(type=["txt", "md", "pdf", "docx"])` with caption "Text-based files
   only: TXT, MD, PDF, DOCX up to 5 MB. Scanned PDFs and images are not supported."
 - File → `extract`; `ApiError` shown with `st.error(message)`. Over-limit text is cut (section 6) with `st.warning`.
-- "Save vacancy": if a vacancy exists, a dialog warns that requirements, resumes and results will be deleted, with a
-  "Download results CSV" button, Replace and Cancel. Then `PUT vacancy`, then `requirements/extract`.
+- "Save vacancy": `PUT vacancy`. If it answers `changed=false` (same text), `st.info("Vacancy unchanged.")` and
+  nothing else. If it answers `vacancy_exists`, a dialog warns that requirements, resumes and results will be
+  deleted, with a "Download results CSV" button, Replace (repeats with `replace=true`) and Cancel. After a stored
+  vacancy (`changed=true`), `requirements/extract`.
 
 ### 11.4 Requirements (`ui/views/requirements.py`)
 
@@ -40,8 +42,11 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
   approval: an expander with text input, category select, Included checkbox, Save and Delete.
 - An "Add requirement" form (category, text).
 - "Approve requirements", disabled when no requirement is included (`text_too_long` does not disable it). Its
-  caption: "Requirements cannot be changed after approval." When approved: the list is read-only with the notice
-  "Approved. To change requirements, set a new vacancy."
+  caption: "Requirements cannot be edited after approval." When approved: the list is read-only with the notice
+  "Approved. To change requirements, extract them again or set a new vacancy."
+- "Re-extract requirements" button: before approval it calls `requirements/extract`. When approved, it first
+  opens a dialog: "All scores will be lost and every resume will be evaluated again from scratch.", with a
+  "Download results CSV" button, Re-extract (calls `requirements/extract` with `replace=true`) and Cancel.
 
 ### 11.5 Resumes (`ui/views/resumes.py`)
 
@@ -55,8 +60,8 @@ builds `httpx.Client(base_url=UiSettings().API_BASE_URL, timeout=180)`.
 ### 11.6 Results (`ui/views/results.py`)
 
 - Fetch `results` once per change of the evaluation counts; keep in `st.session_state`.
-- Ranked table: Rank, Resume, Group (labels: `All critical met`, `Review: critical partly met`,
-  `Critical not found`), Score (1 decimal), Critical `x/y`, Must `x/y`, Nice `x/y` (`–` when total is 0),
+- Ranked table: Rank, Resume, Model (the candidate's `model`), Group (labels: `All critical met`, `Review: critical partly met`,
+  `Critical not found`), Score (2 decimals), Critical `x/y`, Must `x/y`, Nice `x/y` (`–` when total is 0),
   ⚠ unconfirmed count (blank when 0). Caption: "Scores rank candidates; the recruiter makes the decision."
 - `st.selectbox` of candidates → details table: Category, Requirement, Rating, Explanation, Quote, and the flag
   "Couldn't confirm evidence with quote" when `evidence_confirmed` is False.
