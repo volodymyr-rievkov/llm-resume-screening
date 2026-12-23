@@ -1,0 +1,112 @@
+import asyncio
+from datetime import UTC, timedelta
+from typing import Any
+
+from fastapi import FastAPI
+
+from llm_resume_screening.api import app as app_module
+from llm_resume_screening.api.app import CLEANUP_INTERVAL_SECONDS, create_app, utc_now
+from llm_resume_screening.config import Settings
+from llm_resume_screening.llm.retry import Sleep
+from tests.shared.fake_llm import FakeLlmClient
+
+WAIT_SECONDS = 5
+
+
+def _build(settings: Settings, sleep: Sleep, **kwargs: Any) -> FastAPI:
+    kwargs.setdefault("extraction_client", FakeLlmClient([]))
+    kwargs.setdefault("evaluation_client", FakeLlmClient([]))
+    return create_app(settings, sleep=sleep, **kwargs)
+
+
+def test_utc_now_is_timezone_aware():
+    assert utc_now().tzinfo is UTC
+
+
+def test_create_app_stores_settings_and_clock(settings, forever):
+    clock = object()
+
+    app = _build(settings, forever, now=clock)
+
+    assert (app.state.settings, app.state.clock) == (settings, clock)
+
+
+def test_create_app_defaults_to_cached_settings_and_utc_clock(mocker, settings, forever):
+    mocker.patch.object(app_module, "get_settings", return_value=settings)
+
+    app = create_app(sleep=forever)
+
+    assert (app.state.settings, app.state.clock) == (settings, utc_now)
+
+
+async def test_startup_cleans_expired_sessions_and_resets_processing(settings, repo, db, forever):
+    app = _build(settings, forever)
+
+    async with app.router.lifespan_context(app):
+        repo.delete_expired_sessions.assert_awaited_once_with(timedelta(hours=settings.session_ttl_hours))
+        repo.reset_processing.assert_awaited_once_with()
+        db.connect.assert_awaited_once_with(settings.database_path)
+        db.repository_class.assert_called_once_with(db.conn, app.state.clock)
+        assert app.state.repository is repo
+
+
+async def test_shutdown_cancels_cleanup_task_and_closes_connection(settings, db, forever):
+    app = _build(settings, forever)
+
+    async with app.router.lifespan_context(app):
+        task = app.state.cleanup_task
+        assert not task.done()
+
+    assert task.cancelled()
+    db.conn.close.assert_awaited_once_with()
+
+
+async def test_cleanup_loop_repeats_every_interval(settings, repo, db, forever):
+    sleeps: list[float] = []
+    second_cleanup = asyncio.Event()
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) > 1:
+            await forever(seconds)
+
+    async def deleted(_ttl: timedelta) -> int:
+        if repo.delete_expired_sessions.await_count == 2:
+            second_cleanup.set()
+        return 0
+
+    repo.delete_expired_sessions.side_effect = deleted
+    app = _build(settings, sleep)
+
+    async with app.router.lifespan_context(app):
+        await asyncio.wait_for(second_cleanup.wait(), timeout=WAIT_SECONDS)
+
+    assert sleeps[0] == CLEANUP_INTERVAL_SECONDS == 3600
+
+
+async def test_builds_clients_from_profiles_and_gives_runner_the_evaluation_client(mocker, settings, repo, db, forever):
+    extraction, evaluation = mocker.Mock(), mocker.Mock()
+    client_class = mocker.patch.object(app_module, "OpenAiCompatibleClient", side_effect=[extraction, evaluation])
+    runner_class = mocker.patch.object(app_module, "EvaluationRunner")
+    app = create_app(settings, sleep=forever)
+
+    async with app.router.lifespan_context(app):
+        assert client_class.call_args_list == [
+            mocker.call(settings.extraction_llm),
+            mocker.call(settings.evaluation_llm),
+        ]
+        runner_class.assert_called_once_with(repo, evaluation, settings)
+        assert (app.state.extraction_client, app.state.evaluation_client) == (extraction, evaluation)
+        assert app.state.runner is runner_class.return_value
+
+
+async def test_injected_clients_are_used_instead_of_building(mocker, settings, repo, db, forever):
+    client_class = mocker.patch.object(app_module, "OpenAiCompatibleClient")
+    runner_class = mocker.patch.object(app_module, "EvaluationRunner")
+    extraction, evaluation = FakeLlmClient([]), FakeLlmClient([])
+    app = create_app(settings, extraction_client=extraction, evaluation_client=evaluation, sleep=forever)
+
+    async with app.router.lifespan_context(app):
+        client_class.assert_not_called()
+        runner_class.assert_called_once_with(repo, evaluation, settings)
+        assert (app.state.extraction_client, app.state.evaluation_client) == (extraction, evaluation)

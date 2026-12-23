@@ -7,8 +7,9 @@ from pydantic import BaseModel, ConfigDict
 from llm_resume_screening.api.errors import AppError
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Resume, ResumeStatus, Session
+from llm_resume_screening.services.text_checks import check_length
 from llm_resume_screening.storage.repository import NewResume, Repository
-from llm_resume_screening.text.cleaning import clean_text, count_meaningful_chars
+from llm_resume_screening.text.cleaning import clean_text
 
 
 class AddResumeResult(BaseModel):
@@ -18,20 +19,13 @@ class AddResumeResult(BaseModel):
     duplicate: bool
 
 
-def _check_length(text: str, settings: Settings) -> None:
-    if count_meaningful_chars(text) < settings.min_text_chars:
-        raise AppError(422, "text_too_short", "The resume text is empty or too short (scanned file?).")
-    if len(text) > settings.max_text_chars:
-        raise AppError(422, "text_too_long", f"The resume text exceeds {settings.max_text_chars} characters.")
-
-
 async def add_resume(
     repo: Repository, session: Session, filename: str, text: str, settings: Settings
 ) -> AddResumeResult:
     if session.vacancy_text is None:
         raise AppError(409, "no_vacancy", "The session has no vacancy.")
     cleaned = clean_text(text)
-    _check_length(cleaned, settings)
+    check_length(cleaned, settings, "resume")
     text_hash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
     existing = await repo.find_resume_by_hash(session.id, text_hash)
     if existing is not None:

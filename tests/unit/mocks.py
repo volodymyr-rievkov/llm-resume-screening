@@ -9,6 +9,7 @@ import aiosqlite
 from pydantic import BaseModel
 from pytest_mock import MockerFixture
 
+from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.storage.repository import Repository
 
 
@@ -43,3 +44,8 @@ def row_of(model: BaseModel) -> dict[str, Any]:
 def make_repository(mocker: MockerFixture) -> Any:
     """Autospec `Repository` (async methods become `AsyncMock`); set `return_value`s per test."""
     return mocker.create_autospec(Repository, instance=True)
+
+
+def make_runner(mocker: MockerFixture) -> Any:
+    """Autospec `EvaluationRunner` (`start` stays sync, `cancel` and `wait` are `AsyncMock`)."""
+    return mocker.create_autospec(EvaluationRunner, instance=True)

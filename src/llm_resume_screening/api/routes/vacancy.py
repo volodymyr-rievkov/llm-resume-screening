@@ -1,0 +1,42 @@
+"""Vacancy routes; see specs/resume-screening-prototype/SPEC.md sections 6 and 10."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+
+from llm_resume_screening.api.dependencies import get_active_session, get_app_settings, get_repository, get_runner
+from llm_resume_screening.api.errors import AppError
+from llm_resume_screening.api.schemas import VacancyCharsOut, VacancyIn, VacancyTextOut
+from llm_resume_screening.config import Settings
+from llm_resume_screening.domain.models import Session
+from llm_resume_screening.services.evaluation_runner import EvaluationRunner
+from llm_resume_screening.services.text_checks import check_length
+from llm_resume_screening.storage.repository import Repository
+from llm_resume_screening.text.cleaning import clean_text
+
+router = APIRouter(prefix="/sessions/{session_id}/vacancy")
+
+
+@router.put("")
+async def put_vacancy(
+    body: VacancyIn,
+    session: Annotated[Session, Depends(get_active_session)],
+    repo: Annotated[Repository, Depends(get_repository)],
+    runner: Annotated[EvaluationRunner, Depends(get_runner)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> VacancyCharsOut:
+    text = clean_text(body.text)
+    check_length(text, settings, "vacancy")
+    if session.vacancy_text is not None:
+        if not body.replace:
+            raise AppError(409, "vacancy_exists", "The session already has a vacancy.")
+        await runner.cancel(session.id)
+    await repo.set_vacancy(session.id, text)
+    return VacancyCharsOut(char_count=len(text))
+
+
+@router.get("")
+async def get_vacancy(session: Annotated[Session, Depends(get_active_session)]) -> VacancyTextOut:
+    if session.vacancy_text is None:
+        raise AppError(409, "no_vacancy", "The session has no vacancy.")
+    return VacancyTextOut(text=session.vacancy_text)

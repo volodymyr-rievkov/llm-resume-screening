@@ -139,7 +139,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: error body shape per SPEC §10.
 - Out of scope: other routes.
 - Commit: `feature(api): add app, session, extract and vacancy routes`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 7: Remaining routes and the API flow test
