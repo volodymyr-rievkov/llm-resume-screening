@@ -26,7 +26,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Out of scope: resumes and ratings methods.
 - Commit: `feature(storage): add sqlite schema and session repository`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 2: Repository, resumes and ratings
 - Goal: the rest of `Repository`.
@@ -44,7 +44,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Out of scope: services.
 - Commit: `feature(storage): add resume and rating repository methods`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 3: Requirements and resumes services
 - Goal: SPEC §8.2 and §8.3, and `AppError` (SPEC §10) used by services.
@@ -74,7 +74,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Out of scope: routes.
 - Commit: `feature(services): add requirements and resumes services`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 4: Evaluation runner
 - Goal: `EvaluationRunner` per SPEC §8.5.
@@ -98,7 +98,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Out of scope: routes.
 - Commit: `feature(evaluation): add async evaluation runner`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 5: Results and CSV export
 - Goal: SPEC §8.6 and §8.7.
@@ -114,7 +114,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Out of scope: routes.
 - Commit: `feature(results): add ranked results and csv export`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 6: API app, sessions, extract and vacancy routes
 - Goal: `create_app` with lifespan, dependencies, and the first route groups.
@@ -140,7 +140,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Out of scope: other routes.
 - Commit: `feature(api): add app, session, extract and vacancy routes`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 7: Remaining routes and the API flow test
 - Goal: requirements, resumes, evaluation and results routes; the full-flow integration test.
@@ -162,7 +162,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Out of scope: UI.
 - Commit: `feature(api): add requirements, resumes, evaluation and results routes`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 8: Block review follow-ups: repository lock, unexpected runner errors, shutdown, lifespan test
 - Goal: the four end-of-block review fixes. SPEC §8.5 (`cancel_all`, any other exception), §9.2 (one transaction
@@ -214,7 +214,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Out of scope: separate connections, logging (SPEC 1.2 item 13).
 - Commit: `fix(backend): add repository lock, unexpected runner errors and shutdown cancel`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 9: Re-extraction after approval and unchanged vacancy
 - Goal: SPEC §8.2 (`run_extraction` with `runner` and `replace`, new code `requirements_approved`, manual edits stay
@@ -259,7 +259,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Out of scope: UI (block `ui`), editing approved requirements, the rating cache.
 - Commit: `feature(requirements): allow confirmed re-extraction and unchanged vacancy saves`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 10: Concurrency: session lock, conditional delete, runner restart, one-read results
 - Goal: the race findings of both code reviews. SPEC §8.8 (`SessionLocks`), §8.3 (conditional delete), §8.5 (restart
@@ -309,7 +309,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
   no test waits without a timeout.
 - Commit: `fix(backend): serialize session changes and close evaluation races`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 11: Lifecycle and file handling hardening
 - Goal: SPEC §9.3 (resilient cleanup loop, `try`/`finally` after `connect`), §10 `/extract` (bounded read,
@@ -332,7 +332,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: unit coverage 100%, integration ≥95%.
 - Commit: `fix(backend): harden lifespan, cleanup loop and file extraction`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 12: Correct output: extraction error text, per-candidate model, CSV formula escaping
 - Goal: SPEC §8.1 (fixed `ExtractionFailedError` message), §8.6 (`CandidateResult.model`, no `Results.model`,
@@ -354,7 +354,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
   dependency).
 - Commit: `fix(results): per-candidate model, csv formula escaping and extraction error text`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 13: Runner and storage: rate-limit restart, stuck PROCESSING, failed connect
 - Goal: findings 1–3 of the third code review. SPEC §8.5 (a rate-limit stop drops the restart request; reset of the
@@ -402,7 +402,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: unit coverage 100%, integration ≥95%; no test waits without a timeout.
 - Commit: `fix(backend): stop restarts after rate limits, recover failed status writes and close failed connects`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 14: Requirements: empty extraction, unchanged over-long text
 - Goal: findings 4–5. SPEC §8.1 (zero items in total is structurally invalid; none left after dropping empty
@@ -431,7 +431,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: unit coverage 100%, integration ≥95%.
 - Commit: `fix(requirements): reject empty extractions and allow unchanged over-long texts`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 15: Input handling: lone surrogates, unpacking limits for PDF and DOCX
 - Goal: findings 6–7. SPEC §5.2 (`replace_lone_surrogates`, step 0 of `clean_text`), §10 (`SafeText` request
@@ -480,7 +480,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: unit coverage 100%, integration ≥95%; no new dependency.
 - Commit: `fix(input): replace lone surrogates and limit pdf and docx unpacking`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 16: PR review: error catalog in services, extraction error handler, response builders
 - Goal: the PR #4 review comments, a refactor with the same wire format. SPEC §10 (error split: `services/errors.py`
@@ -538,4 +538,4 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
   for errors; unit coverage 100%, integration ≥95%.
 - Commit: `refactor(api): move error codes to services, add extraction handler and response builders`
 - [x] Done
-- [ ] Approved
+- [x] Approved
