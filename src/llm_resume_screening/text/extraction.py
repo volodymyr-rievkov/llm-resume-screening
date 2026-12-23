@@ -1,13 +1,30 @@
 """Raw text extraction from uploaded files; see specs/resume-screening-prototype/SPEC.md §5.1."""
 
+import zipfile
+from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
 from typing import Final
 
+import pypdf
 from docx import Document
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
+from pypdf.errors import LimitReachedError
 
 SUPPORTED_EXTENSIONS: Final = frozenset({".txt", ".md", ".pdf", ".docx"})
+_PDF_UNPACKING_LIMITS: Final = (
+    "maximum_declared_stream_length",
+    "array_based_stream_maximum_output_length",
+    "ascii85_maximum_output_length",
+    "brotli_maximum_output_length",
+    "embedded_files_maximum_output_length",
+    "jbig2_maximum_output_length",
+    "lzw_maximum_output_length",
+    "run_length_maximum_output_length",
+    "zlib_maximum_output_length",
+)
+_PDF_TOO_LARGE: Final = "The PDF file is too large when unpacked."
+_DOCX_TOO_LARGE: Final = "The DOCX file is too large when unpacked."
 
 
 class ExtractionError(Exception):
@@ -40,11 +57,30 @@ def _read_plain_text(data: bytes) -> str:
         raise UnreadableFileError(msg) from error
 
 
-def _read_pdf(data: bytes) -> str:
+def _join_pages(pages: Sequence[PageObject], max_length: int) -> str:
+    """Join page texts, stopping as soon as the result is longer than `max_length`."""
+    parts: list[str] = []
+    length = -1  # no separator before the first page
+    for page in pages:
+        part = page.extract_text() or ""
+        parts.append(part)
+        length += len(part) + 1
+        if length > max_length:
+            raise FileTooLargeError(_PDF_TOO_LARGE)
+    return "\n".join(parts)
+
+
+def _read_pdf(data: bytes, max_bytes: int) -> str:
     try:
-        reader = PdfReader(BytesIO(data))
-        encrypted = reader.is_encrypted
-        text = "" if encrypted else "\n".join(page.extract_text() or "" for page in reader.pages)
+        # context-local, so it has to be applied in the thread that reads the file
+        with pypdf.apply_configuration(None, **dict.fromkeys(_PDF_UNPACKING_LIMITS, max_bytes)):
+            reader = PdfReader(BytesIO(data))
+            encrypted = reader.is_encrypted
+            text = "" if encrypted else _join_pages(reader.pages, max_bytes)
+    except FileTooLargeError:
+        raise
+    except LimitReachedError as error:
+        raise FileTooLargeError(_PDF_TOO_LARGE) from error
     except Exception as error:
         msg = "The PDF file cannot be read."
         raise UnreadableFileError(msg) from error
@@ -54,11 +90,20 @@ def _read_pdf(data: bytes) -> str:
     return text
 
 
-def _read_docx(data: bytes) -> str:
+def _check_docx_unpacked_size(data: bytes, max_bytes: int) -> None:
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        if sum(info.file_size for info in archive.infolist()) > max_bytes:
+            raise FileTooLargeError(_DOCX_TOO_LARGE)
+
+
+def _read_docx(data: bytes, max_bytes: int) -> str:
     try:
+        _check_docx_unpacked_size(data, max_bytes)
         document = Document(BytesIO(data))
         parts = [paragraph.text for paragraph in document.paragraphs]
         parts.extend(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+    except FileTooLargeError:
+        raise
     except Exception as error:
         msg = "The DOCX file cannot be read."
         raise UnreadableFileError(msg) from error
@@ -75,7 +120,7 @@ def extract_text(filename: str, data: bytes, max_bytes: int) -> str:
         msg = f"Unsupported file format: {extension or 'no extension'}."
         raise UnsupportedFormatError(msg)
     if extension == ".pdf":
-        return _read_pdf(data)
+        return _read_pdf(data, max_bytes)
     if extension == ".docx":
-        return _read_docx(data)
+        return _read_docx(data, max_bytes)
     return _read_plain_text(data)

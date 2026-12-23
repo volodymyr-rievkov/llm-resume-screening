@@ -1,6 +1,6 @@
 import pytest
 
-from llm_resume_screening.text.cleaning import clean_text, count_meaningful_chars
+from llm_resume_screening.text.cleaning import clean_text, count_meaningful_chars, replace_lone_surrogates
 
 
 @pytest.mark.parametrize(
@@ -21,6 +21,7 @@ from llm_resume_screening.text.cleaning import clean_text, count_meaningful_char
         pytest.param("a\n\nb", "a\n\nb", id="two-newlines-kept"),
         pytest.param("  \n a \n  ", "a", id="outer-strip"),
         pytest.param("", "", id="empty"),
+        pytest.param("a\ud800b", "a\ufffdb", id="lone-surrogate"),
     ],
 )
 def test_clean_text_steps(raw: str, expected: str) -> None:
@@ -33,7 +34,7 @@ def test_clean_text_keeps_punctuation(token: str) -> None:
 
 
 def test_clean_text_is_idempotent() -> None:
-    raw = "\ufeff \ufb01 C++ \r\n\t Node.js\u00ad \r\r\r\n\n\n  .NET \x00 \u200b end  \n\n"
+    raw = "\udfff \ufeff \ufb01 C++ \r\n\t Node.js\u00ad \r\r\r\n\n\n  .NET \x00 \u200b end  \n\n"
     once = clean_text(raw)
     assert clean_text(once) == once
 
@@ -41,3 +42,16 @@ def test_clean_text_is_idempotent() -> None:
 def test_count_meaningful_chars() -> None:
     assert count_meaningful_chars("  a b\n") == 2
     assert count_meaningful_chars("") == 0
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param("a\ud800b", "a\ufffdb", id="lone-high"),
+        pytest.param("a\udfffb", "a\ufffdb", id="lone-low"),
+        pytest.param("\udc00\ud800", "\ufffd\ufffd", id="reversed-pair"),
+        pytest.param("\ud7ff \ue000 \U0001f600 plain", "\ud7ff \ue000 \U0001f600 plain", id="plain"),
+    ],
+)
+def test_replace_lone_surrogates(raw: str, expected: str) -> None:
+    assert replace_lone_surrogates(raw) == expected

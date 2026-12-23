@@ -73,3 +73,11 @@ async def test_extraction_runs_in_a_worker_thread(http, mocker):
 
     assert response.status_code == 200
     to_thread.assert_awaited_once_with(extract_text, "cv.txt", b"Python developer", MAX_FILE_BYTES)
+
+
+async def test_lone_surrogate_from_a_parser_is_replaced(http, mocker):
+    mocker.patch.object(extract_module, "extract_text", return_value="Python \ud800 developer")
+
+    response = await _post(http, "cv.pdf", b"data")
+
+    assert (response.status_code, response.json()["text"]) == (200, "Python \ufffd developer")

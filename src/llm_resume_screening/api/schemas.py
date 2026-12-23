@@ -1,8 +1,13 @@
 """Request and response models; see specs/resume-screening-prototype/SPEC.md section 10."""
 
-from pydantic import BaseModel
+from typing import Annotated
+
+from pydantic import AfterValidator, BaseModel
 
 from llm_resume_screening.domain.models import Category, RequirementSource, ResumeStatus
+from llm_resume_screening.text.cleaning import replace_lone_surrogates
+
+SafeText = Annotated[str, AfterValidator(replace_lone_surrogates)]
 
 
 class ExtractOut(BaseModel):
@@ -24,7 +29,7 @@ class SessionOut(BaseModel):
 
 
 class VacancyIn(BaseModel):
-    text: str
+    text: SafeText
     replace: bool = False
 
 
@@ -61,18 +66,18 @@ class ExtractRequest(BaseModel):
 
 class RequirementIn(BaseModel):
     category: Category
-    text: str
+    text: SafeText
 
 
 class RequirementPatch(BaseModel):
-    text: str | None = None
+    text: SafeText | None = None
     category: Category | None = None
     included: bool | None = None
 
 
 class ResumeIn(BaseModel):
-    filename: str
-    text: str
+    filename: SafeText
+    text: SafeText
 
 
 class ResumeOut(BaseModel):

@@ -9,9 +9,10 @@ from llm_resume_screening.text.extraction import (
     UnsupportedFormatError,
     extract_text,
 )
-from tests.shared.factories.files import docx_bytes, pdf_bytes
+from tests.shared.factories.files import compact_docx_bytes, docx_bytes, flate_pdf_bytes, pdf_bytes
 
 MAX_BYTES = 1_000_000
+UNPACK_LIMIT = 10_000
 
 
 def test_pdf_text_round_trip() -> None:
@@ -58,3 +59,19 @@ def test_docx_with_malformed_document_xml_is_unreadable() -> None:
             zout.writestr(item, content)
     with pytest.raises(UnreadableFileError):
         extract_text("cv.docx", target.getvalue(), MAX_BYTES)
+
+
+@pytest.mark.parametrize(
+    ("filename", "data"),
+    [
+        ("cv.docx", compact_docx_bytes("a" * 5 * UNPACK_LIMIT)),
+        # operators only: no text comes out, so nothing but the decompression limit can reject it
+        ("cv.pdf", flate_pdf_bytes(b"q Q " * UNPACK_LIMIT)),
+    ],
+    ids=["docx", "pdf"],
+)
+def test_small_file_that_unpacks_over_the_limit_is_too_large(filename: str, data: bytes) -> None:
+    assert len(data) < UNPACK_LIMIT
+    extract_text(filename, data, MAX_BYTES)  # readable under a generous limit
+    with pytest.raises(FileTooLargeError, match="unpacked"):
+        extract_text(filename, data, UNPACK_LIMIT)

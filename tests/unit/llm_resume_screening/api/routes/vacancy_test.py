@@ -99,3 +99,14 @@ async def test_get_without_vacancy_is_no_vacancy(http, use_session):
     response = await http.get(_url(session))
 
     assert (response.status_code, response.json()["detail"]["code"]) == (409, "no_vacancy")
+
+
+async def test_put_replaces_a_lone_surrogate(http, repo, use_session):
+    session = use_session(vacancy_text=None)
+
+    response = await http.put(
+        _url(session), content=rb'{"text": "Python \ud800 developer"}', headers={"content-type": "application/json"}
+    )
+
+    assert response.status_code == 200
+    repo.set_vacancy.assert_awaited_once_with(session.id, "Python \ufffd developer")

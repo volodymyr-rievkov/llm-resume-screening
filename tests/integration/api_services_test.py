@@ -3,6 +3,7 @@
 import asyncio
 import csv
 import io
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -21,6 +22,7 @@ from llm_resume_screening.services.requirements_extractor import EXTRACTION_SCHE
 from llm_resume_screening.services.resume_evaluator import RATINGS_SCHEMA_NAME
 from tests.integration.conftest import Clock
 from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
+from tests.shared.factories.files import compact_docx_bytes
 from tests.shared.fake_llm import FakeLlmClient
 from tests.shared.llm_responses import extraction_json, ratings_json
 
@@ -580,3 +582,28 @@ async def test_delete_of_a_resume_claimed_after_the_check_is_refused(
 
         assert (claimed.id, _code(response)) == (resume_id, (409, "resume_processing"))
         assert [r["status"] for r in (await http.get(f"{base}/resumes")).json()] == ["processing"]
+
+
+async def test_vacancy_with_a_lone_surrogate_is_stored_with_a_replacement_char(api_settings: Settings) -> None:
+    async with _serve(api_settings, FakeLlmClient([]), FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http, vacancy=None)
+
+        response = await http.put(
+            f"{base}/vacancy",
+            content=json.dumps({"text": f"{VACANCY} \ud800"}),
+            headers={"content-type": "application/json"},
+        )
+
+        assert response.status_code == 200
+        assert (await http.get(f"{base}/vacancy")).json() == {"text": f"{VACANCY} \ufffd"}
+
+
+async def test_extract_rejects_a_docx_that_unpacks_over_the_limit(api_settings: Settings) -> None:
+    settings = api_settings.model_copy(update={"max_file_bytes": 10_000})
+    data = compact_docx_bytes("a" * 50_000)
+    assert len(data) < settings.max_file_bytes
+
+    async with _serve(settings, FakeLlmClient([]), FakeLlmClient([])) as (http, _runner):
+        response = await http.post("/api/extract", files={"file": ("cv.docx", data)})
+
+    assert _code(response) == (413, "file_too_large")

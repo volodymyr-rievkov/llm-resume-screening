@@ -1,7 +1,9 @@
+import dataclasses
 import zipfile
 
+import pypdf
 import pytest
-from pypdf.errors import PdfReadError
+from pypdf.errors import LimitReachedError, PdfReadError
 from pytest_mock import MockerFixture
 
 from llm_resume_screening.text import extraction
@@ -12,9 +14,14 @@ from llm_resume_screening.text.extraction import (
     UnsupportedFormatError,
     extract_text,
 )
+from tests.shared.factories.files import zip_bytes
 
 MAX_BYTES = 100
 CYRILLIC = "\u041f\u0440\u0438\u0432\u0456\u0442"
+EMPTY_ZIP = zip_bytes({})  # passes the unpacked-size check, so the patched `Document` is reached
+UNPACK_LIMIT = 1_000
+PDF_TOO_LARGE = "The PDF file is too large when unpacked."
+DOCX_TOO_LARGE = "The DOCX file is too large when unpacked."
 
 
 def test_error_codes() -> None:
@@ -106,14 +113,14 @@ def test_docx_paragraphs_then_table_cells(mocker: MockerFixture) -> None:
     table.rows = [mocker.Mock(cells=cells)]
     document = mocker.Mock(paragraphs=[mocker.Mock(text="p1"), mocker.Mock(text="p2")], tables=[table])
     mocker.patch.object(extraction, "Document", return_value=document)
-    assert extract_text("a.docx", b"data", MAX_BYTES) == "p1\np2\nc1\nc2"
+    assert extract_text("a.docx", EMPTY_ZIP, MAX_BYTES) == "p1\np2\nc1\nc2"
 
 
 @pytest.mark.parametrize("error", [zipfile.BadZipFile("x"), KeyError("x"), ValueError("x")])
 def test_docx_errors_are_unreadable(mocker: MockerFixture, error: Exception) -> None:
     mocker.patch.object(extraction, "Document", side_effect=error)
     with pytest.raises(UnreadableFileError) as info:
-        extract_text("a.docx", b"data", MAX_BYTES)
+        extract_text("a.docx", EMPTY_ZIP, MAX_BYTES)
     assert info.value.code == "unreadable_file"
 
 
@@ -136,4 +143,83 @@ def test_pdf_constructor_unexpected_error_is_unreadable(mocker: MockerFixture) -
 def test_docx_unexpected_parser_error_is_unreadable(mocker: MockerFixture) -> None:
     mocker.patch.object(extraction, "Document", side_effect=RuntimeError("bad xml"))
     with pytest.raises(UnreadableFileError):
+        extract_text("a.docx", EMPTY_ZIP, MAX_BYTES)
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        pytest.param({"a": b"x" * (UNPACK_LIMIT + 1)}, id="one-entry"),
+        pytest.param({"a": b"x" * UNPACK_LIMIT, "b": b"x"}, id="sum-of-entries"),
+    ],
+)
+def test_docx_unpacking_over_the_limit_is_too_large(mocker: MockerFixture, entries: dict[str, bytes]) -> None:
+    document = mocker.patch.object(extraction, "Document")
+    with pytest.raises(FileTooLargeError, match=DOCX_TOO_LARGE) as info:
+        extract_text("a.docx", zip_bytes(entries), UNPACK_LIMIT)
+    assert info.value.code == "file_too_large"
+    document.assert_not_called()
+
+
+def test_docx_unpacking_to_exactly_the_limit_is_parsed(mocker: MockerFixture) -> None:
+    mocker.patch.object(extraction, "Document", return_value=mocker.Mock(paragraphs=[], tables=[]))
+    assert extract_text("a.docx", zip_bytes({"a": b"x" * UNPACK_LIMIT}), UNPACK_LIMIT) == ""
+
+
+def test_docx_that_is_not_a_zip_is_unreadable() -> None:
+    with pytest.raises(UnreadableFileError):
         extract_text("a.docx", b"data", MAX_BYTES)
+
+
+@pytest.mark.parametrize("failing", ["reader", "page"])
+def test_pdf_limit_reached_is_too_large(mocker: MockerFixture, failing: str) -> None:
+    error = LimitReachedError("limit")
+    page = mocker.Mock()
+    page.extract_text.side_effect = error
+    reader = mocker.Mock(is_encrypted=False, pages=[page])
+    mocker.patch.object(
+        extraction, "PdfReader", return_value=reader, side_effect=error if failing == "reader" else None
+    )
+    with pytest.raises(FileTooLargeError, match=PDF_TOO_LARGE) as info:
+        extract_text("a.pdf", b"data", MAX_BYTES)
+    assert info.value.code == "file_too_large"
+
+
+def test_pdf_text_over_the_limit_stops_reading_pages(mocker: MockerFixture) -> None:
+    pages = [mocker.Mock(), mocker.Mock(), mocker.Mock()]
+    pages[0].extract_text.return_value = "x" * 60
+    pages[1].extract_text.return_value = "x" * 40  # 101 characters with the join
+    mocker.patch.object(extraction, "PdfReader", return_value=mocker.Mock(is_encrypted=False, pages=pages))
+    with pytest.raises(FileTooLargeError, match=PDF_TOO_LARGE):
+        extract_text("a.pdf", b"data", MAX_BYTES)
+    pages[2].extract_text.assert_not_called()
+
+
+def test_pdf_text_of_exactly_the_limit_is_returned(mocker: MockerFixture) -> None:
+    pages = [mocker.Mock(), mocker.Mock()]
+    pages[0].extract_text.return_value = "x" * 60
+    pages[1].extract_text.return_value = "x" * 39
+    mocker.patch.object(extraction, "PdfReader", return_value=mocker.Mock(is_encrypted=False, pages=pages))
+    assert len(extract_text("a.pdf", b"data", MAX_BYTES)) == MAX_BYTES
+
+
+def test_pdf_is_read_with_every_unpacking_limit_set_to_max_bytes(mocker: MockerFixture) -> None:
+    names = ["maximum_declared_stream_length"]
+    names += [f.name for f in dataclasses.fields(pypdf.Configuration) if f.name.endswith("_maximum_output_length")]
+    seen: list[list[int]] = []
+
+    def record(*_args: object) -> str:
+        seen.append([getattr(pypdf.get_configuration(), name) for name in names])
+        return ""
+
+    page = mocker.Mock()
+    page.extract_text.side_effect = record
+    reader = mocker.Mock(is_encrypted=False, pages=[page])
+    mocker.patch.object(extraction, "PdfReader", side_effect=lambda *_: record() or reader)
+    before = pypdf.get_configuration()
+
+    extract_text("a.pdf", b"data", MAX_BYTES)
+
+    assert "array_based_stream_maximum_output_length" in names
+    assert seen == [[MAX_BYTES] * len(names)] * 2  # reader construction and page extraction
+    assert pypdf.get_configuration() == before

@@ -221,3 +221,25 @@ async def test_extract_exhausted_attempts_answers_502_with_the_spec_message(
 
     assert response.status_code == 502
     assert response.json()["detail"] == {"code": "llm_failed", "message": EXTRACTION_FAILED_MESSAGE}
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "body", "service"),
+    [
+        ("POST", "", rb'{"category": "critical", "text": "a\ud800b"}', "add_requirement"),
+        ("PATCH", "/7", rb'{"text": "a\ud800b"}', "update_requirement"),
+    ],
+)
+async def test_text_reaches_the_service_without_lone_surrogates(  # noqa: PLR0913, PLR0917 - fixtures + params
+    http, mocker: MockerFixture, use_session, method, suffix, body, service
+):
+    session = use_session()
+    called = mocker.patch.object(requirements_service, service, return_value=_requirement(session))
+
+    response = await http.request(
+        method, _url(session, suffix), content=body, headers={"content-type": "application/json"}
+    )
+
+    assert response.is_success
+    assert called.await_args is not None
+    assert "a\ufffdb" in (*called.await_args.args, *called.await_args.kwargs.values())

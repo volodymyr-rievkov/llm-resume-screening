@@ -124,3 +124,24 @@ async def test_retry_error_does_not_start_runner(http, mocker: MockerFixture, ru
 
     assert (response.status_code, response.json()["detail"]["code"]) == (409, "invalid_state")
     runner.start.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("body", "filename", "text"),
+    [
+        (rb'{"filename": "a\ud800b", "text": "raw"}', "a\ufffdb", "raw"),
+        (rb'{"filename": "cv.txt", "text": "a\ud800b"}', "cv.txt", "a\ufffdb"),
+    ],
+)
+async def test_post_replaces_lone_surrogates(  # noqa: PLR0913, PLR0917 - fixtures + params
+    http, mocker: MockerFixture, repo, settings, use_session, body, filename, text
+):
+    session = use_session()
+    add = mocker.patch.object(
+        resumes_service, "add_resume", return_value=AddResumeResult(resume=ResumeFactory.build(), duplicate=False)
+    )
+
+    response = await http.post(_url(session), content=body, headers={"content-type": "application/json"})
+
+    assert response.status_code == 201
+    add.assert_awaited_once_with(repo, session, filename, text, settings)

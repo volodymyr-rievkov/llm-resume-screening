@@ -479,7 +479,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
     it), so cover `/extract` through the patched-parser unit test only.
 - Acceptance criteria: unit coverage 100%, integration ≥95%; no new dependency.
 - Commit: `fix(input): replace lone surrogates and limit pdf and docx unpacking`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 16: PR review: error catalog in services, extraction error handler, response builders
