@@ -123,6 +123,46 @@ async def test_full_flow_from_vacancy_to_ranked_results_and_csv(api_settings: Se
     assert RESUME_B in evaluation_client.requests[1].user
 
 
+async def _approve_and_evaluate(http: httpx.AsyncClient, runner: EvaluationRunner, base: str) -> None:
+    extracted = (await http.get(f"{base}/requirements")).json()["items"]
+    await http.patch(f"{base}/requirements/{extracted[2]['id']}", json={"included": False})
+    assert (await http.post(f"{base}/requirements/approve")).status_code == 204
+    assert (await http.post(f"{base}/evaluation")).status_code == 202
+    await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+
+
+async def test_reextraction_after_approval_resets_scores_and_vacancy_resave_is_noop(api_settings: Settings) -> None:
+    extraction_client = FakeLlmClient([EXTRACTION, EXTRACTION])
+    evaluation_client = FakeLlmClient([RATINGS_A, RATINGS_B, RATINGS_A, RATINGS_B])
+
+    async with _serve(api_settings, extraction_client, evaluation_client) as (http, runner):
+        base = await _new_session(http)
+        await http.post(f"{base}/requirements/extract")
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await _post_resume(http, base, "b.txt", RESUME_B)
+        await _approve_and_evaluate(http, runner, base)
+        assert len((await http.get(f"{base}/results")).json()["evaluated"]) == 2
+
+        same = await http.put(f"{base}/vacancy", json={"text": VACANCY, "replace": True})
+        assert same.json()["changed"] is False
+        assert (await http.get(f"{base}")).json()["resume_count"] == 2
+        assert (await http.get(f"{base}/requirements")).json()["approved"] is True
+        assert _code(await http.post(f"{base}/requirements/extract")) == (409, "requirements_approved")
+        assert len(extraction_client.requests) == 1
+
+        again = await http.post(f"{base}/requirements/extract", json={"replace": True})
+        assert (again.status_code, again.json()["approved"]) == (200, False)
+        results = (await http.get(f"{base}/results")).json()
+        assert results["evaluated"] == []
+        assert [c["filename"] for c in results["not_evaluated"]] == ["a.txt", "b.txt"]
+        listed = (await http.get(f"{base}/resumes")).json()
+        assert {resume["status"] for resume in listed} == {"pending"}
+
+        await _approve_and_evaluate(http, runner, base)
+        ranked = (await http.get(f"{base}/results")).json()
+        assert [(c["rank"], c["filename"]) for c in ranked["evaluated"]] == [(1, "a.txt"), (2, "b.txt")]
+
+
 async def _new_session(http: httpx.AsyncClient, vacancy: str | None = VACANCY) -> str:
     base = f"/api/sessions/{(await http.post('/api/sessions')).json()['session_id']}"
     if vacancy is not None:
@@ -171,10 +211,18 @@ async def test_vacancy_extract_upload_and_session_management(api_settings: Setti
         assert _code(await http.get(f"{base}/vacancy")) == (409, "no_vacancy")
         assert _code(await _post_resume(http, base, "a.txt", RESUME_A)) == (409, "no_vacancy")
 
-        assert (await http.put(f"{base}/vacancy", json={"text": VACANCY})).json() == {"char_count": len(VACANCY)}
+        assert (await http.put(f"{base}/vacancy", json={"text": VACANCY})).json() == {
+            "char_count": len(VACANCY),
+            "changed": True,
+        }
         assert (await http.get(f"{base}/vacancy")).json() == {"text": VACANCY}
-        assert _code(await http.put(f"{base}/vacancy", json={"text": VACANCY})) == (409, "vacancy_exists")
-        assert (await http.put(f"{base}/vacancy", json={"text": VACANCY, "replace": True})).status_code == 200
+        unchanged = await http.put(f"{base}/vacancy", json={"text": VACANCY})
+        assert (unchanged.status_code, unchanged.json()["changed"]) == (200, False)
+        assert _code(await http.put(f"{base}/vacancy", json={"text": VACANCY + " Ще."})) == (409, "vacancy_exists")
+        same = await http.put(f"{base}/vacancy", json={"text": VACANCY, "replace": True})
+        assert (same.status_code, same.json()["changed"]) == (200, False)
+        other = await http.put(f"{base}/vacancy", json={"text": VACANCY + " Ще.", "replace": True})
+        assert (other.status_code, other.json()["changed"]) == (200, True)
 
         uploaded = await http.post("/api/extract", files={"file": ("cv.txt", RESUME_A.encode(), "text/plain")})
         assert uploaded.json()["text"] == RESUME_A
@@ -214,7 +262,7 @@ async def test_requirement_editing_rules_and_locking(api_settings: Settings) -> 
         assert (await http.post(f"{base}/requirements/approve")).status_code == 204
 
         assert _code(await http.delete(f"{base}/requirements/{requirement_id}")) == (409, "requirements_locked")
-        assert _code(await http.post(f"{base}/requirements/extract")) == (409, "requirements_locked")
+        assert _code(await http.post(f"{base}/requirements/extract")) == (409, "requirements_approved")
 
 
 async def test_resume_rules_text_delete_and_failed_retry_flow(api_settings: Settings) -> None:

@@ -128,16 +128,24 @@ async def test_replace_requirements_deletes_old_inserts_each_and_commits_once() 
     result = await repository.replace_requirements(requirement.session_id, items)
 
     assert result == [requirement, requirement]
-    assert conn.execute.call_count == 3
+    assert conn.execute.call_count == 5
     conn.commit.assert_awaited_once()
 
 
-async def test_replace_requirements_with_no_items_only_deletes() -> None:
+async def test_replace_requirements_with_no_items_resets_resumes_and_approval() -> None:
     conn = make_connection()
     repository = Repository(conn, lambda: FIXED_TIME)
 
     assert await repository.replace_requirements("s1", []) == []
-    conn.execute.assert_called_once()
+    statements = [call.args[0] for call in conn.execute.call_args_list]
+    assert [sql.split()[0:3] for sql in statements] == [
+        ["DELETE", "FROM", "requirements"],
+        ["UPDATE", "resumes", "SET"],
+        ["UPDATE", "sessions", "SET"],
+    ]
+    assert "error = NULL" in statements[1]
+    assert "model = NULL" in statements[1]
+    assert "requirements_approved = 0" in statements[2]
     conn.commit.assert_awaited_once()
 
 

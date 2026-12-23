@@ -163,6 +163,38 @@ async def test_replace_requirements_swaps_all_and_restarts_positions(repository:
     assert await repository.list_requirements(session.id) == replaced
 
 
+async def _is_approved(repository: Repository, session_id: str) -> bool:
+    session = await repository.get_session(session_id)
+    assert session is not None
+    return session.requirements_approved
+
+
+async def test_replace_requirements_resets_ratings_resumes_and_approval_of_that_session(
+    repository: Repository,
+) -> None:
+    session_id, resumes = await _session_with_resumes(repository, 3)
+    other_id, (other_resume,) = await _session_with_resumes(repository, 1)
+    requirements = [await repository.add_requirement(session_id, NewRequirementFactory.build()) for _ in range(2)]
+    other_requirement = await repository.add_requirement(other_id, NewRequirementFactory.build())
+    await repository.save_ratings(resumes[0].id, _drafts(requirements, 2))
+    await repository.save_ratings(other_resume.id, _drafts([other_requirement], 1))
+    await repository.set_resume_status(resumes[0].id, ResumeStatus.DONE, model="m")
+    await repository.set_resume_status(resumes[1].id, ResumeStatus.FAILED, error="x")
+    await repository.set_requirements_approved(session_id, approved=True)
+    await repository.set_requirements_approved(other_id, approved=True)
+    await repository.set_resume_status(other_resume.id, ResumeStatus.DONE, model="m")
+
+    await repository.replace_requirements(session_id, NewRequirementFactory.batch(2))
+
+    assert await repository.list_ratings(session_id) == []
+    reset = await repository.list_resumes(session_id)
+    assert [(r.status, r.error, r.model) for r in reset] == [(ResumeStatus.PENDING, None, None)] * 3
+    assert await _is_approved(repository, session_id) is False
+    assert len(await repository.list_ratings(other_id)) == 1
+    assert (await repository.list_resumes(other_id))[0].status is ResumeStatus.DONE
+    assert await _is_approved(repository, other_id) is True
+
+
 async def test_list_requirements_is_ordered_by_position(repository: Repository) -> None:
     session = await repository.create_session()
     added = [await repository.add_requirement(session.id, NewRequirementFactory.build()) for _ in range(3)]

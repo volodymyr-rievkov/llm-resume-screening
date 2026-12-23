@@ -17,7 +17,7 @@ async def test_put_cleans_checks_and_stores(http, repo, runner, use_session):
 
     response = await http.put(_url(session), json={"text": VALID})
 
-    assert (response.status_code, response.json()) == (200, {"char_count": len(cleaned)})
+    assert (response.status_code, response.json()) == (200, {"char_count": len(cleaned), "changed": True})
     repo.set_vacancy.assert_awaited_once_with(session.id, cleaned)
     runner.cancel.assert_not_awaited()
 
@@ -52,8 +52,21 @@ async def test_put_replace_cancels_runner_then_replaces(http, repo, runner, use_
 
     response = await http.put(_url(session), json={"text": VALID, "replace": True})
 
-    assert response.status_code == 200
+    assert (response.status_code, response.json()["changed"]) == (200, True)
     repo.set_vacancy.assert_awaited_once_with(session.id, clean_text(VALID))
+
+
+@pytest.mark.parametrize("body_extra", [{}, {"replace": False}, {"replace": True}])
+@pytest.mark.parametrize("sent", [VALID, clean_text(VALID)])
+async def test_put_same_text_is_a_noop(http, repo, runner, use_session, body_extra, sent):  # noqa: PLR0913, PLR0917 - fixtures + params
+    cleaned = clean_text(VALID)
+    session = use_session(vacancy_text=cleaned)
+
+    response = await http.put(_url(session), json={"text": sent, **body_extra})
+
+    assert (response.status_code, response.json()) == (200, {"char_count": len(cleaned), "changed": False})
+    repo.set_vacancy.assert_not_awaited()
+    runner.cancel.assert_not_awaited()
 
 
 async def test_put_replace_without_existing_vacancy_just_stores(http, repo, runner, use_session):

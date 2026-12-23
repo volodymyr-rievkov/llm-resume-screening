@@ -21,12 +21,6 @@ from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from tests.shared.factories.domain import SessionFactory
 from tests.shared.fake_llm import FakeLlmClient
-from tests.unit.mocks import make_runner
-
-
-@pytest.fixture
-def runner(mocker: MockerFixture) -> Any:
-    return make_runner(mocker)
 
 
 @pytest.fixture

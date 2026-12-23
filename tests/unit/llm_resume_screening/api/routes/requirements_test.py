@@ -54,25 +54,38 @@ async def test_text_too_long_flag_flips_one_char_over_the_allowed_length(http, r
     assert [item["text_too_long"] for item in items] == [False, True]
 
 
-async def test_extract_runs_service_with_extraction_client(  # noqa: PLR0913, PLR0917 - one fixture per collaborator
-    http, mocker: MockerFixture, repo, settings, use_session, extraction_client
+@pytest.mark.parametrize(
+    ("kwargs", "replace"),
+    [({}, False), ({"json": {}}, False), ({"json": {"replace": False}}, False), ({"json": {"replace": True}}, True)],
+)
+async def test_extract_runs_service_with_clients_and_replace(  # noqa: PLR0913, PLR0917 - one fixture per collaborator
+    http, mocker: MockerFixture, repo, runner, settings, use_session, extraction_client, kwargs, replace
 ):
     session = use_session(requirements_approved=False)
     items = [_requirement(session)]
     run = mocker.patch.object(requirements_service, "run_extraction", return_value=items)
 
-    response = await http.post(_url(session, "/extract"))
+    response = await http.post(_url(session, "/extract"), **kwargs)
 
     assert response.status_code == 200
     assert response.json()["items"] == [_out(items[0])]
     assert response.json()["approved"] is False
-    run.assert_awaited_once_with(repo, extraction_client, session, settings)
+    run.assert_awaited_once_with(repo, extraction_client, runner, session, settings, replace=replace)
+
+
+async def test_extract_replacing_approved_session_answers_not_approved(http, mocker: MockerFixture, use_session):
+    session = use_session(requirements_approved=True)
+    mocker.patch.object(requirements_service, "run_extraction", return_value=[])
+
+    response = await http.post(_url(session, "/extract"), json={"replace": True})
+
+    assert (response.status_code, response.json()["approved"]) == (200, False)
 
 
 @pytest.mark.parametrize(
     ("error", "expected", "retry_after"),
     [
-        (SERVICE_ERROR, (409, "requirements_locked"), None),
+        (AppError(409, "requirements_approved", "approved"), (409, "requirements_approved"), None),
         (ExtractionFailedError("no valid extraction"), (502, "llm_failed"), None),
         (LlmProviderError("provider down"), (502, "llm_failed"), None),
         (LlmTransientError("5xx"), (502, "llm_failed"), None),

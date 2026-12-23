@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 
 from llm_resume_screening.api.dependencies import get_active_session, get_app_settings, get_repository, get_runner
 from llm_resume_screening.api.errors import AppError
-from llm_resume_screening.api.schemas import VacancyCharsOut, VacancyIn, VacancyTextOut
+from llm_resume_screening.api.schemas import VacancyIn, VacancyOut, VacancyTextOut
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
@@ -24,15 +24,17 @@ async def put_vacancy(
     repo: Annotated[Repository, Depends(get_repository)],
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
     settings: Annotated[Settings, Depends(get_app_settings)],
-) -> VacancyCharsOut:
+) -> VacancyOut:
     text = clean_text(body.text)
     check_length(text, settings, "vacancy")
+    if text == session.vacancy_text:
+        return VacancyOut(char_count=len(text), changed=False)
     if session.vacancy_text is not None:
         if not body.replace:
             raise AppError(409, "vacancy_exists", "The session already has a vacancy.")
         await runner.cancel(session.id)
     await repo.set_vacancy(session.id, text)
-    return VacancyCharsOut(char_count=len(text))
+    return VacancyOut(char_count=len(text), changed=True)
 
 
 @router.get("")

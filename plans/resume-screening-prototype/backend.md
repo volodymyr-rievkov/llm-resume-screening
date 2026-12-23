@@ -258,7 +258,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: unit coverage 100%, integration ≥95%; no leftover code for the old "extraction locked" rule.
 - Out of scope: UI (block `ui`), editing approved requirements, the rating cache.
 - Commit: `feature(requirements): allow confirmed re-extraction and unchanged vacancy saves`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 10: Concurrency: session lock, conditional delete, runner restart, one-read results

@@ -195,6 +195,11 @@ class Repository:
     async def replace_requirements(self, session_id: str, items: Sequence[NewRequirement]) -> list[Requirement]:
         async with self._transaction():
             await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
+            await self._execute(
+                "UPDATE resumes SET status = ?, error = NULL, model = NULL WHERE session_id = ?",
+                (ResumeStatus.PENDING.value, session_id),
+            )
+            await self._execute("UPDATE sessions SET requirements_approved = 0 WHERE id = ?", (session_id,))
             return [await self._insert_requirement(session_id, item) for item in items]
 
     async def add_requirement(self, session_id: str, item: NewRequirement) -> Requirement:

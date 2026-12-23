@@ -9,6 +9,7 @@ from llm_resume_screening.domain.models import Category, Requirement, Requiremen
 from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
 from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.llm.retry import Sleep
+from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.services.requirements_extractor import extract_requirements
 from llm_resume_screening.storage.repository import NewRequirement, Repository
 
@@ -34,16 +35,22 @@ def _ensure_room(requirements: list[Requirement], category: Category) -> None:
         )
 
 
-async def run_extraction(
+async def run_extraction(  # noqa: PLR0913 - signature fixed by SPEC 8.2
     repo: Repository,
     client: LlmProviderClient,
+    runner: EvaluationRunner,
     session: Session,
     settings: Settings,
+    *,
+    replace: bool = False,
     sleep: Sleep = asyncio.sleep,
 ) -> list[Requirement]:
     if session.vacancy_text is None:
         raise AppError(409, "no_vacancy", "The session has no vacancy.")
-    _ensure_unlocked(session)
+    if session.requirements_approved and not replace:
+        raise AppError(
+            409, "requirements_approved", "Requirements are approved; confirm re-extraction to replace them."
+        )
     extracted = await extract_requirements(client, session.vacancy_text, settings, sleep)
     seen: Counter[Category] = Counter()
     items = []
@@ -59,6 +66,7 @@ async def run_extraction(
                 included=seen[item.category] <= CATEGORY_LIMITS[item.category],
             )
         )
+    await runner.cancel(session.id)
     return await repo.replace_requirements(session.id, items)
 
 

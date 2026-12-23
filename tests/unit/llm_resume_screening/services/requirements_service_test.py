@@ -8,7 +8,7 @@ from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, Requirement, RequirementSource, Session
 from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
 from llm_resume_screening.services import requirements_service as service
-from llm_resume_screening.services.requirements_extractor import ExtractedRequirement
+from llm_resume_screening.services.requirements_extractor import ExtractedRequirement, ExtractionFailedError
 from llm_resume_screening.storage.repository import NewRequirement
 from tests.shared.factories.domain import RequirementFactory, SessionFactory
 from tests.shared.factories.settings import SettingsFactory
@@ -39,20 +39,66 @@ async def _code(coro: Awaitable[Any]) -> tuple[int, str]:
 # ---- run_extraction ----
 
 
-async def test_run_extraction_requires_vacancy(repo, mocker, settings):
-    session = _session(vacancy_text=None)
+async def test_run_extraction_requires_vacancy(repo, runner, mocker, settings):
+    session = _session(vacancy_text=None, requirements_approved=True)
 
-    assert await _code(service.run_extraction(repo, mocker.Mock(), session, settings)) == (409, "no_vacancy")
+    assert await _code(service.run_extraction(repo, mocker.Mock(), runner, session, settings, replace=True)) == (
+        409,
+        "no_vacancy",
+    )
+    runner.cancel.assert_not_awaited()
 
 
-async def test_run_extraction_locked(repo, mocker, settings):
+async def test_run_extraction_approved_needs_replace(repo, runner, mocker, settings):
+    extract = mocker.patch.object(service, "extract_requirements")
     session = _session(requirements_approved=True)
 
-    assert await _code(service.run_extraction(repo, mocker.Mock(), session, settings)) == (409, "requirements_locked")
+    assert await _code(service.run_extraction(repo, mocker.Mock(), runner, session, settings)) == (
+        409,
+        "requirements_approved",
+    )
+    extract.assert_not_awaited()
+    runner.cancel.assert_not_awaited()
     repo.replace_requirements.assert_not_called()
 
 
-async def test_run_extraction_marks_overflow_not_included_per_category_in_order(repo, mocker, settings):
+@pytest.mark.parametrize(("approved", "replace"), [(True, True), (False, True), (False, False)])
+async def test_run_extraction_cancels_runner_between_extract_and_replace(  # noqa: PLR0913, PLR0917 - fixtures + params
+    repo, runner, mocker, settings, approved, replace
+):
+    calls: list[str] = []
+
+    def recorder(name: str, result: Any = None) -> Any:
+        async def call(*_: Any) -> Any:
+            calls.append(name)
+            return result
+
+        return call
+
+    mocker.patch.object(service, "extract_requirements", side_effect=recorder("extract", []))
+    runner.cancel.side_effect = recorder("cancel")
+    repo.replace_requirements.side_effect = recorder("replace", [])
+    session = _session(requirements_approved=approved)
+
+    await service.run_extraction(repo, mocker.Mock(), runner, session, settings, replace=replace)
+
+    assert calls == ["extract", "cancel", "replace"]
+    runner.cancel.assert_awaited_once_with(session.id)
+
+
+async def test_run_extraction_error_changes_nothing(repo, runner, mocker, settings):
+    mocker.patch.object(service, "extract_requirements", side_effect=ExtractionFailedError("bad"))
+
+    with pytest.raises(ExtractionFailedError):
+        await service.run_extraction(
+            repo, mocker.Mock(), runner, _session(requirements_approved=True), settings, replace=True
+        )
+
+    runner.cancel.assert_not_awaited()
+    repo.replace_requirements.assert_not_called()
+
+
+async def test_run_extraction_marks_overflow_not_included_per_category_in_order(repo, runner, mocker, settings):
     critical_limit = CATEGORY_LIMITS[Category.CRITICAL]
     items = [_extracted(Category.CRITICAL, f"c{i}") for i in range(critical_limit + 2)]
     items.insert(1, _extracted(Category.NICE_TO_HAVE, "n0"))
@@ -61,7 +107,7 @@ async def test_run_extraction_marks_overflow_not_included_per_category_in_order(
     repo.replace_requirements.return_value = stored
     client, session, sleep = mocker.Mock(), _session(), mocker.Mock()
 
-    result = await service.run_extraction(repo, client, session, settings, sleep)
+    result = await service.run_extraction(repo, client, runner, session, settings, sleep=sleep)
 
     assert result == stored
     extract.assert_awaited_once_with(client, session.vacancy_text, settings, sleep)
@@ -73,12 +119,12 @@ async def test_run_extraction_marks_overflow_not_included_per_category_in_order(
     assert all(i.source is RequirementSource.LLM for i in new_items)
 
 
-async def test_run_extraction_keeps_missing_quote_unconfirmed(repo, mocker, settings):
+async def test_run_extraction_keeps_missing_quote_unconfirmed(repo, runner, mocker, settings):
     item = _extracted(Category.MUST_HAVE, quote=None, quote_confirmed=False)
     mocker.patch.object(service, "extract_requirements", return_value=[item])
     repo.replace_requirements.return_value = []
 
-    await service.run_extraction(repo, mocker.Mock(), _session(), settings)
+    await service.run_extraction(repo, mocker.Mock(), runner, _session(), settings)
 
     (new_item,) = repo.replace_requirements.await_args.args[1]
     assert (new_item.quote, new_item.quote_confirmed) == (None, False)

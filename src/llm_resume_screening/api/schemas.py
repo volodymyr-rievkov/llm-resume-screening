@@ -28,8 +28,9 @@ class VacancyIn(BaseModel):
     replace: bool = False
 
 
-class VacancyCharsOut(BaseModel):
+class VacancyOut(BaseModel):
     char_count: int
+    changed: bool
 
 
 class VacancyTextOut(BaseModel):
@@ -52,6 +53,10 @@ class RequirementsOut(BaseModel):
     items: list[RequirementOut]
     limits: dict[Category, int]
     approved: bool
+
+
+class ExtractRequest(BaseModel):
+    replace: bool = False
 
 
 class RequirementIn(BaseModel):
