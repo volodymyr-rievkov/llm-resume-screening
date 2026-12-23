@@ -1,5 +1,6 @@
 """SQLite connection and schema; see specs/resume-screening-prototype/SPEC.md section 9.1."""
 
+import contextlib
 from pathlib import Path
 
 import aiosqlite
@@ -51,9 +52,14 @@ CREATE TABLE IF NOT EXISTS ratings (
 async def connect(path: Path) -> aiosqlite.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = await aiosqlite.connect(path)
-    conn.row_factory = aiosqlite.Row
-    await conn.execute("PRAGMA foreign_keys = ON")
-    await conn.execute("PRAGMA journal_mode = WAL")
-    await conn.executescript(SCHEMA)
-    await conn.commit()
+    try:
+        conn.row_factory = aiosqlite.Row
+        await conn.execute("PRAGMA foreign_keys = ON")
+        await conn.execute("PRAGMA journal_mode = WAL")
+        await conn.executescript(SCHEMA)
+        await conn.commit()
+    except BaseException:
+        with contextlib.suppress(Exception):
+            await conn.close()
+        raise
     return conn

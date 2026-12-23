@@ -324,12 +324,14 @@ class Repository:
             )
             return resume_from_row(rows[0]) if rows else None
 
-    async def reset_processing(self) -> int:
+    async def reset_processing(self, session_id: str | None = None) -> int:
+        query = "UPDATE resumes SET status = ? WHERE status = ?"
+        params: tuple[str, ...] = (ResumeStatus.PENDING.value, ResumeStatus.PROCESSING.value)
+        if session_id is not None:
+            query += " AND session_id = ?"
+            params += (session_id,)
         async with self._transaction():
-            return await self._execute(
-                "UPDATE resumes SET status = ? WHERE status = ?",
-                (ResumeStatus.PENDING.value, ResumeStatus.PROCESSING.value),
-            )
+            return await self._execute(query, params)
 
     async def save_ratings(self, resume_id: int, drafts: Sequence[RatingDraft]) -> None:
         async with self._transaction():

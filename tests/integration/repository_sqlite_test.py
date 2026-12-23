@@ -1,6 +1,8 @@
 """Repository against a real SQLite file; SPEC sections 9.1 and 9.2."""
 
 import asyncio
+import sqlite3
+import threading
 from datetime import timedelta
 from pathlib import Path
 
@@ -38,6 +40,18 @@ async def test_connect_twice_keeps_data_and_enables_foreign_keys_and_wal(tmp_pat
         assert await _scalar(second, "PRAGMA journal_mode") == "wal"
     finally:
         await second.close()
+
+
+async def test_connect_on_a_non_sqlite_file_raises_and_leaves_no_thread(tmp_path: Path) -> None:
+    path = tmp_path / "app.db"
+    path.write_bytes(b"this is not an sqlite database" * 200)
+    threads_before = set(threading.enumerate())
+
+    with pytest.raises(sqlite3.DatabaseError):
+        await asyncio.wait_for(connect(path), timeout=5)
+
+    await asyncio.sleep(0.2)  # the closed connection's thread needs a moment to finish
+    assert [t for t in threading.enumerate() if t not in threads_before and t.is_alive()] == []
 
 
 async def test_create_and_get_session(repository: Repository, clock: Clock) -> None:
@@ -377,6 +391,19 @@ async def test_reset_processing_resets_only_processing_resumes(repository: Repos
     statuses = [resume.status for resume in await repository.list_resumes(session_id)]
     assert statuses == [ResumeStatus.PENDING, ResumeStatus.DONE, ResumeStatus.FAILED]
     assert await repository.reset_processing() == 0
+
+
+async def test_reset_processing_scoped_to_a_session_leaves_other_sessions(repository: Repository) -> None:
+    (first_id, (first,)), (second_id, (second,)) = [await _session_with_resumes(repository, 1) for _ in range(2)]
+    await repository.set_resume_status(first.id, ResumeStatus.PROCESSING)
+    await repository.set_resume_status(second.id, ResumeStatus.PROCESSING)
+
+    assert await repository.reset_processing(first_id) == 1
+
+    assert [r.status for r in await repository.list_resumes(first_id)] == [ResumeStatus.PENDING]
+    assert [r.status for r in await repository.list_resumes(second_id)] == [ResumeStatus.PROCESSING]
+    assert await repository.reset_processing() == 1
+    assert [r.status for r in await repository.list_resumes(second_id)] == [ResumeStatus.PENDING]
 
 
 async def _rated_resume(repository: Repository) -> tuple[str, Resume, list[Requirement]]:

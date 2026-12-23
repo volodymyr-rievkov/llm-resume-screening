@@ -2,6 +2,7 @@
 
 import asyncio
 
+import pytest
 from pytest_mock import MockerFixture
 
 from llm_resume_screening.config import Settings
@@ -168,3 +169,45 @@ async def test_resume_retried_while_the_last_worker_is_exiting_is_evaluated(
 
     assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.DONE]
     assert len(client.requests) == 2
+
+
+async def test_a_failed_status_write_leaves_the_resume_pending_and_a_new_start_evaluates_it(
+    repository: Repository, settings: Settings, sleep: Sleep, mocker: MockerFixture
+) -> None:
+    session_id = await _session_with_resumes(repository, 1)
+    client = FakeLlmClient([INVALID] * (1 + settings.evaluation_llm_validation_retries) + [GOOD])
+    real_set_status = repository.set_resume_status
+    failures = iter([OSError("disk")])
+
+    async def flaky(resume_id: int, status: ResumeStatus, **kwargs: object) -> None:
+        if status is ResumeStatus.FAILED and (error := next(failures, None)) is not None:
+            raise error
+        await real_set_status(resume_id, status, **kwargs)  # type: ignore[arg-type]
+
+    mocker.patch.object(repository, "set_resume_status", side_effect=flaky)
+    runner = _runner(repository, client, settings, sleep)
+
+    runner.start(session_id)
+    with pytest.raises(ExceptionGroup):
+        await asyncio.wait_for(runner.wait(session_id), timeout=WAIT_SECONDS)
+
+    assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.PENDING]
+    runner.start(session_id)
+    await asyncio.wait_for(runner.wait(session_id), timeout=WAIT_SECONDS)
+    assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.DONE]
+
+
+async def test_a_double_start_before_a_rate_limit_does_not_restart_the_batch(
+    repository: Repository, settings: Settings, sleep: Sleep
+) -> None:
+    session_id = await _session_with_resumes(repository, 2)
+    attempts = 1 + settings.evaluation_llm_max_retries
+    client = FakeLlmClient([*[LlmRateLimitError(12.0)] * attempts, GOOD])
+    runner = _runner(repository, client, settings, sleep)
+
+    runner.start(session_id)
+    runner.start(session_id)
+    await asyncio.wait_for(runner.wait(session_id), timeout=WAIT_SECONDS)
+
+    assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.FAILED, ResumeStatus.PENDING]
+    assert not runner.is_running(session_id)

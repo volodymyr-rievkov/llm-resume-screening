@@ -26,7 +26,7 @@ class EvaluationRunner:
         self._client = client
         self._settings = settings
         self._sleep = sleep
-        self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._tasks: dict[str, asyncio.Task[bool]] = {}
         self._restart_requests: set[str] = set()
 
     def start(self, session_id: str) -> None:
@@ -37,11 +37,12 @@ class EvaluationRunner:
         self._tasks[session_id] = task
         task.add_done_callback(lambda done: self._on_done(session_id, done))
 
-    def _on_done(self, session_id: str, task: asyncio.Task[None]) -> None:
+    def _on_done(self, session_id: str, task: asyncio.Task[bool]) -> None:
         self._tasks.pop(session_id, None)
         restart = session_id in self._restart_requests
         self._restart_requests.discard(session_id)
-        if restart and not task.cancelled():
+        stopped_by_rate_limit = not task.cancelled() and task.exception() is None and task.result()
+        if restart and not task.cancelled() and not stopped_by_rate_limit:
             self.start(session_id)
 
     def is_running(self, session_id: str) -> bool:
@@ -66,15 +67,22 @@ class EvaluationRunner:
         if (task := self._tasks.get(session_id)) is not None:
             await task
 
-    async def _run(self, session_id: str) -> None:
+    async def _run(self, session_id: str) -> bool:
+        """Evaluate the session's pending resumes; True when the batch stopped for a rate limit."""
         session = await self._repo.get_session(session_id)
         if session is None or not session.requirements_approved:
-            return
+            return False
         requirements = [r for r in await self._repo.list_requirements(session_id) if r.included]
         stop = asyncio.Event()
-        async with asyncio.TaskGroup() as group:
-            for _ in range(self._settings.evaluation_llm_max_concurrency):
-                group.create_task(self._worker(session_id, requirements, stop))
+        try:
+            async with asyncio.TaskGroup() as group:
+                for _ in range(self._settings.evaluation_llm_max_concurrency):
+                    group.create_task(self._worker(session_id, requirements, stop))
+        except Exception:
+            with contextlib.suppress(Exception):
+                await self._repo.reset_processing(session_id)
+            raise
+        return stop.is_set()
 
     async def _worker(self, session_id: str, requirements: Sequence[Requirement], stop: asyncio.Event) -> None:
         while not stop.is_set() and (resume := await self._repo.claim_next_pending(session_id)) is not None:

@@ -401,7 +401,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
     `wait_for` bound, and no new non-daemon thread is left alive (`threading.enumerate()` before/after).
 - Acceptance criteria: unit coverage 100%, integration ≥95%; no test waits without a timeout.
 - Commit: `fix(backend): stop restarts after rate limits, recover failed status writes and close failed connects`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 14: Requirements: empty extraction, unchanged over-long text

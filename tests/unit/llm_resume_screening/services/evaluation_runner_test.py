@@ -434,30 +434,99 @@ async def test_start_while_the_task_is_ending_runs_a_new_task_for_the_late_resum
     assert repo.get_session.await_count == 2
 
 
-async def test_start_during_a_rate_limit_stop_continues_after_the_stop(
-    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient, drafts: list[RatingDraft]
+@pytest.mark.parametrize("requests_before_limit", [True, False], ids=["before_the_limit", "during_the_stop"])
+async def test_a_rate_limit_stop_drops_the_restart_request(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, requests_before_limit: bool
 ) -> None:
     limited, waiting = ResumeFactory.batch(2)
     _queue(repo, [limited, waiting])
-    evaluating, release = asyncio.Event(), asyncio.Event()
+    evaluating, release, recording = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    write_gate = asyncio.Event()
 
-    async def run(_client: Any, _requirements: Any, text: str, *_rest: Any) -> list[RatingDraft]:
-        if text == limited.text:
-            evaluating.set()
-            await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
-            raise EvaluationRateLimitedError(RATE_LIMIT_MESSAGE)
-        return drafts
+    async def run(*_args: Any) -> list[RatingDraft]:
+        evaluating.set()
+        await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
+        raise EvaluationRateLimitedError(RATE_LIMIT_MESSAGE)
+
+    async def record(_resume_id: int, status: ResumeStatus, **_kwargs: Any) -> None:
+        recording.set()
+        await asyncio.wait_for(write_gate.wait(), timeout=WAIT_TIMEOUT)
 
     evaluate.side_effect = run
+    repo.set_resume_status.side_effect = record
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(evaluating.wait(), timeout=WAIT_TIMEOUT)
+    if requests_before_limit:
+        runner.start(SESSION_ID)
+    release.set()
+    await asyncio.wait_for(recording.wait(), timeout=WAIT_TIMEOUT)
+    if not requests_before_limit:
+        runner.start(SESSION_ID)
+    write_gate.set()
+    await _settle(runner)
+
+    repo.set_resume_status.assert_awaited_once_with(limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE)
+    assert repo.get_session.await_count == 1
+    assert repo.claim_next_pending.await_count == 1
+
+
+async def test_a_task_that_raised_still_restarts_when_requested(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    resume = ResumeFactory.build()
+    _queue(repo, [resume])
+    evaluating, release = asyncio.Event(), asyncio.Event()
+
+    async def run(*_args: Any) -> list[RatingDraft]:
+        evaluating.set()
+        await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
+        raise RuntimeError("boom")
+
+    evaluate.side_effect = run
+    repo.set_resume_status.side_effect = [RuntimeError("write failed"), None]
 
     runner.start(SESSION_ID)
     await asyncio.wait_for(evaluating.wait(), timeout=WAIT_TIMEOUT)
     runner.start(SESSION_ID)
     release.set()
+    with pytest.raises(ExceptionGroup):
+        await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
     await _settle(runner)
 
-    repo.set_resume_status.assert_any_await(limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE)
-    repo.set_resume_status.assert_any_await(waiting.id, ResumeStatus.DONE, model=client.model)
+    assert repo.get_session.await_count == 2
+
+
+async def test_a_failed_status_write_resets_the_session_processing_resumes(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    _queue(repo, [ResumeFactory.build()])
+    evaluate.side_effect = RuntimeError("boom")
+    repo.set_resume_status.side_effect = OSError("disk")
+
+    runner.start(SESSION_ID)
+    with pytest.raises(ExceptionGroup) as raised:
+        await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    assert raised.value.exceptions[0].args == ("disk",)
+    repo.reset_processing.assert_awaited_once_with(SESSION_ID)
+    assert not runner.is_running(SESSION_ID)
+
+
+async def test_a_failing_reset_does_not_hide_the_original_error(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    _queue(repo, [ResumeFactory.build()])
+    evaluate.side_effect = RuntimeError("boom")
+    repo.set_resume_status.side_effect = OSError("disk")
+    repo.reset_processing.side_effect = RuntimeError("reset failed")
+
+    runner.start(SESSION_ID)
+    with pytest.raises(ExceptionGroup) as raised:
+        await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    assert raised.value.exceptions[0].args == ("disk",)
+    repo.reset_processing.assert_awaited_once_with(SESSION_ID)
 
 
 async def test_start_while_idle_after_a_finished_task_starts_one_task_only(

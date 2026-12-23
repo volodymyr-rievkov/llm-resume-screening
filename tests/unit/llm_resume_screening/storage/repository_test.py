@@ -270,12 +270,16 @@ async def test_claim_next_pending_returns_claimed_resume_or_none() -> None:
     assert await empty.claim_next_pending(resume.session_id) is None
 
 
-async def test_reset_processing_returns_count() -> None:
+@pytest.mark.parametrize(("session_id", "scoped"), [(None, False), ("s1", True)], ids=["all_sessions", "one_session"])
+async def test_reset_processing_returns_count(session_id: str | None, scoped: bool) -> None:
     conn = make_connection(rowcount=2)
     repository = Repository(conn, lambda: FIXED_TIME)
 
-    assert await repository.reset_processing() == 2
+    assert await repository.reset_processing(session_id) == 2
     conn.commit.assert_awaited_once()
+    query, params = conn.execute.call_args.args
+    assert ("session_id = ?" in query) is scoped
+    assert params == (ResumeStatus.PENDING.value, ResumeStatus.PROCESSING.value, *([session_id] if scoped else []))
 
 
 async def test_save_ratings_replaces_existing_in_one_commit(repository: Repository, conn) -> None:
