@@ -15,6 +15,8 @@ from llm_resume_screening.services.resume_evaluator import (
 )
 from llm_resume_screening.storage.repository import Repository
 
+UNEXPECTED_ERROR_MESSAGE = "Unexpected error during evaluation."
+
 
 class EvaluationRunner:
     def __init__(
@@ -43,6 +45,12 @@ class EvaluationRunner:
         with contextlib.suppress(asyncio.CancelledError):
             await task
 
+    async def cancel_all(self) -> None:
+        tasks = list(self._tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     async def wait(self, session_id: str) -> None:
         if (task := self._tasks.get(session_id)) is not None:
             await task
@@ -67,6 +75,8 @@ class EvaluationRunner:
             if isinstance(error, EvaluationRateLimitedError):
                 stop.set()
             await self._repo.set_resume_status(resume.id, ResumeStatus.FAILED, error=str(error))
+        except Exception:  # noqa: BLE001 - any failure of one resume must not stop the batch
+            await self._repo.set_resume_status(resume.id, ResumeStatus.FAILED, error=UNEXPECTED_ERROR_MESSAGE)
         except asyncio.CancelledError:
             await self._repo.set_resume_status(resume.id, ResumeStatus.PENDING)
             raise

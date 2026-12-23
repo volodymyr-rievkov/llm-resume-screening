@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timedelta
 
 import pytest
@@ -280,3 +281,96 @@ async def test_list_ratings_maps_rows() -> None:
     repository = Repository(make_connection([row_of(r) for r in ratings]), lambda: FIXED_TIME)
 
     assert await repository.list_ratings("s1") == ratings
+
+
+READ_CASES = [
+    pytest.param(lambda r: r.get_session("s"), [], id="get_session"),
+    pytest.param(lambda r: r.get_requirement("s", 1), [], id="get_requirement"),
+    pytest.param(lambda r: r.list_requirements("s"), [], id="list_requirements"),
+    pytest.param(lambda r: r.get_resume("s", 1), [], id="get_resume"),
+    pytest.param(lambda r: r.find_resume_by_hash("s", "h"), [], id="find_resume_by_hash"),
+    pytest.param(lambda r: r.list_resumes("s"), [], id="list_resumes"),
+    pytest.param(lambda r: r.count_resumes("s"), [{"count": 0}], id="count_resumes"),
+    pytest.param(lambda r: r.list_ratings("s"), [], id="list_ratings"),
+]
+WRITE_CASES = [
+    pytest.param(lambda r: r.create_session(), id="create_session"),
+    pytest.param(lambda r: r.touch_session("s"), id="touch_session"),
+    pytest.param(lambda r: r.delete_session("s"), id="delete_session"),
+    pytest.param(lambda r: r.delete_expired_sessions(timedelta(hours=1)), id="delete_expired_sessions"),
+    pytest.param(lambda r: r.set_vacancy("s", "text"), id="set_vacancy"),
+    pytest.param(lambda r: r.set_requirements_approved("s", True), id="set_requirements_approved"),
+    pytest.param(lambda r: r.replace_requirements("s", [NewRequirementFactory.build()]), id="replace_requirements"),
+    pytest.param(lambda r: r.add_requirement("s", NewRequirementFactory.build()), id="add_requirement"),
+    pytest.param(lambda r: r.update_requirement(RequirementFactory.build()), id="update_requirement"),
+    pytest.param(lambda r: r.delete_requirement("s", 1), id="delete_requirement"),
+    pytest.param(lambda r: r.add_resume("s", NewResumeFactory.build()), id="add_resume"),
+    pytest.param(lambda r: r.delete_resume("s", 1), id="delete_resume"),
+    pytest.param(lambda r: r.set_resume_status(1, ResumeStatus.DONE), id="set_resume_status"),
+    pytest.param(lambda r: r.claim_next_pending("s"), id="claim_next_pending"),
+    pytest.param(lambda r: r.reset_processing(), id="reset_processing"),
+    pytest.param(lambda r: r.save_ratings(1, RatingDraftFactory.batch(1)), id="save_ratings"),
+]
+LOCK_WAIT = 1  # seconds; a broken lock fails a test instead of hanging it
+
+
+@pytest.mark.parametrize(("call", "rows"), READ_CASES)
+async def test_read_methods_commit_once_inside_the_transaction(call, rows) -> None:
+    conn = make_connection(rows)
+
+    await call(Repository(conn, lambda: FIXED_TIME))
+
+    conn.commit.assert_awaited_once()
+    conn.rollback.assert_not_called()
+
+
+@pytest.mark.parametrize("call", [pytest.param(c.values[0], id=c.id) for c in [*WRITE_CASES, *READ_CASES]])
+async def test_failing_method_rolls_back_without_commit_and_reraises(call) -> None:
+    conn = make_connection()
+    conn.execute.side_effect = RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await call(Repository(conn, lambda: FIXED_TIME))
+
+    conn.rollback.assert_awaited_once()
+    conn.commit.assert_not_called()
+
+
+async def test_lock_is_released_after_a_failed_method(conn) -> None:
+    repository = Repository(conn, lambda: FIXED_TIME)
+    conn.execute.side_effect = RuntimeError("boom")
+    with pytest.raises(RuntimeError):
+        await repository.touch_session("s")
+    conn.execute.side_effect = None
+
+    await asyncio.wait_for(repository.touch_session("s"), timeout=LOCK_WAIT)
+
+    conn.commit.assert_awaited_once()
+
+
+async def test_second_method_starts_only_after_the_first_commits(conn, repository: Repository) -> None:
+    log: list[str] = []
+    first_commit_started, release = asyncio.Event(), asyncio.Event()
+    original_execute = conn.execute.return_value
+
+    def execute(sql: str, _params: object = ()) -> object:
+        log.append(sql.split(maxsplit=1)[0])
+        return original_execute
+
+    async def commit() -> None:
+        log.append("COMMIT")
+        first_commit_started.set()
+        await asyncio.wait_for(release.wait(), timeout=LOCK_WAIT)
+
+    conn.execute.side_effect = execute
+    conn.commit.side_effect = commit
+
+    first = asyncio.create_task(repository.touch_session("s"))
+    second = asyncio.create_task(repository.delete_session("s"))
+    await asyncio.wait_for(first_commit_started.wait(), timeout=LOCK_WAIT)
+    await asyncio.sleep(0)  # give the second method every chance to run its statement early
+    assert log == ["UPDATE", "COMMIT"]
+    release.set()
+    await asyncio.wait_for(asyncio.gather(first, second), timeout=LOCK_WAIT)
+
+    assert log == ["UPDATE", "COMMIT", "DELETE", "COMMIT"]

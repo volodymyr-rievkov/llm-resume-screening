@@ -59,6 +59,7 @@ def create_app(
             app.state.cleanup_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await app.state.cleanup_task
+            await app.state.runner.cancel_all()
             await conn.close()
 
     app = FastAPI(lifespan=lifespan)

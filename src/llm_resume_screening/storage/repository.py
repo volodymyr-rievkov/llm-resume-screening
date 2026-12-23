@@ -1,7 +1,9 @@
 """SQLite repository over domain models; see specs/resume-screening-prototype/SPEC.md section 9.2."""
 
+import asyncio
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -103,6 +105,17 @@ class Repository:
     def __init__(self, conn: aiosqlite.Connection, now: Callable[[], datetime]) -> None:
         self._conn = conn
         self._now = now
+        self._lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def _transaction(self) -> AsyncIterator[None]:
+        async with self._lock:
+            try:
+                yield
+                await self._conn.commit()
+            except BaseException:
+                await self._conn.rollback()
+                raise
 
     async def _query(self, sql: str, params: Sequence[Any] = ()) -> list[Row]:
         async with self._conn.execute(sql, params) as cursor:
@@ -113,45 +126,53 @@ class Repository:
             return cursor.rowcount
 
     async def create_session(self) -> Session:
-        now = self._now()
-        session = Session(
-            id=uuid.uuid4().hex, created_at=now, last_activity_at=now, vacancy_text=None, requirements_approved=False
-        )
-        await self._execute(
-            "INSERT INTO sessions (id, created_at, last_activity_at) VALUES (?, ?, ?)",
-            (session.id, _iso(now), _iso(now)),
-        )
-        await self._conn.commit()
-        return session
+        async with self._transaction():
+            now = self._now()
+            session = Session(
+                id=uuid.uuid4().hex,
+                created_at=now,
+                last_activity_at=now,
+                vacancy_text=None,
+                requirements_approved=False,
+            )
+            await self._execute(
+                "INSERT INTO sessions (id, created_at, last_activity_at) VALUES (?, ?, ?)",
+                (session.id, _iso(now), _iso(now)),
+            )
+            return session
 
     async def get_session(self, session_id: str) -> Session | None:
-        rows = await self._query("SELECT * FROM sessions WHERE id = ?", (session_id,))
-        return session_from_row(rows[0]) if rows else None
+        async with self._transaction():
+            rows = await self._query("SELECT * FROM sessions WHERE id = ?", (session_id,))
+            return session_from_row(rows[0]) if rows else None
 
     async def touch_session(self, session_id: str) -> None:
-        await self._execute("UPDATE sessions SET last_activity_at = ? WHERE id = ?", (_iso(self._now()), session_id))
-        await self._conn.commit()
+        async with self._transaction():
+            await self._execute(
+                "UPDATE sessions SET last_activity_at = ? WHERE id = ?", (_iso(self._now()), session_id)
+            )
 
     async def delete_session(self, session_id: str) -> None:
-        await self._execute("DELETE FROM sessions WHERE id = ?", (session_id,))
-        await self._conn.commit()
+        async with self._transaction():
+            await self._execute("DELETE FROM sessions WHERE id = ?", (session_id,))
 
     async def delete_expired_sessions(self, ttl: timedelta) -> int:
-        count = await self._execute("DELETE FROM sessions WHERE last_activity_at < ?", (_iso(self._now() - ttl),))
-        await self._conn.commit()
-        return count
+        async with self._transaction():
+            return await self._execute("DELETE FROM sessions WHERE last_activity_at < ?", (_iso(self._now() - ttl),))
 
     async def set_vacancy(self, session_id: str, text: str) -> None:
-        await self._execute(
-            "UPDATE sessions SET vacancy_text = ?, requirements_approved = 0 WHERE id = ?", (text, session_id)
-        )
-        await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
-        await self._execute("DELETE FROM resumes WHERE session_id = ?", (session_id,))
-        await self._conn.commit()
+        async with self._transaction():
+            await self._execute(
+                "UPDATE sessions SET vacancy_text = ?, requirements_approved = 0 WHERE id = ?", (text, session_id)
+            )
+            await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
+            await self._execute("DELETE FROM resumes WHERE session_id = ?", (session_id,))
 
     async def set_requirements_approved(self, session_id: str, approved: bool) -> None:  # noqa: FBT001
-        await self._execute("UPDATE sessions SET requirements_approved = ? WHERE id = ?", (int(approved), session_id))
-        await self._conn.commit()
+        async with self._transaction():
+            await self._execute(
+                "UPDATE sessions SET requirements_approved = ? WHERE id = ?", (int(approved), session_id)
+            )
 
     async def _insert_requirement(self, session_id: str, item: NewRequirement) -> Requirement:
         rows = await self._query(
@@ -172,132 +193,140 @@ class Repository:
         return requirement_from_row(rows[0])
 
     async def replace_requirements(self, session_id: str, items: Sequence[NewRequirement]) -> list[Requirement]:
-        await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
-        requirements = [await self._insert_requirement(session_id, item) for item in items]
-        await self._conn.commit()
-        return requirements
+        async with self._transaction():
+            await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
+            return [await self._insert_requirement(session_id, item) for item in items]
 
     async def add_requirement(self, session_id: str, item: NewRequirement) -> Requirement:
-        requirement = await self._insert_requirement(session_id, item)
-        await self._conn.commit()
-        return requirement
+        async with self._transaction():
+            return await self._insert_requirement(session_id, item)
 
     async def get_requirement(self, session_id: str, requirement_id: int) -> Requirement | None:
-        rows = await self._query(
-            "SELECT * FROM requirements WHERE id = ? AND session_id = ?", (requirement_id, session_id)
-        )
-        return requirement_from_row(rows[0]) if rows else None
+        async with self._transaction():
+            rows = await self._query(
+                "SELECT * FROM requirements WHERE id = ? AND session_id = ?", (requirement_id, session_id)
+            )
+            return requirement_from_row(rows[0]) if rows else None
 
     async def list_requirements(self, session_id: str) -> list[Requirement]:
-        rows = await self._query("SELECT * FROM requirements WHERE session_id = ? ORDER BY position", (session_id,))
-        return [requirement_from_row(row) for row in rows]
+        async with self._transaction():
+            rows = await self._query("SELECT * FROM requirements WHERE session_id = ? ORDER BY position", (session_id,))
+            return [requirement_from_row(row) for row in rows]
 
     async def update_requirement(self, requirement: Requirement) -> Requirement:
-        await self._execute(
-            "UPDATE requirements SET position = ?, category = ?, text = ?, quote = ?, quote_confirmed = ?, "
-            "source = ?, included = ? WHERE id = ? AND session_id = ?",
-            (
-                requirement.position,
-                requirement.category.value,
-                requirement.text,
-                requirement.quote,
-                _optional_flag(requirement.quote_confirmed),
-                requirement.source.value,
-                int(requirement.included),
-                requirement.id,
-                requirement.session_id,
-            ),
-        )
-        await self._conn.commit()
-        return requirement
+        async with self._transaction():
+            await self._execute(
+                "UPDATE requirements SET position = ?, category = ?, text = ?, quote = ?, quote_confirmed = ?, "
+                "source = ?, included = ? WHERE id = ? AND session_id = ?",
+                (
+                    requirement.position,
+                    requirement.category.value,
+                    requirement.text,
+                    requirement.quote,
+                    _optional_flag(requirement.quote_confirmed),
+                    requirement.source.value,
+                    int(requirement.included),
+                    requirement.id,
+                    requirement.session_id,
+                ),
+            )
+            return requirement
 
     async def delete_requirement(self, session_id: str, requirement_id: int) -> None:
-        await self._execute("DELETE FROM requirements WHERE id = ? AND session_id = ?", (requirement_id, session_id))
-        await self._conn.commit()
+        async with self._transaction():
+            await self._execute(
+                "DELETE FROM requirements WHERE id = ? AND session_id = ?", (requirement_id, session_id)
+            )
 
     async def add_resume(self, session_id: str, item: NewResume) -> Resume:
-        rows = await self._query(
-            "INSERT INTO resumes (session_id, position, filename, text, text_hash, status, error, model, created_at) "
-            "SELECT ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM resumes WHERE session_id = ? "
-            "RETURNING *",
-            (
-                session_id,
-                item.filename,
-                item.text,
-                item.text_hash,
-                item.status.value,
-                item.error,
-                item.model,
-                _iso(self._now()),
-                session_id,
-            ),
-        )
-        await self._conn.commit()
-        return resume_from_row(rows[0])
+        async with self._transaction():
+            rows = await self._query(
+                "INSERT INTO resumes "
+                "(session_id, position, filename, text, text_hash, status, error, model, created_at) "
+                "SELECT ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM resumes WHERE session_id = ? "
+                "RETURNING *",
+                (
+                    session_id,
+                    item.filename,
+                    item.text,
+                    item.text_hash,
+                    item.status.value,
+                    item.error,
+                    item.model,
+                    _iso(self._now()),
+                    session_id,
+                ),
+            )
+            return resume_from_row(rows[0])
 
     async def get_resume(self, session_id: str, resume_id: int) -> Resume | None:
-        rows = await self._query("SELECT * FROM resumes WHERE id = ? AND session_id = ?", (resume_id, session_id))
-        return resume_from_row(rows[0]) if rows else None
+        async with self._transaction():
+            rows = await self._query("SELECT * FROM resumes WHERE id = ? AND session_id = ?", (resume_id, session_id))
+            return resume_from_row(rows[0]) if rows else None
 
     async def find_resume_by_hash(self, session_id: str, text_hash: str) -> Resume | None:
-        rows = await self._query(
-            "SELECT * FROM resumes WHERE session_id = ? AND text_hash = ?", (session_id, text_hash)
-        )
-        return resume_from_row(rows[0]) if rows else None
+        async with self._transaction():
+            rows = await self._query(
+                "SELECT * FROM resumes WHERE session_id = ? AND text_hash = ?", (session_id, text_hash)
+            )
+            return resume_from_row(rows[0]) if rows else None
 
     async def list_resumes(self, session_id: str) -> list[Resume]:
-        rows = await self._query("SELECT * FROM resumes WHERE session_id = ? ORDER BY position", (session_id,))
-        return [resume_from_row(row) for row in rows]
+        async with self._transaction():
+            rows = await self._query("SELECT * FROM resumes WHERE session_id = ? ORDER BY position", (session_id,))
+            return [resume_from_row(row) for row in rows]
 
     async def count_resumes(self, session_id: str) -> int:
-        rows = await self._query("SELECT COUNT(*) AS count FROM resumes WHERE session_id = ?", (session_id,))
-        return int(rows[0]["count"])
+        async with self._transaction():
+            rows = await self._query("SELECT COUNT(*) AS count FROM resumes WHERE session_id = ?", (session_id,))
+            return int(rows[0]["count"])
 
     async def delete_resume(self, session_id: str, resume_id: int) -> None:
-        await self._execute("DELETE FROM resumes WHERE id = ? AND session_id = ?", (resume_id, session_id))
-        await self._conn.commit()
+        async with self._transaction():
+            await self._execute("DELETE FROM resumes WHERE id = ? AND session_id = ?", (resume_id, session_id))
 
     async def set_resume_status(
         self, resume_id: int, status: ResumeStatus, error: str | None = None, model: str | None = None
     ) -> None:
-        await self._execute(
-            "UPDATE resumes SET status = ?, error = ?, model = ? WHERE id = ?", (status.value, error, model, resume_id)
-        )
-        await self._conn.commit()
+        async with self._transaction():
+            await self._execute(
+                "UPDATE resumes SET status = ?, error = ?, model = ? WHERE id = ?",
+                (status.value, error, model, resume_id),
+            )
 
     async def claim_next_pending(self, session_id: str) -> Resume | None:
-        rows = await self._query(
-            "UPDATE resumes SET status = ? WHERE id = ("
-            "SELECT id FROM resumes WHERE session_id = ? AND status = ? ORDER BY position LIMIT 1) RETURNING *",
-            (ResumeStatus.PROCESSING.value, session_id, ResumeStatus.PENDING.value),
-        )
-        await self._conn.commit()
-        return resume_from_row(rows[0]) if rows else None
+        async with self._transaction():
+            rows = await self._query(
+                "UPDATE resumes SET status = ? WHERE id = ("
+                "SELECT id FROM resumes WHERE session_id = ? AND status = ? ORDER BY position LIMIT 1) RETURNING *",
+                (ResumeStatus.PROCESSING.value, session_id, ResumeStatus.PENDING.value),
+            )
+            return resume_from_row(rows[0]) if rows else None
 
     async def reset_processing(self) -> int:
-        count = await self._execute(
-            "UPDATE resumes SET status = ? WHERE status = ?",
-            (ResumeStatus.PENDING.value, ResumeStatus.PROCESSING.value),
-        )
-        await self._conn.commit()
-        return count
+        async with self._transaction():
+            return await self._execute(
+                "UPDATE resumes SET status = ? WHERE status = ?",
+                (ResumeStatus.PENDING.value, ResumeStatus.PROCESSING.value),
+            )
 
     async def save_ratings(self, resume_id: int, drafts: Sequence[RatingDraft]) -> None:
-        await self._execute("DELETE FROM ratings WHERE resume_id = ?", (resume_id,))
-        await self._conn.executemany(
-            "INSERT INTO ratings (resume_id, requirement_id, rating, explanation, quote, evidence_confirmed) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                (resume_id, d.requirement_id, d.rating, d.explanation, d.quote, int(d.evidence_confirmed))
-                for d in drafts
-            ],
-        )
-        await self._conn.commit()
+        async with self._transaction():
+            await self._execute("DELETE FROM ratings WHERE resume_id = ?", (resume_id,))
+            await self._conn.executemany(
+                "INSERT INTO ratings (resume_id, requirement_id, rating, explanation, quote, evidence_confirmed) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (resume_id, d.requirement_id, d.rating, d.explanation, d.quote, int(d.evidence_confirmed))
+                    for d in drafts
+                ],
+            )
 
     async def list_ratings(self, session_id: str) -> list[Rating]:
-        rows = await self._query(
-            "SELECT ratings.* FROM ratings JOIN resumes ON resumes.id = ratings.resume_id "
-            "WHERE resumes.session_id = ? ORDER BY ratings.resume_id, ratings.requirement_id",
-            (session_id,),
-        )
-        return [rating_from_row(row) for row in rows]
+        async with self._transaction():
+            rows = await self._query(
+                "SELECT ratings.* FROM ratings JOIN resumes ON resumes.id = ratings.resume_id "
+                "WHERE resumes.session_id = ? ORDER BY ratings.resume_id, ratings.requirement_id",
+                (session_id,),
+            )
+            return [rating_from_row(row) for row in rows]

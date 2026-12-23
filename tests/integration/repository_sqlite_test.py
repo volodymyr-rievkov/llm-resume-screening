@@ -400,3 +400,36 @@ async def test_list_ratings_only_for_given_session(repository: Repository) -> No
     ratings = await repository.list_ratings(other_id)
 
     assert [(r.resume_id, r.requirement_id) for r in ratings] == [(other_resume.id, other_requirements[0].id)]
+
+
+async def test_failed_save_ratings_rolls_back_and_keeps_the_previous_ratings(repository: Repository) -> None:
+    session_id, resume, requirements = await _rated_resume(repository)
+    original = _drafts(requirements, 2)
+    await repository.save_ratings(resume.id, original)
+    missing_requirement = max(r.id for r in requirements) + 1000
+
+    with pytest.raises(aiosqlite.IntegrityError):
+        await repository.save_ratings(resume.id, [RatingDraftFactory.build(requirement_id=missing_requirement)])
+    await repository.touch_session(session_id)  # another method must not commit the half-done delete
+
+    ratings = await repository.list_ratings(session_id)
+    assert [Rating(resume_id=resume.id, **d.model_dump()) for d in original] == ratings
+
+
+async def test_concurrent_set_vacancy_and_add_requirement_complete_and_stay_consistent(
+    repository: Repository,
+) -> None:
+    session = await repository.create_session()
+
+    await asyncio.wait_for(
+        asyncio.gather(
+            repository.set_vacancy(session.id, "new vacancy"),
+            repository.add_requirement(session.id, NewRequirementFactory.build()),
+        ),
+        timeout=5,
+    )
+
+    stored = await repository.get_session(session.id)
+    assert stored is not None
+    assert stored.vacancy_text == "new vacancy"
+    assert len(await repository.list_requirements(session.id)) in (0, 1)  # either order is consistent

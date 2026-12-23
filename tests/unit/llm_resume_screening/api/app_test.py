@@ -87,7 +87,7 @@ async def test_cleanup_loop_repeats_every_interval(settings, repo, db, forever):
 async def test_builds_clients_from_profiles_and_gives_runner_the_evaluation_client(mocker, settings, repo, db, forever):
     extraction, evaluation = mocker.Mock(), mocker.Mock()
     client_class = mocker.patch.object(app_module, "OpenAiCompatibleClient", side_effect=[extraction, evaluation])
-    runner_class = mocker.patch.object(app_module, "EvaluationRunner")
+    runner_class = mocker.patch.object(app_module, "EvaluationRunner", autospec=True)
     app = create_app(settings, sleep=forever)
 
     async with app.router.lifespan_context(app):
@@ -102,7 +102,7 @@ async def test_builds_clients_from_profiles_and_gives_runner_the_evaluation_clie
 
 async def test_injected_clients_are_used_instead_of_building(mocker, settings, repo, db, forever):
     client_class = mocker.patch.object(app_module, "OpenAiCompatibleClient")
-    runner_class = mocker.patch.object(app_module, "EvaluationRunner")
+    runner_class = mocker.patch.object(app_module, "EvaluationRunner", autospec=True)
     extraction, evaluation = FakeLlmClient([]), FakeLlmClient([])
     app = create_app(settings, extraction_client=extraction, evaluation_client=evaluation, sleep=forever)
 
@@ -110,3 +110,23 @@ async def test_injected_clients_are_used_instead_of_building(mocker, settings, r
         client_class.assert_not_called()
         runner_class.assert_called_once_with(repo, evaluation, settings)
         assert (app.state.extraction_client, app.state.evaluation_client) == (extraction, evaluation)
+
+
+async def test_shutdown_cancels_cleanup_then_runner_then_closes_connection(mocker, settings, db, forever, runner):
+    mocker.patch.object(app_module, "EvaluationRunner", return_value=runner)
+    app = _build(settings, forever)
+    order: list[str] = []
+
+    async def cancel_all() -> None:
+        order.append("cancel_all" if app.state.cleanup_task.done() else "cancel_all before cleanup ended")
+
+    async def close() -> None:
+        order.append("close")
+
+    runner.cancel_all.side_effect = cancel_all
+    db.conn.close.side_effect = close
+
+    async with app.router.lifespan_context(app):
+        pass
+
+    assert order == ["cancel_all", "close"]

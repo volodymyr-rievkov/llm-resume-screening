@@ -314,3 +314,68 @@ async def test_sessions_run_independently(runner: EvaluationRunner, repo: Any, e
 
 async def test_wait_without_a_task_returns(runner: EvaluationRunner) -> None:
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+
+async def test_unexpected_error_marks_failed_with_fixed_message_and_batch_continues(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient, drafts: list[RatingDraft]
+) -> None:
+    first, second = ResumeFactory.build(), ResumeFactory.build()
+    _queue(repo, [first, second])
+    evaluate.side_effect = [RuntimeError("secret detail"), drafts]
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.set_resume_status.assert_any_await(
+        first.id, ResumeStatus.FAILED, error=evaluation_runner.UNEXPECTED_ERROR_MESSAGE
+    )
+    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE, model=client.model)
+    assert evaluation_runner.UNEXPECTED_ERROR_MESSAGE == "Unexpected error during evaluation."
+    assert not runner.is_running(SESSION_ID)
+
+
+async def test_unexpected_error_does_not_stop_the_batch_like_a_rate_limit(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    resumes = ResumeFactory.batch(3)
+    _queue(repo, resumes)
+    evaluate.side_effect = RuntimeError("boom")
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    assert repo.claim_next_pending.await_count == len(resumes) + 1
+
+
+async def test_cancel_all_cancels_every_session_and_resets_their_processing_resumes(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    resume_a, resume_b = ResumeFactory.build(), ResumeFactory.build()
+    claims = {"a": [resume_a], "b": [resume_b]}
+    started = {"a": asyncio.Event(), "b": asyncio.Event()}
+
+    async def claim(session_id: str) -> Resume | None:
+        return claims[session_id].pop(0) if claims[session_id] else None
+
+    async def run(_client: Any, _requirements: Any, text: str, *_rest: Any) -> list[RatingDraft]:
+        started["a" if text == resume_a.text else "b"].set()
+        await asyncio.Event().wait()
+        return []
+
+    repo.claim_next_pending.side_effect = claim
+    evaluate.side_effect = run
+
+    runner.start("a")
+    runner.start("b")
+    for event in started.values():
+        await asyncio.wait_for(event.wait(), timeout=WAIT_TIMEOUT)
+    await asyncio.wait_for(runner.cancel_all(), timeout=WAIT_TIMEOUT)
+
+    repo.set_resume_status.assert_any_await(resume_a.id, ResumeStatus.PENDING)
+    repo.set_resume_status.assert_any_await(resume_b.id, ResumeStatus.PENDING)
+    assert not runner.is_running("a")
+    assert not runner.is_running("b")
+
+
+async def test_cancel_all_without_tasks_is_a_no_op(runner: EvaluationRunner) -> None:
+    await asyncio.wait_for(runner.cancel_all(), timeout=WAIT_TIMEOUT)

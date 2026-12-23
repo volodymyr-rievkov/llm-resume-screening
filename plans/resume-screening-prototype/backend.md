@@ -213,7 +213,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
   integration coverage ≥95%; no test waits without a timeout.
 - Out of scope: separate connections, logging (SPEC 1.2 item 13).
 - Commit: `fix(backend): add repository lock, unexpected runner errors and shutdown cancel`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 9: Re-extraction after approval and unchanged vacancy
