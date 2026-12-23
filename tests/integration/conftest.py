@@ -66,3 +66,11 @@ async def repository(tmp_path: Path, clock: Clock) -> AsyncIterator[Repository]:
     conn = await connect(tmp_path / "data" / "app.db")
     yield Repository(conn, clock)
     await conn.close()
+
+
+@pytest.fixture
+def api_settings(settings: Settings, tmp_path: Path) -> Settings:
+    """Settings for a real app: database in `tmp_path`, one evaluation worker for a deterministic order."""
+    return settings.model_copy(
+        update={"database_path": tmp_path / "data" / "app.db", "evaluation_llm_max_concurrency": 1}
+    )

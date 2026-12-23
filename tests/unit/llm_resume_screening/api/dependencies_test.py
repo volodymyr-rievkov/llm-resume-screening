@@ -70,6 +70,7 @@ async def test_active_session_is_touched_and_returned(repo, ttl_settings, offset
         (dependencies.get_app_settings, "settings"),
         (dependencies.get_clock, "clock"),
         (dependencies.get_extraction_client, "extraction_client"),
+        (dependencies.get_evaluation_client, "evaluation_client"),
     ],
 )
 def test_accessors_read_app_state(accessor, attribute):

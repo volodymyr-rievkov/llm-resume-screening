@@ -10,7 +10,13 @@ from pytest_mock import MockerFixture
 
 from llm_resume_screening.api import app as app_module
 from llm_resume_screening.api.app import create_app
-from llm_resume_screening.api.dependencies import get_active_session, get_repository, get_runner
+from llm_resume_screening.api.dependencies import (
+    get_active_session,
+    get_evaluation_client,
+    get_extraction_client,
+    get_repository,
+    get_runner,
+)
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from tests.shared.factories.domain import SessionFactory
@@ -24,10 +30,24 @@ def runner(mocker: MockerFixture) -> Any:
 
 
 @pytest.fixture
-def app(settings: Settings, repo: Any, runner: Any) -> FastAPI:
-    app = create_app(settings, extraction_client=FakeLlmClient([]), evaluation_client=FakeLlmClient([]))
+def extraction_client() -> FakeLlmClient:
+    return FakeLlmClient([])
+
+
+@pytest.fixture
+def evaluation_client() -> FakeLlmClient:
+    return FakeLlmClient([])
+
+
+@pytest.fixture
+def app(
+    settings: Settings, repo: Any, runner: Any, extraction_client: FakeLlmClient, evaluation_client: FakeLlmClient
+) -> FastAPI:
+    app = create_app(settings, extraction_client=extraction_client, evaluation_client=evaluation_client)
     app.dependency_overrides[get_repository] = lambda: repo
     app.dependency_overrides[get_runner] = lambda: runner
+    app.dependency_overrides[get_extraction_client] = lambda: extraction_client
+    app.dependency_overrides[get_evaluation_client] = lambda: evaluation_client
     return app
 
 

@@ -38,7 +38,7 @@ async def add_resume(
     return AddResumeResult(resume=await repo.add_resume(session.id, item), duplicate=False)
 
 
-async def _get_resume(repo: Repository, session: Session, resume_id: int) -> Resume:
+async def get_resume(repo: Repository, session: Session, resume_id: int) -> Resume:
     resume = await repo.get_resume(session.id, resume_id)
     if resume is None:
         raise AppError(404, "resume_not_found", "Resume not found.")
@@ -46,14 +46,14 @@ async def _get_resume(repo: Repository, session: Session, resume_id: int) -> Res
 
 
 async def delete_resume(repo: Repository, session: Session, resume_id: int) -> None:
-    resume = await _get_resume(repo, session, resume_id)
+    resume = await get_resume(repo, session, resume_id)
     if resume.status is ResumeStatus.PROCESSING:
         raise AppError(409, "resume_processing", "The resume is being evaluated.")
     await repo.delete_resume(session.id, resume_id)
 
 
 async def retry_resume(repo: Repository, session: Session, resume_id: int) -> Resume:
-    resume = await _get_resume(repo, session, resume_id)
+    resume = await get_resume(repo, session, resume_id)
     if resume.status is not ResumeStatus.FAILED:
         raise AppError(409, "invalid_state", "Only failed resumes can be retried.")
     await repo.set_resume_status(resume_id, ResumeStatus.PENDING, None)

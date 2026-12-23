@@ -161,7 +161,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: every endpoint in SPEC §10 exists with the listed method, path and status.
 - Out of scope: UI.
 - Commit: `feature(api): add requirements, resumes, evaluation and results routes`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 8: Block review follow-ups: repository lock, unexpected runner errors, shutdown, lifespan test

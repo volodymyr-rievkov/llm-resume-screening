@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel
 
+from llm_resume_screening.domain.models import Category, RequirementSource, ResumeStatus
+
 
 class ExtractOut(BaseModel):
     text: str
@@ -32,3 +34,62 @@ class VacancyCharsOut(BaseModel):
 
 class VacancyTextOut(BaseModel):
     text: str
+
+
+class RequirementOut(BaseModel):
+    id: int
+    position: int
+    category: Category
+    text: str
+    quote: str | None
+    quote_confirmed: bool | None
+    source: RequirementSource
+    included: bool
+    text_too_long: bool
+
+
+class RequirementsOut(BaseModel):
+    items: list[RequirementOut]
+    limits: dict[Category, int]
+    approved: bool
+
+
+class RequirementIn(BaseModel):
+    category: Category
+    text: str
+
+
+class RequirementPatch(BaseModel):
+    text: str | None = None
+    category: Category | None = None
+    included: bool | None = None
+
+
+class ResumeIn(BaseModel):
+    filename: str
+    text: str
+
+
+class ResumeOut(BaseModel):
+    id: int
+    filename: str
+    char_count: int
+    status: ResumeStatus
+    error: str | None
+
+
+class ResumeAddedOut(BaseModel):
+    resume: ResumeOut
+    duplicate: bool
+
+
+class ResumeTextOut(BaseModel):
+    text: str
+
+
+class EvaluationStatusOut(BaseModel):
+    running: bool
+    pending: int
+    processing: int
+    done: int
+    failed: int
