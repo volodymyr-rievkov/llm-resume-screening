@@ -35,7 +35,7 @@ class EvaluationRateLimitedError(EvaluationFailedError):
     """The provider rate limit stopped the evaluation; lets the runner stop the batch."""
 
 
-def _send_order(requirements: Sequence[Requirement]) -> list[tuple[str, Requirement]]:
+def send_order(requirements: Sequence[Requirement]) -> list[tuple[str, Requirement]]:
     categories = list(Category)
     ordered = sorted(requirements, key=lambda r: (categories.index(r.category), r.position))
     return [(f"R{index}", requirement) for index, requirement in enumerate(ordered, start=1)]
@@ -168,7 +168,7 @@ async def evaluate_resume(
     settings: Settings,
     sleep: Sleep = asyncio.sleep,
 ) -> list[RatingDraft]:
-    ordered = _send_order(requirements)
+    ordered = send_order(requirements)
     ctx = _Context(client, resume_text, settings, settings.evaluation_llm, sleep)
     try:
         outcome = await _collect(ctx, ordered)

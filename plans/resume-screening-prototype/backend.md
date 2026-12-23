@@ -113,7 +113,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: matches SPEC §8.6–8.7.
 - Out of scope: routes.
 - Commit: `feature(results): add ranked results and csv export`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 6: API app, sessions, extract and vacancy routes
