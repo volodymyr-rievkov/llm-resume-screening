@@ -10,8 +10,12 @@ import aiosqlite
 from llm_resume_screening.domain.models import (
     Category,
     FrozenModel,
+    Rating,
+    RatingDraft,
     Requirement,
     RequirementSource,
+    Resume,
+    ResumeStatus,
     Session,
 )
 
@@ -25,6 +29,15 @@ class NewRequirement(FrozenModel):
     quote_confirmed: bool | None
     source: RequirementSource
     included: bool
+
+
+class NewResume(FrozenModel):
+    filename: str
+    text: str
+    text_hash: str
+    status: ResumeStatus
+    error: str | None
+    model: str | None
 
 
 def _iso(value: datetime) -> str:
@@ -57,6 +70,32 @@ def requirement_from_row(row: Row) -> Requirement:
         quote_confirmed=None if quote_confirmed is None else bool(quote_confirmed),
         source=RequirementSource(row["source"]),
         included=bool(row["included"]),
+    )
+
+
+def resume_from_row(row: Row) -> Resume:
+    return Resume(
+        id=row["id"],
+        session_id=row["session_id"],
+        position=row["position"],
+        filename=row["filename"],
+        text=row["text"],
+        text_hash=row["text_hash"],
+        status=ResumeStatus(row["status"]),
+        error=row["error"],
+        model=row["model"],
+        created_at=datetime.fromisoformat(row["created_at"]),
+    )
+
+
+def rating_from_row(row: Row) -> Rating:
+    return Rating(
+        resume_id=row["resume_id"],
+        requirement_id=row["requirement_id"],
+        rating=row["rating"],
+        explanation=row["explanation"],
+        quote=row["quote"],
+        evidence_confirmed=bool(row["evidence_confirmed"]),
     )
 
 
@@ -175,3 +214,90 @@ class Repository:
     async def delete_requirement(self, session_id: str, requirement_id: int) -> None:
         await self._execute("DELETE FROM requirements WHERE id = ? AND session_id = ?", (requirement_id, session_id))
         await self._conn.commit()
+
+    async def add_resume(self, session_id: str, item: NewResume) -> Resume:
+        rows = await self._query(
+            "INSERT INTO resumes (session_id, position, filename, text, text_hash, status, error, model, created_at) "
+            "SELECT ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM resumes WHERE session_id = ? "
+            "RETURNING *",
+            (
+                session_id,
+                item.filename,
+                item.text,
+                item.text_hash,
+                item.status.value,
+                item.error,
+                item.model,
+                _iso(self._now()),
+                session_id,
+            ),
+        )
+        await self._conn.commit()
+        return resume_from_row(rows[0])
+
+    async def get_resume(self, session_id: str, resume_id: int) -> Resume | None:
+        rows = await self._query("SELECT * FROM resumes WHERE id = ? AND session_id = ?", (resume_id, session_id))
+        return resume_from_row(rows[0]) if rows else None
+
+    async def find_resume_by_hash(self, session_id: str, text_hash: str) -> Resume | None:
+        rows = await self._query(
+            "SELECT * FROM resumes WHERE session_id = ? AND text_hash = ?", (session_id, text_hash)
+        )
+        return resume_from_row(rows[0]) if rows else None
+
+    async def list_resumes(self, session_id: str) -> list[Resume]:
+        rows = await self._query("SELECT * FROM resumes WHERE session_id = ? ORDER BY position", (session_id,))
+        return [resume_from_row(row) for row in rows]
+
+    async def count_resumes(self, session_id: str) -> int:
+        rows = await self._query("SELECT COUNT(*) AS count FROM resumes WHERE session_id = ?", (session_id,))
+        return int(rows[0]["count"])
+
+    async def delete_resume(self, session_id: str, resume_id: int) -> None:
+        await self._execute("DELETE FROM resumes WHERE id = ? AND session_id = ?", (resume_id, session_id))
+        await self._conn.commit()
+
+    async def set_resume_status(
+        self, resume_id: int, status: ResumeStatus, error: str | None = None, model: str | None = None
+    ) -> None:
+        await self._execute(
+            "UPDATE resumes SET status = ?, error = ?, model = ? WHERE id = ?", (status.value, error, model, resume_id)
+        )
+        await self._conn.commit()
+
+    async def claim_next_pending(self, session_id: str) -> Resume | None:
+        rows = await self._query(
+            "UPDATE resumes SET status = ? WHERE id = ("
+            "SELECT id FROM resumes WHERE session_id = ? AND status = ? ORDER BY position LIMIT 1) RETURNING *",
+            (ResumeStatus.PROCESSING.value, session_id, ResumeStatus.PENDING.value),
+        )
+        await self._conn.commit()
+        return resume_from_row(rows[0]) if rows else None
+
+    async def reset_processing(self) -> int:
+        count = await self._execute(
+            "UPDATE resumes SET status = ? WHERE status = ?",
+            (ResumeStatus.PENDING.value, ResumeStatus.PROCESSING.value),
+        )
+        await self._conn.commit()
+        return count
+
+    async def save_ratings(self, resume_id: int, drafts: Sequence[RatingDraft]) -> None:
+        await self._execute("DELETE FROM ratings WHERE resume_id = ?", (resume_id,))
+        await self._conn.executemany(
+            "INSERT INTO ratings (resume_id, requirement_id, rating, explanation, quote, evidence_confirmed) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (resume_id, d.requirement_id, d.rating, d.explanation, d.quote, int(d.evidence_confirmed))
+                for d in drafts
+            ],
+        )
+        await self._conn.commit()
+
+    async def list_ratings(self, session_id: str) -> list[Rating]:
+        rows = await self._query(
+            "SELECT ratings.* FROM ratings JOIN resumes ON resumes.id = ratings.resume_id "
+            "WHERE resumes.session_id = ? ORDER BY ratings.resume_id, ratings.requirement_id",
+            (session_id,),
+        )
+        return [rating_from_row(row) for row in rows]

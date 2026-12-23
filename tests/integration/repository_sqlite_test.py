@@ -1,16 +1,17 @@
 """Repository against a real SQLite file; SPEC sections 9.1 and 9.2."""
 
+import asyncio
 from datetime import timedelta
 from pathlib import Path
 
 import aiosqlite
 import pytest
 
-from llm_resume_screening.domain.models import Category
+from llm_resume_screening.domain.models import Category, Rating, RatingDraft, Requirement, Resume, ResumeStatus
 from llm_resume_screening.storage.database import connect
 from llm_resume_screening.storage.repository import Repository
 from tests.integration.conftest import Clock
-from tests.shared.factories.domain import NewRequirementFactory
+from tests.shared.factories.domain import NewRequirementFactory, NewResumeFactory, RatingDraftFactory
 
 TTL = timedelta(hours=24)
 
@@ -200,3 +201,202 @@ async def test_requirement_of_another_session_is_not_found_or_touched(repository
     assert await repository.get_requirement(other.id, added.id) is None
     await repository.delete_requirement(other.id, added.id)
     assert await repository.get_requirement(owner.id, added.id) == added
+
+
+async def _session_with_resumes(repository: Repository, count: int) -> tuple[str, list[Resume]]:
+    session = await repository.create_session()
+    resumes = [await repository.add_resume(session.id, NewResumeFactory.build()) for _ in range(count)]
+    return session.id, resumes
+
+
+async def test_add_resume_round_trips_and_assigns_positions(repository: Repository, clock: Clock) -> None:
+    session = await repository.create_session()
+    item = NewResumeFactory.build()
+
+    first = await repository.add_resume(session.id, item)
+    second = await repository.add_resume(session.id, NewResumeFactory.build())
+
+    assert (first.position, second.position) == (1, 2)
+    assert first.created_at == clock.current
+    assert first.model_dump(exclude={"id", "session_id", "position", "created_at"}) == item.model_dump()
+    assert await repository.get_resume(session.id, first.id) == first
+    assert await repository.list_resumes(session.id) == [first, second]
+    assert await repository.count_resumes(session.id) == 2
+
+
+async def test_resume_positions_are_not_compacted(repository: Repository) -> None:
+    session_id, (first, _) = await _session_with_resumes(repository, 2)
+    await repository.delete_resume(session_id, first.id)
+
+    third = await repository.add_resume(session_id, NewResumeFactory.build())
+
+    assert third.position == 3
+    assert await repository.count_resumes(session_id) == 2
+
+
+async def test_find_resume_by_hash_is_scoped_to_session(repository: Repository) -> None:
+    session_id, (resume,) = await _session_with_resumes(repository, 1)
+    other = await repository.create_session()
+
+    assert await repository.find_resume_by_hash(session_id, resume.text_hash) == resume
+    assert await repository.find_resume_by_hash(other.id, resume.text_hash) is None
+    assert await repository.find_resume_by_hash(session_id, "unknown") is None
+
+
+async def test_duplicate_hash_in_same_session_violates_unique_constraint(repository: Repository) -> None:
+    session_id, (resume,) = await _session_with_resumes(repository, 1)
+
+    with pytest.raises(aiosqlite.IntegrityError):
+        await repository.add_resume(session_id, NewResumeFactory.build(text_hash=resume.text_hash))
+
+    other = await repository.create_session()
+    await repository.add_resume(other.id, NewResumeFactory.build(text_hash=resume.text_hash))
+
+
+async def test_resume_of_another_session_is_not_found_or_deleted(repository: Repository) -> None:
+    session_id, (resume,) = await _session_with_resumes(repository, 1)
+    other = await repository.create_session()
+
+    assert await repository.get_resume(other.id, resume.id) is None
+    await repository.delete_resume(other.id, resume.id)
+    assert await repository.get_resume(session_id, resume.id) == resume
+
+
+async def test_set_vacancy_clears_resumes(repository: Repository) -> None:
+    session_id, _ = await _session_with_resumes(repository, 2)
+    other_id, _ = await _session_with_resumes(repository, 1)
+
+    await repository.set_vacancy(session_id, "New vacancy")
+
+    assert await repository.count_resumes(session_id) == 0
+    assert await repository.count_resumes(other_id) == 1
+
+
+async def test_delete_session_cascades_to_resumes(repository: Repository) -> None:
+    session_id, _ = await _session_with_resumes(repository, 1)
+
+    await repository.delete_session(session_id)
+
+    assert await repository.list_resumes(session_id) == []
+
+
+async def test_set_resume_status_with_and_without_error_and_model(repository: Repository) -> None:
+    session_id, (resume,) = await _session_with_resumes(repository, 1)
+
+    await repository.set_resume_status(resume.id, ResumeStatus.FAILED, error="boom", model="m")
+    failed = await repository.get_resume(session_id, resume.id)
+    await repository.set_resume_status(resume.id, ResumeStatus.PENDING)
+    reset = await repository.get_resume(session_id, resume.id)
+
+    assert failed is not None
+    assert (failed.status, failed.error, failed.model) == (ResumeStatus.FAILED, "boom", "m")
+    assert reset is not None
+    assert (reset.status, reset.error, reset.model) == (ResumeStatus.PENDING, None, None)
+
+
+async def test_claim_next_pending_takes_lowest_position_and_marks_processing(repository: Repository) -> None:
+    session_id, (first, second, third) = await _session_with_resumes(repository, 3)
+    await repository.set_resume_status(first.id, ResumeStatus.DONE)
+
+    claimed = await repository.claim_next_pending(session_id)
+
+    assert claimed == second.model_copy(update={"status": ResumeStatus.PROCESSING})
+    stored = await repository.get_resume(session_id, second.id)
+    assert stored == claimed
+    assert await repository.get_resume(session_id, third.id) == third
+
+
+async def test_claim_next_pending_returns_none_when_nothing_pending(repository: Repository) -> None:
+    session_id, _ = await _session_with_resumes(repository, 0)
+    assert await repository.claim_next_pending(session_id) is None
+
+    session_id, (resume,) = await _session_with_resumes(repository, 1)
+    await repository.set_resume_status(resume.id, ResumeStatus.DONE)
+    assert await repository.claim_next_pending(session_id) is None
+
+
+async def test_claim_next_pending_is_scoped_to_session(repository: Repository) -> None:
+    _, (resume,) = await _session_with_resumes(repository, 1)
+    other = await repository.create_session()
+
+    assert await repository.claim_next_pending(other.id) is None
+    assert resume.status == ResumeStatus.PENDING
+
+
+async def test_concurrent_claims_never_return_the_same_resume(repository: Repository) -> None:
+    session_id, resumes = await _session_with_resumes(repository, 3)
+
+    claims = await asyncio.gather(*(repository.claim_next_pending(session_id) for _ in range(5)))
+
+    claimed_ids = sorted(claim.id for claim in claims if claim is not None)
+    assert claimed_ids == sorted(resume.id for resume in resumes)
+    assert sum(claim is None for claim in claims) == 2
+
+
+async def test_reset_processing_resets_only_processing_resumes(repository: Repository) -> None:
+    session_id, (first, second, third) = await _session_with_resumes(repository, 3)
+    await repository.set_resume_status(first.id, ResumeStatus.PROCESSING)
+    await repository.set_resume_status(second.id, ResumeStatus.DONE)
+    await repository.set_resume_status(third.id, ResumeStatus.FAILED, error="x")
+
+    assert await repository.reset_processing() == 1
+
+    statuses = [resume.status for resume in await repository.list_resumes(session_id)]
+    assert statuses == [ResumeStatus.PENDING, ResumeStatus.DONE, ResumeStatus.FAILED]
+    assert await repository.reset_processing() == 0
+
+
+async def _rated_resume(repository: Repository) -> tuple[str, Resume, list[Requirement]]:
+    session_id, (resume,) = await _session_with_resumes(repository, 1)
+    requirements = [await repository.add_requirement(session_id, NewRequirementFactory.build()) for _ in range(2)]
+    return session_id, resume, requirements
+
+
+def _drafts(requirements: list[Requirement], rating: int) -> list[RatingDraft]:
+    return [RatingDraftFactory.build(requirement_id=r.id, rating=rating) for r in requirements]
+
+
+async def test_save_ratings_stores_and_lists_ratings(repository: Repository) -> None:
+    session_id, resume, requirements = await _rated_resume(repository)
+    drafts = [
+        RatingDraftFactory.build(requirement_id=requirements[0].id, rating=2, evidence_confirmed=False),
+        RatingDraftFactory.build(requirement_id=requirements[1].id, rating=0),
+    ]
+
+    await repository.save_ratings(resume.id, drafts)
+
+    ratings = await repository.list_ratings(session_id)
+    assert [Rating(resume_id=resume.id, **d.model_dump()) for d in drafts] == ratings
+
+
+async def test_save_ratings_replaces_existing_ratings(repository: Repository) -> None:
+    session_id, resume, requirements = await _rated_resume(repository)
+    await repository.save_ratings(resume.id, _drafts(requirements, 2))
+    replacement = _drafts(requirements[:1], 1)
+
+    await repository.save_ratings(resume.id, replacement)
+
+    ratings = await repository.list_ratings(session_id)
+    assert [Rating(resume_id=resume.id, **d.model_dump()) for d in replacement] == ratings
+
+
+async def test_deleting_resume_or_requirement_cascades_to_ratings(repository: Repository) -> None:
+    session_id, resume, requirements = await _rated_resume(repository)
+    await repository.save_ratings(resume.id, _drafts(requirements, 2))
+
+    await repository.delete_requirement(session_id, requirements[0].id)
+    assert [r.requirement_id for r in await repository.list_ratings(session_id)] == [requirements[1].id]
+
+    await repository.delete_resume(session_id, resume.id)
+    assert await repository.list_ratings(session_id) == []
+
+
+async def test_list_ratings_only_for_given_session(repository: Repository) -> None:
+    _, resume, requirements = await _rated_resume(repository)
+    await repository.save_ratings(resume.id, _drafts(requirements, 2))
+    other_id, other_resume, other_requirements = await _rated_resume(repository)
+    await repository.save_ratings(other_resume.id, _drafts(other_requirements[:1], 2))
+
+    ratings = await repository.list_ratings(other_id)
+
+    assert [(r.resume_id, r.requirement_id) for r in ratings] == [(other_resume.id, other_requirements[0].id)]

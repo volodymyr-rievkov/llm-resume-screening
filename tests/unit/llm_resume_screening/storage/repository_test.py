@@ -2,14 +2,25 @@ from datetime import timedelta
 
 import pytest
 
-from llm_resume_screening.domain.models import Requirement, Session
+from llm_resume_screening.domain.models import Rating, Requirement, Resume, ResumeStatus, Session
 from llm_resume_screening.storage.repository import (
     NewRequirement,
     Repository,
+    rating_from_row,
     requirement_from_row,
+    resume_from_row,
     session_from_row,
 )
-from tests.shared.factories.domain import FIXED_TIME, NewRequirementFactory, RequirementFactory, SessionFactory
+from tests.shared.factories.domain import (
+    FIXED_TIME,
+    NewRequirementFactory,
+    NewResumeFactory,
+    RatingDraftFactory,
+    RatingFactory,
+    RequirementFactory,
+    ResumeFactory,
+    SessionFactory,
+)
 from tests.unit.mocks import make_connection, row_of
 
 
@@ -161,3 +172,111 @@ async def test_delete_requirement_commits(repository: Repository, conn) -> None:
 
     assert conn.execute.call_args.args[1] == (7, "s1")
     conn.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("status", list(ResumeStatus))
+def test_resume_from_row_round_trips(status: ResumeStatus) -> None:
+    resume = ResumeFactory.build(status=status)
+
+    assert resume_from_row(row_of(resume)) == resume
+
+
+@pytest.mark.parametrize("evidence_confirmed", [True, False])
+def test_rating_from_row_round_trips(evidence_confirmed: bool) -> None:
+    rating = RatingFactory.build(rating=1, evidence_confirmed=evidence_confirmed)
+
+    assert rating_from_row(row_of(rating)) == rating
+
+
+async def test_add_resume_returns_inserted_row_and_commits() -> None:
+    resume = ResumeFactory.build()
+    conn = make_connection([row_of(resume)])
+    repository = Repository(conn, lambda: FIXED_TIME)
+
+    result = await repository.add_resume(resume.session_id, NewResumeFactory.build())
+
+    assert result == resume
+    assert FIXED_TIME.isoformat(timespec="microseconds") in conn.execute.call_args.args[1]
+    conn.commit.assert_awaited_once()
+
+
+async def test_resume_lookups_return_resume_or_none() -> None:
+    resume = ResumeFactory.build()
+    found = Repository(make_connection([row_of(resume)]), lambda: FIXED_TIME)
+    missing = Repository(make_connection([]), lambda: FIXED_TIME)
+
+    assert await found.get_resume(resume.session_id, resume.id) == resume
+    assert await missing.get_resume(resume.session_id, resume.id) is None
+    assert await found.find_resume_by_hash(resume.session_id, resume.text_hash) == resume
+    assert await missing.find_resume_by_hash(resume.session_id, resume.text_hash) is None
+
+
+async def test_list_resumes_maps_rows() -> None:
+    resumes: list[Resume] = ResumeFactory.batch(2)
+    repository = Repository(make_connection([row_of(r) for r in resumes]), lambda: FIXED_TIME)
+
+    assert await repository.list_resumes("s1") == resumes
+
+
+async def test_count_resumes_returns_count() -> None:
+    repository = Repository(make_connection([{"count": 4}]), lambda: FIXED_TIME)
+
+    assert await repository.count_resumes("s1") == 4
+
+
+async def test_delete_resume_commits(repository: Repository, conn) -> None:
+    await repository.delete_resume("s1", 5)
+
+    assert conn.execute.call_args.args[1] == (5, "s1")
+    conn.commit.assert_awaited_once()
+
+
+async def test_set_resume_status_writes_status_error_and_model(repository: Repository, conn) -> None:
+    await repository.set_resume_status(5, ResumeStatus.FAILED, error="boom", model="m")
+
+    assert conn.execute.call_args.args[1] == (ResumeStatus.FAILED.value, "boom", "m", 5)
+    conn.commit.assert_awaited_once()
+
+
+async def test_set_resume_status_defaults_error_and_model_to_none(repository: Repository, conn) -> None:
+    await repository.set_resume_status(5, ResumeStatus.PENDING)
+
+    assert conn.execute.call_args.args[1] == (ResumeStatus.PENDING.value, None, None, 5)
+
+
+async def test_claim_next_pending_returns_claimed_resume_or_none() -> None:
+    resume = ResumeFactory.build(status=ResumeStatus.PROCESSING)
+    claimed_conn = make_connection([row_of(resume)])
+    claimed = Repository(claimed_conn, lambda: FIXED_TIME)
+    empty = Repository(make_connection([]), lambda: FIXED_TIME)
+
+    assert await claimed.claim_next_pending(resume.session_id) == resume
+    claimed_conn.commit.assert_awaited_once()
+    assert await empty.claim_next_pending(resume.session_id) is None
+
+
+async def test_reset_processing_returns_count() -> None:
+    conn = make_connection(rowcount=2)
+    repository = Repository(conn, lambda: FIXED_TIME)
+
+    assert await repository.reset_processing() == 2
+    conn.commit.assert_awaited_once()
+
+
+async def test_save_ratings_replaces_existing_in_one_commit(repository: Repository, conn) -> None:
+    drafts = RatingDraftFactory.batch(2, rating=2)
+
+    await repository.save_ratings(9, drafts)
+
+    assert conn.execute.call_args.args[1] == (9,)
+    rows = conn.executemany.await_args.args[1]
+    assert [row[:2] for row in rows] == [(9, d.requirement_id) for d in drafts]
+    assert rows[0][2:] == (drafts[0].rating, drafts[0].explanation, drafts[0].quote, int(drafts[0].evidence_confirmed))
+    conn.commit.assert_awaited_once()
+
+
+async def test_list_ratings_maps_rows() -> None:
+    ratings: list[Rating] = RatingFactory.batch(2)
+    repository = Repository(make_connection([row_of(r) for r in ratings]), lambda: FIXED_TIME)
+
+    assert await repository.list_ratings("s1") == ratings

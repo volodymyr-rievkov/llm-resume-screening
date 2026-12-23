@@ -43,7 +43,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
 - Acceptance criteria: `claim_next_pending` is atomic (single UPDATE … RETURNING or a transaction).
 - Out of scope: services.
 - Commit: `feature(storage): add resume and rating repository methods`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 3: Requirements and resumes services
