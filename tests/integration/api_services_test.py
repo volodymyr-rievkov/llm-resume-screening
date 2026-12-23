@@ -178,6 +178,48 @@ async def test_reextraction_after_approval_resets_scores_and_vacancy_resave_is_n
         assert [(c["rank"], c["filename"]) for c in ranked["evaluated"]] == [(1, "a.txt"), (2, "b.txt")]
 
 
+async def test_reextraction_with_zero_items_keeps_requirements_approval_and_ratings(api_settings: Settings) -> None:
+    attempts = 1 + api_settings.extraction_llm_validation_retries
+    extraction_client = FakeLlmClient([EXTRACTION, *[extraction_json()] * attempts])
+
+    async with _serve(api_settings, extraction_client, FakeLlmClient([RATINGS_A])) as (http, runner):
+        base = await _new_session(http)
+        await http.post(f"{base}/requirements/extract")
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await _approve_and_evaluate(http, runner, base)
+        requirements = (await http.get(f"{base}/requirements")).json()
+        results = (await http.get(f"{base}/results")).json()
+
+        again = await http.post(f"{base}/requirements/extract", json={"replace": True})
+
+        assert _code(again) == (502, "llm_failed")
+        assert again.json()["detail"]["message"] == EXTRACTION_FAILED_MESSAGE
+        assert (await http.get(f"{base}/requirements")).json() == requirements
+        assert requirements["approved"] is True
+        assert (await http.get(f"{base}/results")).json() == results
+        assert len(results["evaluated"]) == 1
+
+    assert len(extraction_client.requests) == 1 + attempts
+
+
+async def test_over_long_extracted_requirement_can_be_excluded_with_unchanged_text(api_settings: Settings) -> None:
+    long_text = "x" * 500
+    settings = api_settings.model_copy(update={"extraction_llm_validation_retries": 0})
+    extraction_client = FakeLlmClient([extraction_json((Category.CRITICAL.value, long_text, DJANGO_QUOTE))])
+
+    async with _serve(settings, extraction_client, FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http)
+        (item,) = (await http.post(f"{base}/requirements/extract")).json()["items"]
+        url = f"{base}/requirements/{item['id']}"
+
+        changed = await http.patch(url, json={"text": f"{long_text}y", "included": False})
+        unchanged = await http.patch(url, json={"text": long_text, "included": False})
+
+    assert _code(changed) == (422, "invalid_requirement")
+    assert unchanged.status_code == 200
+    assert (unchanged.json()["text"], unchanged.json()["included"]) == (long_text, False)
+
+
 async def test_results_and_csv_show_the_model_each_candidate_was_rated_with(api_settings: Settings) -> None:
     evaluation_client = FakeLlmClient([RATINGS_A, RATINGS_B])
 

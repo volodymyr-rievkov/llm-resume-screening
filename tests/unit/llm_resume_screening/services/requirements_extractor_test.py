@@ -92,11 +92,28 @@ async def test_more_items_than_category_limits_are_all_returned(sleep):
     assert len(result) == len(items)
 
 
-async def test_zero_items_is_valid(sleep):
-    result, client = await _run([extraction_json()], sleep)
+@pytest.mark.parametrize("retries", [0, 1, 2])
+async def test_zero_items_on_every_attempt_fails(sleep, retries):
+    client = FakeLlmClient([extraction_json()] * 5)
+    settings = SettingsFactory.build(extraction_llm_validation_retries=retries)
 
-    assert result == []
-    assert len(client.requests) == 1
+    with pytest.raises(ExtractionFailedError) as raised:
+        await extract_requirements(client, VACANCY, settings, sleep)
+
+    assert str(raised.value) == EXTRACTION_FAILED_MESSAGE
+    assert len(client.requests) == 1 + retries
+
+
+@pytest.mark.parametrize("retries", [0, 2])
+async def test_no_item_with_text_after_the_attempts_fails(sleep, retries):
+    client = FakeLlmClient([extraction_json((CRITICAL, "  ", "Python")), *["bad"] * retries])
+    settings = SettingsFactory.build(extraction_llm_validation_retries=retries)
+
+    with pytest.raises(ExtractionFailedError) as raised:
+        await extract_requirements(client, VACANCY, settings, sleep)
+
+    assert str(raised.value) == EXTRACTION_FAILED_MESSAGE
+    assert len(client.requests) == 1 + retries
 
 
 async def test_text_and_quote_are_stripped(sleep):
@@ -105,7 +122,7 @@ async def test_text_and_quote_are_stripped(sleep):
     assert (result[0].text, result[0].quote, result[0].quote_confirmed) == ("Python", "Python and Django", True)
 
 
-@pytest.mark.parametrize("invalid", ["not json", json.dumps({"critical": [{"quote": "q"}]}), "{}"])
+@pytest.mark.parametrize("invalid", ["not json", json.dumps({"critical": [{"quote": "q"}]}), "{}", extraction_json()])
 async def test_invalid_json_then_valid_takes_two_calls(sleep, invalid):
     result, client = await _run([invalid, extraction_json(GOOD)], sleep)
 

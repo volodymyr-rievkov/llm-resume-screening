@@ -103,7 +103,9 @@ async def update_requirement(  # noqa: PLR0913 - signature fixed by SPEC 8.2
         raise AppError(404, "requirement_not_found", "Requirement not found.")
     updated = current.model_copy(
         update={
-            "text": current.text if text is None else _clean_requirement_text(text, settings),
+            "text": current.text
+            if text is None or text.strip() == current.text
+            else _clean_requirement_text(text, settings),
             "category": current.category if category is None else category,
             "included": current.included if included is None else included,
         }

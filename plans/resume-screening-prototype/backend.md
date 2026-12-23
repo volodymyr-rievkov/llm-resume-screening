@@ -430,7 +430,7 @@ Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-
     ratings unchanged; PATCH of an over-long requirement with its unchanged text and `included=false` → 200.
 - Acceptance criteria: unit coverage 100%, integration ≥95%.
 - Commit: `fix(requirements): reject empty extractions and allow unchanged over-long texts`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 15: Input handling: lone surrogates, unpacking limits for PDF and DOCX

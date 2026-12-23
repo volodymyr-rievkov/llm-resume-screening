@@ -261,6 +261,36 @@ async def test_update_requirement_invalid_text(repo, settings, text):
     assert await _code(_update(repo, settings, text=text)) == (422, "invalid_requirement")
 
 
+@pytest.mark.parametrize(
+    ("padding", "changes"),
+    [
+        pytest.param("", {"included": False}, id="exclude"),
+        pytest.param("  ", {"included": False}, id="exclude_padded_text"),
+        pytest.param("", {"category": Category.CRITICAL}, id="move"),
+    ],
+)
+async def test_update_requirement_unchanged_over_long_text_is_not_checked(repo, settings, padding, changes):
+    current = RequirementFactory.build(category=Category.MUST_HAVE, included=True, text="x" * (_allowed(settings) + 1))
+    repo.get_requirement.return_value = current
+    repo.list_requirements.return_value = [current]
+    repo.update_requirement.side_effect = lambda r: r
+
+    result = await _update(repo, settings, text=f"{padding}{current.text}{padding}", **changes)
+
+    assert result == current.model_copy(update=changes)
+
+
+async def test_update_requirement_changed_over_long_text_is_invalid(repo, settings):
+    current = RequirementFactory.build(text="x" * (_allowed(settings) + 1))
+    repo.get_requirement.return_value = current
+
+    assert await _code(_update(repo, settings, text=f"{current.text}y", included=False)) == (
+        422,
+        "invalid_requirement",
+    )
+    repo.update_requirement.assert_not_called()
+
+
 async def test_update_requirement_moving_into_full_category(repo, settings):
     current = RequirementFactory.build(category=Category.MUST_HAVE, included=True)
     full = [
