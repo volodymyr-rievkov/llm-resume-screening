@@ -280,6 +280,26 @@ async def test_extraction_llm_errors_reach_the_client_with_mapped_status(
     assert response.json()["detail"]["message"] == str(error)
 
 
+async def test_rate_limit_during_a_repair_still_stores_the_extracted_requirements(api_settings: Settings) -> None:
+    extraction = extraction_json(
+        (Category.CRITICAL.value, "Django knowledge", DJANGO_QUOTE),
+        (Category.MUST_HAVE.value, "Kubernetes", "нема такої цитати"),
+    )
+    extraction_client = FakeLlmClient([extraction, LlmRateLimitError(3600)])
+
+    async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http)
+        response = await http.post(f"{base}/requirements/extract")
+        stored = (await http.get(f"{base}/requirements")).json()["items"]
+
+    assert response.status_code == 200
+    assert [(item["text"], item["quote_confirmed"]) for item in stored] == [
+        ("Django knowledge", True),
+        ("Kubernetes", False),
+    ]
+    assert len(extraction_client.requests) == 2
+
+
 async def test_unusable_extraction_is_502_llm_failed(api_settings: Settings) -> None:
     settings = api_settings.model_copy(update={"extraction_llm_validation_retries": 0})
 

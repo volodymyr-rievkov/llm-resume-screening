@@ -130,6 +130,24 @@ async def test_provider_failures_propagate(
 
 
 @pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(LlmRateLimitError(3600), id="long_rate_limit"),
+        pytest.param(LlmProviderError("boom"), id="provider_error"),
+    ],
+)
+async def test_failed_repair_keeps_the_extracted_requirements(
+    settings: Settings, sleep: Sleep, sleeps: list[float], error: LlmError
+) -> None:
+    client = FakeLlmClient([extraction_json(GOOD_CRITICAL, BAD_QUOTE), error])
+
+    result = await _run(client, settings, sleep)
+
+    assert [(r.text, r.quote_confirmed) for r in result] == [(GOOD_CRITICAL[1], True), (BAD_QUOTE[1], False)]
+    assert (len(client.requests), sleeps) == (2, [])
+
+
+@pytest.mark.parametrize(
     "raw",
     [
         pytest.param("not json at all", id="invalid_json"),
