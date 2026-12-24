@@ -1,3 +1,4 @@
+import codecs
 import dataclasses
 import zipfile
 
@@ -22,6 +23,7 @@ EMPTY_ZIP = zip_bytes({})  # passes the unpacked-size check, so the patched `Doc
 UNPACK_LIMIT = 1_000
 PDF_TOO_LARGE = "The PDF file is too large when unpacked."
 DOCX_TOO_LARGE = "The DOCX file is too large when unpacked."
+UNDECODABLE = "The text file cannot be decoded."
 
 
 def test_error_codes() -> None:
@@ -68,6 +70,33 @@ def test_txt_undecodable_is_unreadable() -> None:
     # 0x98 is undefined in cp1251 and invalid as UTF-8
     with pytest.raises(UnreadableFileError):
         extract_text("a.txt", b"\x98", MAX_BYTES)
+
+
+@pytest.mark.parametrize("filename", ["a.txt", "a.md"])
+@pytest.mark.parametrize(
+    ("bom", "encoding"),
+    [
+        pytest.param(codecs.BOM_UTF16_LE, "utf-16-le", id="little-endian"),
+        pytest.param(codecs.BOM_UTF16_BE, "utf-16-be", id="big-endian"),
+    ],
+)
+def test_text_utf16_with_bom_is_decoded(filename: str, bom: bytes, encoding: str) -> None:
+    assert extract_text(filename, bom + CYRILLIC.encode(encoding), MAX_BYTES) == CYRILLIC
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(f"{CYRILLIC} 5".encode("utf-16-le"), id="utf16-without-bom"),
+        pytest.param(codecs.BOM_UTF32_LE + CYRILLIC.encode("utf-32-le"), id="utf32-le"),
+        pytest.param(codecs.BOM_UTF32_BE + CYRILLIC.encode("utf-32-be"), id="utf32-be"),
+        pytest.param(b"ab\x00cd", id="nul-byte"),
+        pytest.param(codecs.BOM_UTF16_LE + b"a\x00b", id="truncated-utf16"),
+    ],
+)
+def test_text_that_cannot_be_decoded_is_unreadable(data: bytes) -> None:
+    with pytest.raises(UnreadableFileError, match=UNDECODABLE):
+        extract_text("a.txt", data, MAX_BYTES)
 
 
 def test_md_decoded() -> None:

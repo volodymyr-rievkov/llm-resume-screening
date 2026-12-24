@@ -6,7 +6,7 @@ from llm_resume_screening.text.quotes import normalize_for_match, quote_exists
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        pytest.param("\u201ca\u201d \u201e\u201f \u00ab\u00bb \u2033", '"a" "" "" "', id="double"),
+        pytest.param("\u201ca\u201d \u201e\u201f \u00ab\u00bb \u2033", '"a" "" "" \'\'', id="double"),
         pytest.param("\u2018a\u2019 \u201a\u201b \u2032 `", "'a' '' ' '", id="single"),
         pytest.param("  a \n\t b  ", "a b", id="whitespace"),
     ],
@@ -40,3 +40,22 @@ def test_normalize_for_match_maps_dash_variants(dash: str) -> None:
 )
 def test_quote_exists(quote: str, source: str, expected: bool) -> None:
     assert quote_exists(quote, source) is expected
+
+
+@pytest.mark.parametrize(
+    ("quote", "source"),
+    [
+        pytest.param("\u2116 5", "No 5", id="numero-in-quote"),
+        pytest.param("No 5", "\u2116 5", id="numero-in-source"),
+        pytest.param("Python\u2026", "Python...", id="ellipsis-in-quote"),
+        pytest.param("Python...", "Python\u2026", id="ellipsis-in-source"),
+        pytest.param("m\u00b2", "m2", id="superscript-in-quote"),
+        pytest.param("m2", "m\u00b2", id="superscript-in-source"),
+    ],
+)
+def test_quote_exists_ignores_compatibility_forms(quote: str, source: str) -> None:
+    assert quote_exists(quote, source)
+
+
+def test_quote_exists_rejects_another_word_next_to_compatibility_forms() -> None:
+    assert not quote_exists("\u2116 5 Java\u2026", "No 5 Python...")

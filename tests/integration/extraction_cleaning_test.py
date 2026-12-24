@@ -30,6 +30,11 @@ def test_cp1251_cyrillic_txt_round_trips() -> None:
     assert clean_text(extract_text("cv.txt", text.encode("cp1251"), MAX_BYTES)) == text
 
 
+def test_utf16_txt_round_trips() -> None:
+    text = "Привіт, світе\nPython developer"
+    assert clean_text(extract_text("cv.txt", text.encode("utf-16"), MAX_BYTES)) == text
+
+
 @pytest.mark.parametrize(
     ("filename", "data", "expected"),
     [

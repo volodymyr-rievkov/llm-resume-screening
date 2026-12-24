@@ -1,6 +1,7 @@
 """Quote matching; see specs/resume-screening-prototype/SPEC.md section 5.3."""
 
 import re
+import unicodedata
 
 _QUOTE_MAP = str.maketrans(
     {
@@ -12,6 +13,7 @@ _QUOTE_MAP = str.maketrans(
 
 
 def normalize_for_match(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text)
     return re.sub(r"\s+", " ", text.translate(_QUOTE_MAP)).strip()
 
 

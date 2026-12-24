@@ -1,5 +1,6 @@
 """Raw text extraction from uploaded files; see specs/resume-screening-prototype/SPEC.md §5.1."""
 
+import codecs
 import zipfile
 from collections.abc import Sequence
 from io import BytesIO
@@ -25,6 +26,7 @@ _PDF_UNPACKING_LIMITS: Final = (
 )
 _PDF_TOO_LARGE: Final = "The PDF file is too large when unpacked."
 _DOCX_TOO_LARGE: Final = "The DOCX file is too large when unpacked."
+_UTF16_BOMS: Final = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 
 
 class ExtractionError(Exception):
@@ -45,16 +47,24 @@ class UnreadableFileError(ExtractionError):
     code = "unreadable_file"
 
 
+def _decode_text(data: bytes) -> str | None:
+    """Decode by the UTF-16 BOM, else as UTF-8 or cp1251; None when that fails."""
+    encodings = ("utf-16",) if data.startswith(_UTF16_BOMS) else ("utf-8-sig", "cp1251")
+    for encoding in encodings:
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
 def _read_plain_text(data: bytes) -> str:
-    try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        pass
-    try:
-        return data.decode("cp1251")
-    except UnicodeDecodeError as error:
+    text = _decode_text(data)
+    # cp1251 accepts almost any byte, so a NUL marks a file that is not text in these encodings
+    if text is None or "\0" in text:
         msg = "The text file cannot be decoded."
-        raise UnreadableFileError(msg) from error
+        raise UnreadableFileError(msg)
+    return text
 
 
 def _join_pages(pages: Sequence[PageObject], max_length: int) -> str:
