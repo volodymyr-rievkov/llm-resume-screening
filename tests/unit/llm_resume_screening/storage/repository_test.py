@@ -26,9 +26,9 @@ from tests.shared.factories.domain import (
 from tests.unit.mocks import make_connection, row_of
 
 
-@pytest.mark.parametrize("approved", [True, False])
-def test_session_from_row_round_trips(approved: bool) -> None:
-    session = SessionFactory.build(requirements_approved=approved)
+@pytest.mark.parametrize("vacancy_text", ["vacancy", None])
+def test_session_from_row_round_trips(vacancy_text: str | None) -> None:
+    session = SessionFactory.build(vacancy_text=vacancy_text)
 
     assert session_from_row(row_of(session)) == session
 
@@ -49,7 +49,6 @@ async def test_create_session_inserts_new_session_with_now_and_commits(repositor
         created_at=FIXED_TIME,
         last_activity_at=FIXED_TIME,
         vacancy_text=None,
-        requirements_approved=False,
     )
     assert len(session.id) == 32
     conn.execute.assert_called_once()
@@ -108,13 +107,6 @@ async def test_set_vacancy_updates_session_deletes_requirements_and_resets_resum
     conn.commit.assert_awaited_once()
 
 
-async def test_set_requirements_approved_stores_flag_as_int(repository: Repository, conn) -> None:
-    await repository.set_requirements_approved("s1", True)
-
-    assert conn.execute.call_args.args[1] == (1, "s1")
-    conn.commit.assert_awaited_once()
-
-
 async def test_add_requirement_returns_inserted_row_and_commits() -> None:
     requirement = RequirementFactory.build()
     conn = make_connection([row_of(requirement)])
@@ -136,11 +128,11 @@ async def test_replace_requirements_deletes_old_inserts_each_and_commits_once() 
     result = await repository.replace_requirements(requirement.session_id, items)
 
     assert result == [requirement, requirement]
-    assert conn.execute.call_count == 5
+    assert conn.execute.call_count == 4
     conn.commit.assert_awaited_once()
 
 
-async def test_replace_requirements_with_no_items_resets_resumes_and_approval() -> None:
+async def test_replace_requirements_with_no_items_resets_resumes() -> None:
     conn = make_connection()
     repository = Repository(conn, lambda: FIXED_TIME)
 
@@ -149,11 +141,9 @@ async def test_replace_requirements_with_no_items_resets_resumes_and_approval() 
     assert [sql.split()[0:3] for sql in statements] == [
         ["DELETE", "FROM", "requirements"],
         ["UPDATE", "resumes", "SET"],
-        ["UPDATE", "sessions", "SET"],
     ]
     assert "error = NULL" in statements[1]
     assert "model = NULL" in statements[1]
-    assert "requirements_approved = 0" in statements[2]
     conn.commit.assert_awaited_once()
 
 
@@ -359,7 +349,6 @@ WRITE_CASES = [
     pytest.param(lambda r: r.delete_session("s"), id="delete_session"),
     pytest.param(lambda r: r.delete_expired_sessions(timedelta(hours=1)), id="delete_expired_sessions"),
     pytest.param(lambda r: r.set_vacancy("s", "text"), id="set_vacancy"),
-    pytest.param(lambda r: r.set_requirements_approved("s", True), id="set_requirements_approved"),
     pytest.param(lambda r: r.replace_requirements("s", [NewRequirementFactory.build()]), id="replace_requirements"),
     pytest.param(lambda r: r.add_requirement("s", NewRequirementFactory.build()), id="add_requirement"),
     pytest.param(lambda r: r.update_requirement(RequirementFactory.build()), id="update_requirement"),

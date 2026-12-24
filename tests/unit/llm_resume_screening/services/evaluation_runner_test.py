@@ -15,7 +15,6 @@ from tests.shared.factories.domain import (
     RatingDraftFactory,
     RequirementFactory,
     ResumeFactory,
-    SessionFactory,
 )
 from tests.shared.fake_llm import FakeLlmClient
 
@@ -60,7 +59,6 @@ def evaluate(mocker: MockerFixture, drafts: list[RatingDraft]) -> Any:
 def build_runner(
     repo: Any, client: FakeLlmClient, sleep: Any, included: list[Any], settings: Settings
 ) -> Callable[[int], EvaluationRunner]:
-    repo.get_session.return_value = SessionFactory.build(id=SESSION_ID, requirements_approved=True)
     repo.list_requirements.return_value = [*included, RequirementFactory.build(included=False)]
     repo.list_rated_requirement_ids.return_value = set()
 
@@ -520,21 +518,18 @@ async def _settle(runner: EvaluationRunner) -> None:
         await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
 
-@pytest.mark.parametrize(
-    "session",
-    [None, SessionFactory.build(id=SESSION_ID, requirements_approved=False)],
-    ids=["deleted", "not_approved"],
-)
-async def test_task_for_a_missing_or_unapproved_session_claims_nothing(
-    runner: EvaluationRunner, repo: Any, evaluate: Any, session: Any
+@pytest.mark.parametrize("flags", [[], [False, False]], ids=["no_requirements", "nothing_included"])
+async def test_task_without_included_requirements_claims_nothing(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, flags: list[bool]
 ) -> None:
-    repo.get_session.return_value = session
+    repo.list_requirements.return_value = [RequirementFactory.build(included=flag) for flag in flags]
     _queue(repo, ResumeFactory.batch(1))
 
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
-    repo.get_session.assert_awaited_once_with(SESSION_ID)
+    repo.list_requirements.assert_awaited_once_with(SESSION_ID)
+    repo.get_session.assert_not_called()
     repo.claim_next_pending.assert_not_called()
     evaluate.assert_not_called()
 
@@ -563,7 +558,7 @@ async def test_start_while_the_task_is_ending_runs_a_new_task_for_the_late_resum
 
     repo.save_ratings.assert_awaited_once()
     assert repo.save_ratings.await_args.args[0] == late.id
-    assert repo.get_session.await_count == 2
+    assert repo.list_requirements.await_count == 2
 
 
 @pytest.mark.parametrize("requests_before_limit", [True, False], ids=["before_the_limit", "during_the_stop"])
@@ -605,7 +600,7 @@ async def test_a_rate_limit_stop_drops_the_restart_request(
     repo.set_resume_status.assert_awaited_once_with(
         limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE, model=None
     )
-    assert repo.get_session.await_count == 1
+    assert repo.list_requirements.await_count == 1
     assert repo.claim_next_pending.await_count == 1
 
 
@@ -632,7 +627,7 @@ async def test_a_task_that_raised_still_restarts_when_requested(
         await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
     await _settle(runner)
 
-    assert repo.get_session.await_count == 2
+    assert repo.list_requirements.await_count == 2
 
 
 async def test_a_failed_status_write_resets_the_session_processing_resumes(
@@ -676,7 +671,7 @@ async def test_start_while_idle_after_a_finished_task_starts_one_task_only(
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
     await _settle(runner)
 
-    assert repo.get_session.await_count == 1
+    assert repo.list_requirements.await_count == 1
 
 
 @pytest.mark.parametrize("cancel_all", [False, True], ids=["cancel", "cancel_all"])
@@ -700,7 +695,7 @@ async def test_cancel_clears_a_restart_request(
     await asyncio.sleep(0)  # a wrongly restarted task would begin here
 
     assert not runner.is_running(SESSION_ID)
-    assert repo.get_session.await_count == 1
+    assert repo.list_requirements.await_count == 1
 
 
 async def test_start_while_a_cancel_is_finishing_does_not_restart(
@@ -730,11 +725,11 @@ async def test_start_while_a_cancel_is_finishing_does_not_restart(
     await asyncio.wait_for(cancelling, timeout=WAIT_TIMEOUT)
     await asyncio.sleep(0)
     assert not runner.is_running(SESSION_ID)
-    assert repo.get_session.await_count == 1
+    assert repo.list_requirements.await_count == 1
 
     repo.set_resume_status.side_effect = None
     _queue(repo, [])
     runner.start(SESSION_ID)  # a leftover request would make this task start once more
     await _settle(runner)
 
-    assert repo.get_session.await_count == 2
+    assert repo.list_requirements.await_count == 2

@@ -70,7 +70,6 @@ def session_from_row(row: Row) -> Session:
         created_at=datetime.fromisoformat(row["created_at"]),
         last_activity_at=datetime.fromisoformat(row["last_activity_at"]),
         vacancy_text=row["vacancy_text"],
-        requirements_approved=bool(row["requirements_approved"]),
     )
 
 
@@ -147,7 +146,6 @@ class Repository:
                 created_at=now,
                 last_activity_at=now,
                 vacancy_text=None,
-                requirements_approved=False,
             )
             await self._execute(
                 "INSERT INTO sessions (id, created_at, last_activity_at) VALUES (?, ?, ?)",
@@ -176,17 +174,9 @@ class Repository:
 
     async def set_vacancy(self, session_id: str, text: str) -> None:
         async with self._transaction():
-            await self._execute(
-                "UPDATE sessions SET vacancy_text = ?, requirements_approved = 0 WHERE id = ?", (text, session_id)
-            )
+            await self._execute("UPDATE sessions SET vacancy_text = ? WHERE id = ?", (text, session_id))
             await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
             await self._reset_resumes(session_id)
-
-    async def set_requirements_approved(self, session_id: str, approved: bool) -> None:  # noqa: FBT001
-        async with self._transaction():
-            await self._execute(
-                "UPDATE sessions SET requirements_approved = ? WHERE id = ?", (int(approved), session_id)
-            )
 
     async def _reset_resumes(self, session_id: str) -> None:
         await self._execute(
@@ -227,7 +217,6 @@ class Repository:
         async with self._transaction():
             await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
             await self._reset_resumes(session_id)
-            await self._execute("UPDATE sessions SET requirements_approved = 0 WHERE id = ?", (session_id,))
             return [await self._insert_requirement(session_id, item) for item in items]
 
     async def add_requirement(self, session_id: str, item: NewRequirement) -> Requirement:

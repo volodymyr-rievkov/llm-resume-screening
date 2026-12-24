@@ -53,15 +53,16 @@ def test_requirement_out_from_domain_drops_session_and_flags_over_long_text(extr
     assert out.model_dump() == {**requirement.model_dump(exclude={"session_id"}), "text_too_long": too_long}
 
 
-@pytest.mark.parametrize(("count", "approved"), [(0, False), (2, True)])
-def test_requirements_out_from_domain(count: int, approved: bool) -> None:
+@pytest.mark.parametrize("count", [0, 2])
+def test_requirements_out_from_domain(count: int) -> None:
     settings = SettingsFactory.build()
     requirements = [RequirementFactory.build() for _ in range(count)]
 
-    out = RequirementsOut.from_domain(requirements, approved=approved, settings=settings)
+    out = RequirementsOut.from_domain(requirements, settings)
 
     assert out.items == [RequirementOut.from_domain(r, settings) for r in requirements]
-    assert (out.approved, out.limits) == (approved, dict(CATEGORY_LIMITS))
+    assert out.model_dump().keys() == {"items", "limits"}
+    assert out.limits == dict(CATEGORY_LIMITS)
 
 
 @pytest.mark.parametrize(("status", "error"), [(ResumeStatus.DONE, None), (ResumeStatus.FAILED, "boom")])

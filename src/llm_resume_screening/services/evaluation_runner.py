@@ -66,10 +66,9 @@ class EvaluationRunner:
 
     async def _run(self, session_id: str) -> bool:
         """Evaluate the session's pending resumes; True when the batch stopped for a rate limit."""
-        session = await self._repo.get_session(session_id)
-        if session is None or not session.requirements_approved:
-            return False
         requirements = [r for r in await self._repo.list_requirements(session_id) if r.included]
+        if not requirements:  # also a deleted session: it has no requirements
+            return False
         stop = asyncio.Event()
         try:
             async with asyncio.TaskGroup() as group:

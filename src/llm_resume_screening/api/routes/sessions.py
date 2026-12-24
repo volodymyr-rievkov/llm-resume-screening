@@ -36,7 +36,6 @@ async def get_session(
     return SessionOut(
         session_id=session.id,
         has_vacancy=session.vacancy_text is not None,
-        requirements_approved=session.requirements_approved,
         resume_count=await repo.count_resumes(session.id),
         max_resumes=settings.max_resumes_per_session,
     )

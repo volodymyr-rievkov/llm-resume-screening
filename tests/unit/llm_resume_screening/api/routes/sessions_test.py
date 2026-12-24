@@ -11,7 +11,7 @@ async def test_create_session_returns_201_and_id(http, repo):
 
 
 async def test_get_session_reports_state_and_limits(http, repo, settings, use_session):
-    session = use_session(vacancy_text="vacancy", requirements_approved=True)
+    session = use_session(vacancy_text="vacancy")
     repo.count_resumes.return_value = 3
 
     response = await http.get(f"/api/sessions/{session.id}")
@@ -20,7 +20,6 @@ async def test_get_session_reports_state_and_limits(http, repo, settings, use_se
     assert response.json() == {
         "session_id": session.id,
         "has_vacancy": True,
-        "requirements_approved": True,
         "resume_count": 3,
         "max_resumes": settings.max_resumes_per_session,
     }
@@ -28,12 +27,13 @@ async def test_get_session_reports_state_and_limits(http, repo, settings, use_se
 
 
 async def test_get_session_without_vacancy(http, repo, use_session):
-    session = use_session(vacancy_text=None, requirements_approved=False)
+    session = use_session(vacancy_text=None)
     repo.count_resumes.return_value = 0
 
     body = (await http.get(f"/api/sessions/{session.id}")).json()
 
-    assert (body["has_vacancy"], body["requirements_approved"], body["resume_count"]) == (False, False, 0)
+    assert (body["has_vacancy"], body["resume_count"]) == (False, 0)
+    assert body.keys() == {"session_id", "has_vacancy", "resume_count", "max_resumes"}
 
 
 async def test_delete_session_cancels_runner_first(http, repo, runner, use_session):

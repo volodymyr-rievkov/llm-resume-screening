@@ -49,7 +49,6 @@ async def _session_with_resumes(repository: Repository, count: int) -> str:
     await repository.add_requirement(session.id, NewRequirementFactory.build(included=False))
     for _ in range(count):
         await repository.add_resume(session.id, NewResumeFactory.build(text=RESUME))
-    await repository.set_requirements_approved(session.id, approved=True)
     return session.id
 
 
@@ -245,7 +244,6 @@ async def test_a_new_start_requests_only_the_missing_rating_of_a_failed_resume(
         session.id, NewResumeFactory.build(text=RESUME, status=ResumeStatus.FAILED, error="boom")
     )
     await repository.save_ratings(resume.id, [RatingDraftFactory.build(requirement_id=rated.id)])
-    await repository.set_requirements_approved(session.id, approved=True)
     client = FakeLlmClient([ratings_json(("R1", 1, "Leads a team", TEAM_QUOTE))])
     runner = _runner(repository, client, settings, sleep)
 

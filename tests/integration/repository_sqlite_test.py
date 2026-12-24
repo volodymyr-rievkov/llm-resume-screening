@@ -43,6 +43,31 @@ async def test_connect_twice_keeps_data_and_enables_foreign_keys_and_wal(tmp_pat
         await second.close()
 
 
+async def test_connect_on_a_file_with_the_old_sessions_table(tmp_path: Path, clock: Clock) -> None:
+    path = tmp_path / "app.db"
+    old = sqlite3.connect(path)
+    old.execute(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, last_activity_at TEXT NOT NULL, "
+        "vacancy_text TEXT, requirements_approved INTEGER NOT NULL DEFAULT 0)"
+    )
+    stamp = clock.current.isoformat()
+    old.execute("INSERT INTO sessions VALUES ('old', ?, ?, 'vacancy', 1)", (stamp, stamp))
+    old.commit()
+    old.close()
+
+    conn = await connect(path)
+    try:
+        repository = Repository(conn, clock)
+        stored = await repository.get_session("old")
+        created = await repository.create_session()
+
+        assert stored is not None
+        assert stored.vacancy_text == "vacancy"
+        assert await repository.get_session(created.id) == created
+    finally:
+        await conn.close()
+
+
 async def test_connect_on_a_non_sqlite_file_raises_and_leaves_no_thread(tmp_path: Path) -> None:
     path = tmp_path / "app.db"
     path.write_bytes(b"this is not an sqlite database" * 200)
@@ -60,7 +85,6 @@ async def test_create_and_get_session(repository: Repository, clock: Clock) -> N
 
     assert session.created_at == clock.current
     assert session.vacancy_text is None
-    assert session.requirements_approved is False
     assert await repository.get_session(session.id) == session
     assert await repository.get_session("missing") is None
 
@@ -100,35 +124,19 @@ async def test_delete_expired_sessions_keeps_exactly_ttl_and_deletes_older(
     assert await repository.get_session(session.id) is None
 
 
-async def test_set_vacancy_clears_requirements_and_approval(repository: Repository) -> None:
+async def test_set_vacancy_clears_requirements(repository: Repository) -> None:
     session = await repository.create_session()
     other = await repository.create_session()
     await repository.add_requirement(session.id, NewRequirementFactory.build())
     await repository.add_requirement(other.id, NewRequirementFactory.build())
-    await repository.set_requirements_approved(session.id, True)
 
     await repository.set_vacancy(session.id, "New vacancy")
 
     updated = await repository.get_session(session.id)
     assert updated is not None
     assert updated.vacancy_text == "New vacancy"
-    assert updated.requirements_approved is False
     assert await repository.list_requirements(session.id) == []
     assert len(await repository.list_requirements(other.id)) == 1
-
-
-async def test_set_requirements_approved_toggles_flag(repository: Repository) -> None:
-    session = await repository.create_session()
-
-    await repository.set_requirements_approved(session.id, True)
-    approved = await repository.get_session(session.id)
-    await repository.set_requirements_approved(session.id, False)
-    unapproved = await repository.get_session(session.id)
-
-    assert approved is not None
-    assert unapproved is not None
-    assert approved.requirements_approved is True
-    assert unapproved.requirements_approved is False
 
 
 @pytest.mark.parametrize("quote_confirmed", [True, False, None])
@@ -179,13 +187,7 @@ async def test_replace_requirements_swaps_all_and_restarts_positions(repository:
     assert await repository.list_requirements(session.id) == replaced
 
 
-async def _is_approved(repository: Repository, session_id: str) -> bool:
-    session = await repository.get_session(session_id)
-    assert session is not None
-    return session.requirements_approved
-
-
-async def test_replace_requirements_resets_ratings_resumes_and_approval_of_that_session(
+async def test_replace_requirements_resets_ratings_and_resumes_of_that_session(
     repository: Repository,
 ) -> None:
     session_id, resumes = await _session_with_resumes(repository, 3)
@@ -196,8 +198,6 @@ async def test_replace_requirements_resets_ratings_resumes_and_approval_of_that_
     await repository.save_ratings(other_resume.id, _drafts([other_requirement], 1))
     await repository.set_resume_status(resumes[0].id, ResumeStatus.DONE, model="m")
     await repository.set_resume_status(resumes[1].id, ResumeStatus.FAILED, error="x")
-    await repository.set_requirements_approved(session_id, approved=True)
-    await repository.set_requirements_approved(other_id, approved=True)
     await repository.set_resume_status(other_resume.id, ResumeStatus.DONE, model="m")
 
     await repository.replace_requirements(session_id, NewRequirementFactory.batch(2))
@@ -205,10 +205,8 @@ async def test_replace_requirements_resets_ratings_resumes_and_approval_of_that_
     assert await repository.list_ratings(session_id) == []
     reset = await repository.list_resumes(session_id)
     assert [(r.status, r.error, r.model) for r in reset] == [(ResumeStatus.PENDING, None, None)] * 3
-    assert await _is_approved(repository, session_id) is False
     assert len(await repository.list_ratings(other_id)) == 1
     assert (await repository.list_resumes(other_id))[0].status is ResumeStatus.DONE
-    assert await _is_approved(repository, other_id) is True
 
 
 async def test_list_requirements_is_ordered_by_position(repository: Repository) -> None:

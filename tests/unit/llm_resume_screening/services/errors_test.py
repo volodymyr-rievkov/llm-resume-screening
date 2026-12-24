@@ -12,9 +12,7 @@ WIRE_CODES = [
     "resume_not_found",
     "vacancy_exists",
     "no_vacancy",
-    "requirements_locked",
-    "requirements_approved",
-    "requirements_not_approved",
+    "requirements_exist",
     "no_included_requirements",
     "resume_processing",
     "category_full",
@@ -34,10 +32,8 @@ FIXED_MESSAGES = {
     "resume_not_found": "Resume not found.",
     "vacancy_exists": "The session already has a vacancy.",
     "no_vacancy": "The session has no vacancy.",
-    "requirements_locked": "Requirements are approved and can no longer change.",
-    "requirements_approved": "Requirements are approved; confirm re-extraction to replace them.",
-    "requirements_not_approved": "Approve the requirements before evaluating.",
-    "no_included_requirements": "Include at least one requirement before approving.",
+    "requirements_exist": "The session already has requirements; confirm re-extraction to replace them.",
+    "no_included_requirements": "Include at least one requirement before evaluating.",
     "resume_processing": "The resume is being evaluated.",
 }
 
