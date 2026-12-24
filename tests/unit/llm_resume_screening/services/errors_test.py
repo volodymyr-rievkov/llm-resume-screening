@@ -17,7 +17,6 @@ WIRE_CODES = [
     "requirements_not_approved",
     "no_included_requirements",
     "resume_processing",
-    "invalid_state",
     "category_full",
     "resume_limit_reached",
     "file_too_large",
@@ -40,7 +39,6 @@ FIXED_MESSAGES = {
     "requirements_not_approved": "Approve the requirements before evaluating.",
     "no_included_requirements": "Include at least one requirement before approving.",
     "resume_processing": "The resume is being evaluated.",
-    "invalid_state": "Only failed resumes can be retried.",
 }
 
 

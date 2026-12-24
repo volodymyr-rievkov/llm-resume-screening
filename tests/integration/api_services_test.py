@@ -48,6 +48,11 @@ RATINGS_B = ratings_json(("R1", 1, "Some web basics", "вивчає основи
 RATINGS_B_ALL = ratings_json(
     ("R1", 1, "Some web basics", "вивчає основи вебу"), ("R2", 0, "No evidence", None), ("R3", 0, "No evidence", None)
 )
+RATINGS_A_ALL = ratings_json(
+    ("R1", 2, "Built Django projects", "Створив кілька проєктів на Django"),
+    ("R2", 2, "Python", "Python розробник"),
+    ("R3", 0, "No evidence", None),
+)
 
 
 @asynccontextmanager
@@ -384,9 +389,9 @@ async def test_requirement_editing_rules_and_locking(api_settings: Settings) -> 
         assert _code(await http.post(f"{base}/requirements/extract")) == (409, "requirements_approved")
 
 
-async def test_resume_rules_text_delete_and_failed_retry_flow(api_settings: Settings) -> None:
+async def test_resume_rules_text_delete_and_failed_resume_flow(api_settings: Settings) -> None:
     settings = api_settings.model_copy(update={"max_resumes_per_session": 2})
-    evaluation_client = FakeLlmClient([LlmProviderError("down"), RATINGS_B_ALL])
+    evaluation_client = FakeLlmClient([LlmProviderError("down"), RATINGS_B_ALL, RATINGS_A_ALL])
 
     async with _serve(settings, FakeLlmClient([EXTRACTION]), evaluation_client) as (http, runner):
         base = await _new_session(http)
@@ -400,7 +405,6 @@ async def test_resume_rules_text_delete_and_failed_retry_flow(api_settings: Sett
         assert _code(await _post_resume(http, base, "c.txt", RESUME_A + " other")) == (409, "resume_limit_reached")
         assert (await http.get(f"{base}/resumes/{first['id']}/text")).json() == {"text": RESUME_A}
         assert _code(await http.get(f"{base}/resumes/999/text")) == (404, "resume_not_found")
-        assert _code(await http.post(f"{base}/resumes/{first['id']}/retry")) == (409, "invalid_state")
 
         await http.post(f"{base}/evaluation")
         await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
@@ -412,6 +416,12 @@ async def test_resume_rules_text_delete_and_failed_retry_flow(api_settings: Sett
         )[-1]
         assert pending_row[1:3] == ["a.txt", "failed"]
         assert pending_row[-1] == "Provider error: down"
+
+        assert (await http.post(f"{base}/evaluation")).status_code == 202
+        await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+        resumes = (await http.get(f"{base}/resumes")).json()
+        assert [(r["status"], r["error"]) for r in resumes] == [("done", None), ("done", None)]
+        assert len(evaluation_client.requests) == 3
 
         assert _code(await http.delete(f"{base}/resumes/999")) == (404, "resume_not_found")
         assert (await http.delete(f"{base}/resumes/{second['id']}")).status_code == 204
@@ -550,31 +560,57 @@ async def test_simultaneous_uploads_never_exceed_the_resume_limit(
         assert len((await http.get(f"{base}/resumes")).json()) == 1
 
 
-async def test_double_retry_of_a_failed_resume_succeeds_once_and_evaluates_once(
-    api_settings: Settings, mocker: MockerFixture
-) -> None:
-    evaluation_client = FakeLlmClient([LlmProviderError("down"), RATINGS_B_ALL])
+async def test_one_evaluation_start_finishes_the_resumes_left_by_a_rate_limit(api_settings: Settings) -> None:
+    settings = api_settings.model_copy(update={"evaluation_llm_max_retries": 0})
+    evaluation_client = FakeLlmClient([LlmRateLimitError(12.0), RATINGS_A_ALL, RATINGS_B_ALL])
 
-    async with _serve_app(api_settings, FakeLlmClient([EXTRACTION]), evaluation_client) as (http, app):
+    async with _serve(settings, FakeLlmClient([EXTRACTION]), evaluation_client) as (http, runner):
         base = await _new_session(http)
         await http.post(f"{base}/requirements/extract")
         await http.post(f"{base}/requirements/approve")
-        resume_id = (await _post_resume(http, base, "b.txt", RESUME_B)).json()["resume"]["id"]
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await _post_resume(http, base, "b.txt", RESUME_B)
         await http.post(f"{base}/evaluation")
-        await asyncio.wait_for(app.state.runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
-        gate = _gate_first_call(mocker, app.state.repository, "get_resume")
-        first = asyncio.create_task(http.post(f"{base}/resumes/{resume_id}/retry"))
+        await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+        stopped = [r["status"] for r in (await http.get(f"{base}/resumes")).json()]
+
+        assert (await http.post(f"{base}/evaluation")).status_code == 202
+        await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+        finished = [r["status"] for r in (await http.get(f"{base}/resumes")).json()]
+
+    assert (stopped, finished) == (["failed", "pending"], ["done", "done"])
+    assert len(evaluation_client.requests) == 3
+
+
+async def test_simultaneous_evaluation_starts_evaluate_each_failed_resume_once(
+    api_settings: Settings, mocker: MockerFixture
+) -> None:
+    failures = [LlmProviderError("down"), LlmProviderError("down")]
+    evaluation_client = FakeLlmClient([*failures, RATINGS_A_ALL, RATINGS_B_ALL])
+
+    async with _serve_app(api_settings, FakeLlmClient([EXTRACTION]), evaluation_client) as (http, app):
+        base = await _new_session(http)
+        session_id = base.rsplit("/", 1)[1]
+        await http.post(f"{base}/requirements/extract")
+        await http.post(f"{base}/requirements/approve")
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await _post_resume(http, base, "b.txt", RESUME_B)
+        await http.post(f"{base}/evaluation")
+        await asyncio.wait_for(app.state.runner.wait(session_id), WAIT_SECONDS)
+        gate = _gate_first_call(mocker, app.state.repository, "requeue_failed")
+        first = asyncio.create_task(http.post(f"{base}/evaluation"))
         await asyncio.wait_for(gate.reached.wait(), WAIT_SECONDS)
-        second = asyncio.create_task(http.post(f"{base}/resumes/{resume_id}/retry"))
+        second = asyncio.create_task(http.post(f"{base}/evaluation"))
 
         assert await _still_waiting(second)
         gate.release.set()
-        retried, rejected = await asyncio.wait_for(asyncio.gather(first, second), WAIT_SECONDS)
-        await asyncio.wait_for(app.state.runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+        responses = await asyncio.wait_for(asyncio.gather(first, second), WAIT_SECONDS)
+        while app.state.runner.is_running(session_id):
+            await asyncio.wait_for(app.state.runner.wait(session_id), WAIT_SECONDS)
 
-        assert (retried.status_code, _code(rejected)) == (200, (409, "invalid_state"))
-        assert (await http.get(f"{base}/resumes")).json()[0]["status"] == "done"
-        assert len(evaluation_client.requests) == 2  # the failed run and one retry
+        assert [response.status_code for response in responses] == [202, 202]
+        assert [r["status"] for r in (await http.get(f"{base}/resumes")).json()] == ["done", "done"]
+        assert len(evaluation_client.requests) == 4  # two failed runs and one per resume after them
 
 
 async def test_exclusion_racing_approval_never_leaves_an_approved_session_without_requirements(

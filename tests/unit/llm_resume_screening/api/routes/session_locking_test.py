@@ -90,15 +90,6 @@ CASES = [
     ),
     pytest.param(
         "POST",
-        "/resumes/5/retry",
-        None,
-        {},
-        _service(resumes_service, "retry_resume"),
-        ResumeFactory.build(),
-        id="retry_resume",
-    ),
-    pytest.param(
-        "POST",
         "/evaluation",
         None,
         {"requirements_approved": True},
@@ -130,13 +121,14 @@ async def test_route_does_its_work_while_holding_the_session_lock(  # noqa: PLR0
     assert locks.events == ["enter", "work", "exit"]
 
 
-async def test_start_evaluation_checks_approval_on_the_fresh_session(http, runner, locks, use_session):
+async def test_start_evaluation_checks_approval_on_the_fresh_session(http, repo, runner, locks, use_session):
     session = use_session(requirements_approved=True)
     locks.fresh = session.model_copy(update={"requirements_approved": False})
 
     response = await http.post(f"/api/sessions/{session.id}/evaluation")
 
     assert (response.status_code, response.json()["detail"]["code"]) == (409, "requirements_not_approved")
+    repo.requeue_failed.assert_not_called()
     runner.start.assert_not_called()
 
 

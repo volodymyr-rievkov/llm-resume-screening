@@ -51,11 +51,3 @@ async def delete_resume(repo: Repository, session: Session, resume_id: int) -> N
     resume = await get_resume(repo, session, resume_id)
     if resume.status is ResumeStatus.PROCESSING or not await repo.delete_resume(session.id, resume_id):
         raise AppError(ErrorCode.RESUME_PROCESSING)
-
-
-async def retry_resume(repo: Repository, session: Session, resume_id: int) -> Resume:
-    resume = await get_resume(repo, session, resume_id)
-    if resume.status is not ResumeStatus.FAILED:
-        raise AppError(ErrorCode.INVALID_STATE)
-    await repo.set_resume_status(resume_id, ResumeStatus.PENDING, None)
-    return resume.model_copy(update={"status": ResumeStatus.PENDING, "error": None, "model": None})

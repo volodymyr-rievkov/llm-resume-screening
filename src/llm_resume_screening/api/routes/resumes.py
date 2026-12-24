@@ -9,14 +9,12 @@ from llm_resume_screening.api.dependencies import (
     get_active_session,
     get_app_settings,
     get_repository,
-    get_runner,
     get_session_locks,
 )
 from llm_resume_screening.api.schemas import ResumeAddedOut, ResumeIn, ResumeOut, ResumeTextOut
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from llm_resume_screening.services import resumes_service
-from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.storage.repository import Repository
 
@@ -67,17 +65,3 @@ async def delete_resume(
     async with locks.hold(repo, session.id) as fresh:
         await resumes_service.delete_resume(repo, fresh, resume_id)
     return Response(status_code=HTTPStatus.NO_CONTENT)
-
-
-@router.post("/{resume_id}/retry")
-async def retry_resume(
-    resume_id: int,
-    session: Annotated[Session, Depends(get_active_session)],
-    repo: Annotated[Repository, Depends(get_repository)],
-    runner: Annotated[EvaluationRunner, Depends(get_runner)],
-    locks: Annotated[SessionLocks, Depends(get_session_locks)],
-) -> ResumeOut:
-    async with locks.hold(repo, session.id) as fresh:
-        resume = await resumes_service.retry_resume(repo, fresh, resume_id)
-        runner.start(fresh.id)
-    return ResumeOut.from_domain(resume)

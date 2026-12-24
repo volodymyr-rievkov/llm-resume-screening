@@ -27,6 +27,7 @@ async def start_evaluation(
     async with locks.hold(repo, session.id) as fresh:
         if not fresh.requirements_approved:
             raise AppError(ErrorCode.REQUIREMENTS_NOT_APPROVED)
+        await repo.requeue_failed(fresh.id)
         runner.start(fresh.id)
     return Response(status_code=HTTPStatus.ACCEPTED)
 

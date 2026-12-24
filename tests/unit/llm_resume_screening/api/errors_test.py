@@ -27,7 +27,6 @@ STATUSES = {
     "requirements_not_approved": 409,
     "no_included_requirements": 409,
     "resume_processing": 409,
-    "invalid_state": 409,
     "category_full": 409,
     "resume_limit_reached": 409,
     "file_too_large": 413,

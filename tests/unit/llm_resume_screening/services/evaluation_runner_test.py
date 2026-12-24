@@ -62,6 +62,7 @@ def build_runner(
 ) -> Callable[[int], EvaluationRunner]:
     repo.get_session.return_value = SessionFactory.build(id=SESSION_ID, requirements_approved=True)
     repo.list_requirements.return_value = [*included, RequirementFactory.build(included=False)]
+    repo.list_rated_requirement_ids.return_value = set()
 
     def build(concurrency: int = 1) -> EvaluationRunner:
         return EvaluationRunner(repo, client, settings.model_copy(update={CONCURRENCY: concurrency}), sleep)
@@ -126,6 +127,53 @@ async def test_evaluates_with_the_included_requirements(
 
     repo.list_requirements.assert_awaited_once_with(SESSION_ID)
     evaluate.assert_awaited_once_with(*expected_call(resume.text))
+
+
+async def test_only_requirements_without_a_stored_rating_are_sent(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, included: list[Any]
+) -> None:
+    resume = ResumeFactory.build()
+    _queue(repo, [resume])
+    repo.list_rated_requirement_ids.return_value = {included[0].id}
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.list_rated_requirement_ids.assert_awaited_once_with(resume.id)
+    assert evaluate.await_args.args[1] == included[1:]
+
+
+async def test_nothing_missing_evaluates_an_empty_list_and_marks_done(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, included: list[Any]
+) -> None:
+    resume = ResumeFactory.build()
+    _queue(repo, [resume])
+    repo.list_rated_requirement_ids.return_value = {requirement.id for requirement in included}
+    evaluate.return_value = EvaluationOutcomeFactory.build(ratings=[])
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    assert evaluate.await_args.args[1] == []
+    repo.save_ratings.assert_not_called()
+    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.DONE, model=None)
+
+
+async def test_a_failing_rated_lookup_marks_only_that_resume_failed(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient
+) -> None:
+    first, second = ResumeFactory.build(), ResumeFactory.build()
+    _queue(repo, [first, second])
+    repo.list_rated_requirement_ids.side_effect = [RuntimeError("disk"), set()]
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.set_resume_status.assert_any_await(
+        first.id, ResumeStatus.FAILED, error=evaluation_runner.UNEXPECTED_ERROR_MESSAGE
+    )
+    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE, model=client.model)
+    evaluate.assert_awaited_once()
 
 
 async def test_failed_evaluation_marks_failed_and_batch_continues(
@@ -325,7 +373,35 @@ async def test_cancel_resets_the_processing_resume_to_pending(
     await runner.cancel(SESSION_ID)
 
     repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.PENDING)
+    repo.reset_processing.assert_awaited_once_with(SESSION_ID)
     assert not runner.is_running(SESSION_ID)
+
+
+async def test_cancel_during_the_failed_write_resets_processing_after_the_task_ended(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    _queue(repo, [ResumeFactory.build()])
+    evaluate.return_value = EvaluationOutcomeFactory.build(ratings=[], error="boom")
+    writing = asyncio.Event()
+    running_at_reset: list[bool] = []
+
+    async def write(_resume_id: int, _status: ResumeStatus, **_kwargs: Any) -> None:
+        writing.set()
+        await asyncio.wait_for(asyncio.Event().wait(), timeout=WAIT_TIMEOUT)
+
+    async def reset(_session_id: str) -> int:
+        running_at_reset.append(runner.is_running(SESSION_ID))
+        return 1
+
+    repo.set_resume_status.side_effect = write
+    repo.reset_processing.side_effect = reset
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(writing.wait(), timeout=WAIT_TIMEOUT)
+    await asyncio.wait_for(runner.cancel(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.reset_processing.assert_awaited_once_with(SESSION_ID)
+    assert running_at_reset == [False]
 
 
 async def test_cancel_before_the_task_runs_is_clean(runner: EvaluationRunner, repo: Any, evaluate: Any) -> None:
@@ -336,10 +412,11 @@ async def test_cancel_before_the_task_runs_is_clean(runner: EvaluationRunner, re
     repo.claim_next_pending.assert_not_called()
 
 
-async def test_cancel_without_a_task_is_a_no_op(runner: EvaluationRunner) -> None:
+async def test_cancel_without_a_task_is_a_no_op(runner: EvaluationRunner, repo: Any) -> None:
     await runner.cancel(SESSION_ID)
 
     assert not runner.is_running(SESSION_ID)
+    repo.reset_processing.assert_not_called()
 
 
 async def test_is_running_while_running_and_false_after_and_restartable(

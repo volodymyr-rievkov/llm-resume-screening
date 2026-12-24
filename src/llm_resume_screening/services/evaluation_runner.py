@@ -51,6 +51,7 @@ class EvaluationRunner:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        await self._repo.reset_processing(session_id)  # a worker cancelled during its status write could not
 
     async def cancel_all(self) -> None:
         self._restart_requests.clear()
@@ -102,7 +103,9 @@ class EvaluationRunner:
     async def _evaluate(
         self, resume: Resume, requirements: Sequence[Requirement], stop: asyncio.Event
     ) -> EvaluationOutcome:
-        outcome = await evaluate_resume(self._client, requirements, resume.text, self._settings, self._sleep)
+        rated = await self._repo.list_rated_requirement_ids(resume.id)
+        missing = [r for r in requirements if r.id not in rated]
+        outcome = await evaluate_resume(self._client, missing, resume.text, self._settings, self._sleep)
         if outcome.rate_limited:
             stop.set()  # before the results are written, so no other worker claims during the writes
         return outcome

@@ -16,7 +16,6 @@ class ErrorCode(StrEnum):
     REQUIREMENTS_NOT_APPROVED = "requirements_not_approved"
     NO_INCLUDED_REQUIREMENTS = "no_included_requirements"
     RESUME_PROCESSING = "resume_processing"
-    INVALID_STATE = "invalid_state"
     CATEGORY_FULL = "category_full"
     RESUME_LIMIT_REACHED = "resume_limit_reached"
     FILE_TOO_LARGE = "file_too_large"
@@ -40,7 +39,6 @@ DEFAULT_MESSAGES: Final[Mapping[ErrorCode, str]] = {
     ErrorCode.REQUIREMENTS_NOT_APPROVED: "Approve the requirements before evaluating.",
     ErrorCode.NO_INCLUDED_REQUIREMENTS: "Include at least one requirement before approving.",
     ErrorCode.RESUME_PROCESSING: "The resume is being evaluated.",
-    ErrorCode.INVALID_STATE: "Only failed resumes can be retried.",
 }
 
 
