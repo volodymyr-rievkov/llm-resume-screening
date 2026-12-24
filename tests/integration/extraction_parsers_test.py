@@ -13,6 +13,7 @@ from tests.shared.factories.files import (
     STRUCTURED_DOCX_LINES,
     compact_docx_bytes,
     docx_bytes,
+    encrypted_pdf_bytes,
     flate_pdf_bytes,
     pdf_bytes,
     structured_docx_bytes,
@@ -25,6 +26,22 @@ UNPACK_LIMIT = 10_000
 def test_pdf_text_round_trip() -> None:
     text = extract_text("cv.pdf", pdf_bytes("Python developer (5 years)"), MAX_BYTES)
     assert "Python developer (5 years)" in text
+
+
+ALGORITHMS = ["RC4-128", "AES-128", "AES-256"]
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_pdf_with_empty_user_password_is_read(algorithm: str) -> None:
+    data = encrypted_pdf_bytes("Python developer", "", algorithm)
+    assert "Python developer" in extract_text("cv.pdf", data, MAX_BYTES)
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_pdf_with_a_user_password_is_unreadable(algorithm: str) -> None:
+    data = encrypted_pdf_bytes("Python developer", "secret", algorithm)
+    with pytest.raises(UnreadableFileError, match=r"The PDF file is encrypted\."):
+        extract_text("cv.pdf", data, MAX_BYTES)
 
 
 def test_docx_paragraphs_then_table_cells_in_order() -> None:

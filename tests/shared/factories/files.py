@@ -40,6 +40,15 @@ def pdf_bytes(text: str) -> bytes:
     return bytes(out)
 
 
+def encrypted_pdf_bytes(text: str, user_password: str, algorithm: str) -> bytes:
+    """Build the `pdf_bytes` file encrypted with the given user password and algorithm."""
+    writer = PdfWriter(clone_from=BytesIO(pdf_bytes(text)))
+    writer.encrypt(user_password, owner_password="owner", algorithm=algorithm)  # noqa: S106
+    buffer = BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
 def _saved(document: DocxDocument) -> bytes:
     buffer = BytesIO()
     document.save(buffer)

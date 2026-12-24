@@ -13,7 +13,7 @@ from llm_resume_screening.text.cleaning import replace_lone_surrogates
 SafeText = Annotated[str, AfterValidator(replace_lone_surrogates)]
 
 
-class ExtractOut(BaseModel):
+class FileTextOut(BaseModel):
     text: str
     char_count: int
     max_chars: int

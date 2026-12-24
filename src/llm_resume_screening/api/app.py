@@ -16,7 +16,7 @@ from llm_resume_screening.api.errors import (
     extraction_error_handler,
     llm_error_handler,
 )
-from llm_resume_screening.api.routes import evaluation, extract, requirements, results, resumes, sessions, vacancy
+from llm_resume_screening.api.routes import evaluation, files, requirements, results, resumes, sessions, vacancy
 from llm_resume_screening.config import Settings, get_settings
 from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.llm.openai_client import OpenAiCompatibleClient
@@ -89,6 +89,6 @@ def create_app(
         app.add_exception_handler(extraction_type, extraction_error_handler)  # type: ignore[arg-type]
     for error_type in LLM_ERROR_TYPES:
         app.add_exception_handler(error_type, llm_error_handler)
-    for module in (extract, sessions, vacancy, requirements, resumes, evaluation, results):
+    for module in (files, sessions, vacancy, requirements, resumes, evaluation, results):
         app.include_router(module.router, prefix=API_PREFIX)
     return app

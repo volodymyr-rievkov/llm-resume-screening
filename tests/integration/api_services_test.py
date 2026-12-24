@@ -309,9 +309,11 @@ async def test_vacancy_extract_upload_and_session_management(api_settings: Setti
         other = await http.put(f"{base}/vacancy", json={"text": VACANCY + " Ще.", "replace": True})
         assert (other.status_code, other.json()["changed"]) == (200, True)
 
-        uploaded = await http.post("/api/extract", files={"file": ("cv.txt", RESUME_A.encode(), "text/plain")})
+        uploaded = await http.post("/api/files/text", files={"file": ("cv.txt", RESUME_A.encode(), "text/plain")})
         assert uploaded.json()["text"] == RESUME_A
-        unsupported = await http.post("/api/extract", files={"file": ("cv.exe", b"data", "application/octet-stream")})
+        unsupported = await http.post(
+            "/api/files/text", files={"file": ("cv.exe", b"data", "application/octet-stream")}
+        )
         assert _code(unsupported) == (415, "unsupported_format")
 
         assert (await http.delete(base)).status_code == 204
@@ -604,6 +606,6 @@ async def test_extract_rejects_a_docx_that_unpacks_over_the_limit(api_settings: 
     assert len(data) < settings.max_file_bytes
 
     async with _serve(settings, FakeLlmClient([]), FakeLlmClient([])) as (http, _runner):
-        response = await http.post("/api/extract", files={"file": ("cv.docx", data)})
+        response = await http.post("/api/files/text", files={"file": ("cv.docx", data)})
 
     assert _code(response) == (413, "file_too_large")

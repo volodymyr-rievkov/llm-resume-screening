@@ -11,7 +11,7 @@ import pypdf
 from docx import Document
 from docx.oxml.ns import qn
 from docx.oxml.text.paragraph import CT_P
-from pypdf import PageObject, PdfReader
+from pypdf import PageObject, PasswordType, PdfReader
 from pypdf.errors import LimitReachedError
 
 SUPPORTED_EXTENSIONS: Final = frozenset({".txt", ".md", ".pdf", ".docx"})
@@ -88,7 +88,8 @@ def _read_pdf(data: bytes, max_bytes: int) -> str:
         # context-local, so it has to be applied in the thread that reads the file
         with pypdf.apply_configuration(None, **dict.fromkeys(_PDF_UNPACKING_LIMITS, max_bytes)):
             reader = PdfReader(BytesIO(data))
-            encrypted = reader.is_encrypted
+            # a file with only usage restrictions opens with the empty user password
+            encrypted = reader.is_encrypted and reader.decrypt("") is PasswordType.NOT_DECRYPTED
             text = "" if encrypted else _join_pages(reader.pages, max_bytes)
     except FileTooLargeError:
         raise

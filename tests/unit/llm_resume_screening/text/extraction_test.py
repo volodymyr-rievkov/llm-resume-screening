@@ -5,6 +5,7 @@ from io import BytesIO
 
 import pypdf
 import pytest
+from pypdf import PasswordType
 from pypdf.errors import LimitReachedError, PdfReadError
 from pytest_mock import MockerFixture
 
@@ -115,12 +116,35 @@ def test_pdf_pages_joined_and_none_becomes_empty(mocker: MockerFixture) -> None:
     assert extract_text("a.pdf", b"data", MAX_BYTES) == "one\n\nthree"
 
 
-def test_pdf_encrypted_is_unreadable(mocker: MockerFixture) -> None:
-    reader = mocker.Mock(is_encrypted=True, pages=[])
+def test_pdf_encrypted_that_the_empty_password_does_not_open_is_unreadable(mocker: MockerFixture) -> None:
+    page = mocker.Mock()
+    reader = mocker.Mock(is_encrypted=True, pages=[page])
+    reader.decrypt.return_value = PasswordType.NOT_DECRYPTED
     mocker.patch.object(extraction, "PdfReader", return_value=reader)
-    with pytest.raises(UnreadableFileError) as info:
+    with pytest.raises(UnreadableFileError, match=r"The PDF file is encrypted\.") as info:
         extract_text("a.pdf", b"data", MAX_BYTES)
     assert info.value.code == "unreadable_file"
+    page.extract_text.assert_not_called()
+
+
+@pytest.mark.parametrize("password_type", [PasswordType.USER_PASSWORD, PasswordType.OWNER_PASSWORD])
+def test_pdf_encrypted_that_the_empty_password_opens_is_read(
+    mocker: MockerFixture, password_type: PasswordType
+) -> None:
+    page = mocker.Mock()
+    page.extract_text.return_value = "hello"
+    reader = mocker.Mock(is_encrypted=True, pages=[page])
+    reader.decrypt.return_value = password_type
+    mocker.patch.object(extraction, "PdfReader", return_value=reader)
+    assert extract_text("a.pdf", b"data", MAX_BYTES) == "hello"
+    reader.decrypt.assert_called_once_with("")
+
+
+def test_pdf_that_is_not_encrypted_is_not_decrypted(mocker: MockerFixture) -> None:
+    reader = mocker.Mock(is_encrypted=False, pages=[])
+    mocker.patch.object(extraction, "PdfReader", return_value=reader)
+    extract_text("a.pdf", b"data", MAX_BYTES)
+    reader.decrypt.assert_not_called()
 
 
 def test_pdf_reader_error_is_unreadable(mocker: MockerFixture) -> None:
