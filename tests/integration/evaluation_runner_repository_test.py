@@ -243,7 +243,7 @@ async def test_a_new_start_requests_only_the_missing_rating_of_a_failed_resume(
     resume = await repository.add_resume(
         session.id, NewResumeFactory.build(text=RESUME, status=ResumeStatus.FAILED, error="boom")
     )
-    await repository.save_ratings(resume.id, [RatingDraftFactory.build(requirement_id=rated.id)])
+    await repository.save_ratings(resume.id, [RatingDraftFactory.build(requirement_id=rated.id)], "earlier-model")
     client = FakeLlmClient([ratings_json(("R1", 1, "Leads a team", TEAM_QUOTE))])
     runner = _runner(repository, client, settings, sleep)
 
@@ -283,3 +283,31 @@ async def test_a_cancel_during_the_failed_write_leaves_nothing_processing(
     runner.start(session_id)
     await asyncio.wait_for(runner.wait(session_id), timeout=WAIT_SECONDS)
     assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.DONE]
+
+
+async def test_a_cancel_during_the_done_write_keeps_the_model_with_the_ratings(
+    repository: Repository, settings: Settings, sleep: Sleep, mocker: MockerFixture
+) -> None:
+    session_id = await _session_with_resumes(repository, 1)
+    client = FakeLlmClient([GOOD])
+    write, writing = repository.set_resume_status, asyncio.Event()
+
+    async def gated_write(resume_id: int, status: ResumeStatus, **kwargs: object) -> None:
+        if status is ResumeStatus.DONE:
+            writing.set()
+            await asyncio.wait_for(asyncio.Event().wait(), timeout=WAIT_SECONDS)
+        await write(resume_id, status, **kwargs)  # type: ignore[arg-type]
+
+    mocker.patch.object(repository, "set_resume_status", side_effect=gated_write)
+    runner = _runner(repository, client, settings, sleep)
+    runner.start(session_id)
+    await asyncio.wait_for(writing.wait(), timeout=WAIT_SECONDS)
+    await asyncio.wait_for(runner.cancel(session_id), timeout=WAIT_SECONDS)
+
+    requirement, *_ = await repository.list_requirements(session_id)
+    await repository.update_requirement(requirement.model_copy(update={"category": Category.MUST_HAVE}))
+
+    (resume,) = await _resumes(repository, session_id)
+    assert (resume.status, resume.model) == (ResumeStatus.DONE, client.model)
+    assert len(await repository.list_ratings(session_id)) == 2
+    assert len(client.requests) == 1

@@ -11,6 +11,7 @@ import pypdf
 from docx import Document
 from docx.oxml.ns import qn
 from docx.oxml.text.paragraph import CT_P
+from docx.oxml.text.run import CT_R
 from pypdf import PageObject, PasswordType, PdfReader
 from pypdf.errors import LimitReachedError
 
@@ -29,7 +30,8 @@ _PDF_UNPACKING_LIMITS: Final = (
 _PDF_TOO_LARGE: Final = "The PDF file is too large when unpacked."
 _DOCX_TOO_LARGE: Final = "The DOCX file is too large when unpacked."
 _UTF16_BOMS: Final = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
-_FALLBACK: Final = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
+# Word stores a second copy of the text there: the fallback of a choice, the old place of a tracked move
+_REPEATED: Final = ("{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback", qn("w:moveFrom"))
 
 
 class ExtractionError(Exception):
@@ -110,18 +112,21 @@ def _check_docx_unpacked_size(data: bytes, max_bytes: int) -> None:
             raise FileTooLargeError(_DOCX_TOO_LARGE)
 
 
+def _belongs_to(run: CT_R, paragraph: CT_P) -> bool:
+    """True for a run of this paragraph itself, not of one nested inside it, that is no repeated copy."""
+    nearest = next(run.iterancestors(qn("w:p")))
+    return nearest is paragraph and next(run.iterancestors(*_REPEATED), None) is None
+
+
 def _paragraph_text(paragraph: CT_P) -> str:
-    """Text of the runs that belong to this paragraph, not to one nested inside it."""
-    runs = paragraph.iter(qn("w:r"))
-    return "".join(run.text for run in runs if next(run.iterancestors(qn("w:p"))) is paragraph)
+    return "".join(run.text for run in paragraph.iter(qn("w:r")) if _belongs_to(run, paragraph))
 
 
 def _read_docx(data: bytes, max_bytes: int) -> str:
     try:
         _check_docx_unpacked_size(data, max_bytes)
         document = Document(BytesIO(data))
-        paragraphs = document.element.body.iter(qn("w:p"))
-        parts = [_paragraph_text(p) for p in paragraphs if next(p.iterancestors(_FALLBACK), None) is None]
+        parts = [_paragraph_text(p) for p in document.element.body.iter(qn("w:p"))]
     except FileTooLargeError:
         raise
     except Exception as error:

@@ -110,8 +110,8 @@ async def test_success_saves_ratings_and_marks_done(
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
-    repo.save_ratings.assert_awaited_once_with(resume.id, drafts)
-    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.DONE, model=client.model)
+    repo.save_ratings.assert_awaited_once_with(resume.id, drafts, client.model)
+    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.DONE)
 
 
 async def test_evaluates_with_the_included_requirements(
@@ -154,7 +154,7 @@ async def test_nothing_missing_evaluates_an_empty_list_and_marks_done(
 
     assert evaluate.await_args.args[1] == []
     repo.save_ratings.assert_not_called()
-    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.DONE, model=None)
+    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.DONE)
 
 
 async def test_a_failing_rated_lookup_marks_only_that_resume_failed(
@@ -170,7 +170,7 @@ async def test_a_failing_rated_lookup_marks_only_that_resume_failed(
     repo.set_resume_status.assert_any_await(
         first.id, ResumeStatus.FAILED, error=evaluation_runner.UNEXPECTED_ERROR_MESSAGE
     )
-    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE, model=client.model)
+    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE)
     evaluate.assert_awaited_once()
 
 
@@ -188,9 +188,9 @@ async def test_failed_evaluation_marks_failed_and_batch_continues(
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
-    repo.set_resume_status.assert_any_await(first.id, ResumeStatus.FAILED, error="boom", model=None)
-    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE, model=client.model)
-    repo.save_ratings.assert_awaited_once_with(second.id, drafts)
+    repo.set_resume_status.assert_any_await(first.id, ResumeStatus.FAILED, error="boom")
+    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE)
+    repo.save_ratings.assert_awaited_once_with(second.id, drafts, client.model)
 
 
 async def test_failed_evaluation_with_usable_ratings_saves_them_with_the_model(
@@ -203,8 +203,8 @@ async def test_failed_evaluation_with_usable_ratings_saves_them_with_the_model(
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
-    repo.save_ratings.assert_awaited_once_with(resume.id, drafts)
-    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.FAILED, error="boom", model=client.model)
+    repo.save_ratings.assert_awaited_once_with(resume.id, drafts, client.model)
+    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.FAILED, error="boom")
 
 
 async def test_rate_limit_stops_batch_and_leaves_the_rest_pending(
@@ -217,9 +217,7 @@ async def test_rate_limit_stops_batch_and_leaves_the_rest_pending(
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
-    repo.set_resume_status.assert_awaited_once_with(
-        resumes[0].id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE, model=None
-    )
+    repo.set_resume_status.assert_awaited_once_with(resumes[0].id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE)
     repo.claim_next_pending.assert_awaited_once()
     repo.save_ratings.assert_not_called()
     assert not runner.is_running(SESSION_ID)
@@ -235,8 +233,8 @@ async def test_rate_limit_with_every_rating_usable_marks_done_and_stops_the_batc
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
-    repo.save_ratings.assert_awaited_once_with(resumes[0].id, drafts)
-    repo.set_resume_status.assert_awaited_once_with(resumes[0].id, ResumeStatus.DONE, model=client.model)
+    repo.save_ratings.assert_awaited_once_with(resumes[0].id, drafts, client.model)
+    repo.set_resume_status.assert_awaited_once_with(resumes[0].id, ResumeStatus.DONE)
     repo.claim_next_pending.assert_awaited_once()
 
 
@@ -270,8 +268,8 @@ async def test_rate_limit_lets_the_other_worker_finish_its_resume(
     release.set()
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
-    repo.set_resume_status.assert_any_await(limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE, model=None)
-    repo.set_resume_status.assert_any_await(finishing.id, ResumeStatus.DONE, model=client.model)
+    repo.set_resume_status.assert_any_await(limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE)
+    repo.set_resume_status.assert_any_await(finishing.id, ResumeStatus.DONE)
     assert repo.claim_next_pending.await_count == 2
     assert untouched.id not in {call.args[0] for call in repo.set_resume_status.await_args_list}
 
@@ -460,7 +458,7 @@ async def test_unexpected_error_marks_failed_with_fixed_message_and_batch_contin
     repo.set_resume_status.assert_any_await(
         first.id, ResumeStatus.FAILED, error=evaluation_runner.UNEXPECTED_ERROR_MESSAGE
     )
-    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE, model=client.model)
+    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE)
     assert evaluation_runner.UNEXPECTED_ERROR_MESSAGE == "Unexpected error during evaluation."
     assert not runner.is_running(SESSION_ID)
 
@@ -597,9 +595,7 @@ async def test_a_rate_limit_stop_drops_the_restart_request(
     write_gate.set()
     await _settle(runner)
 
-    repo.set_resume_status.assert_awaited_once_with(
-        limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE, model=None
-    )
+    repo.set_resume_status.assert_awaited_once_with(limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE)
     assert repo.list_requirements.await_count == 1
     assert repo.claim_next_pending.await_count == 1
 

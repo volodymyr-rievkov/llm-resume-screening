@@ -81,6 +81,9 @@ STRUCTURED_DOCX_LINES: Final = (
     "second row neighbour",
     "text box host",
     "text box content",
+    "alternate content around whole runs",
+    "between the places of the move",
+    "moved by a tracked change",
     "closing paragraph",
 )
 
@@ -111,9 +114,25 @@ def _text_box_run(text: str) -> str:
     )
 
 
+def _alternate_runs(text: str) -> str:
+    """Whole runs offered twice, directly in a paragraph: the same text in Choice and Fallback."""
+    run = f"<w:r><w:t>{text}</w:t></w:r>"
+    return (
+        f"<mc:AlternateContent {_WORD_NS} {_TEXT_BOX_NS}>"
+        f'<mc:Choice Requires="wps">{run}</mc:Choice><mc:Fallback>{run}</mc:Fallback>'
+        "</mc:AlternateContent>"
+    )
+
+
+def _tracked_move(place: str, text: str) -> str:
+    """One end of a tracked move; `place` is `moveFrom` (the old place) or `moveTo`."""
+    return f'<w:{place} {_WORD_NS} w:id="1" w:author="editor"><w:r><w:t>{text}</w:t></w:r></w:{place}>'
+
+
 def structured_docx_bytes() -> bytes:
-    """Build a DOCX with content controls, a nested table, merged cells and a text box."""
-    opening, block, inline, columns, nested, rows, first, second, host, box, closing = STRUCTURED_DOCX_LINES
+    """Build a DOCX with content controls, merged and nested tables, a text box and repeated copies."""
+    opening, block, inline, columns, nested, rows, first, second, host, box, *rest = STRUCTURED_DOCX_LINES
+    alternate, between, moved, closing = rest
     label, control = inline.split(" ", 1)
     document = Document()
     document.add_paragraph(opening)
@@ -132,6 +151,10 @@ def structured_docx_bytes() -> bytes:
     tall.cell(1, 1).text = second
 
     document.add_paragraph(host)._p.append(parse_xml(_text_box_run(box)))
+    document.add_paragraph()._p.append(parse_xml(_alternate_runs(alternate)))
+    document.add_paragraph()._p.append(parse_xml(_tracked_move("moveFrom", moved)))
+    document.add_paragraph(between)
+    document.add_paragraph()._p.append(parse_xml(_tracked_move("moveTo", moved)))
     document.add_paragraph(closing)
     return _saved(document)
 

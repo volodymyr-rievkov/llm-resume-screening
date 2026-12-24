@@ -327,13 +327,10 @@ class Repository:
             )
             return deleted > 0
 
-    async def set_resume_status(
-        self, resume_id: int, status: ResumeStatus, error: str | None = None, model: str | None = None
-    ) -> None:
+    async def set_resume_status(self, resume_id: int, status: ResumeStatus, error: str | None = None) -> None:
         async with self._transaction():
             await self._execute(
-                "UPDATE resumes SET status = ?, error = ?, model = COALESCE(?, model) WHERE id = ?",
-                (status.value, error, model, resume_id),
+                "UPDATE resumes SET status = ?, error = ? WHERE id = ?", (status.value, error, resume_id)
             )
 
     async def claim_next_pending(self, session_id: str) -> Resume | None:
@@ -366,7 +363,7 @@ class Repository:
         async with self._transaction():
             return await self._execute(query, params)
 
-    async def save_ratings(self, resume_id: int, drafts: Sequence[RatingDraft]) -> None:
+    async def save_ratings(self, resume_id: int, drafts: Sequence[RatingDraft], model: str) -> None:
         async with self._transaction():
             await self._conn.executemany(
                 "INSERT INTO ratings (resume_id, requirement_id, rating, explanation, quote, evidence_confirmed) "
@@ -379,6 +376,7 @@ class Repository:
                     for d in drafts
                 ],
             )
+            await self._execute("UPDATE resumes SET model = ? WHERE id = ?", (model, resume_id))
 
     async def _list_ratings(self, session_id: str) -> list[Rating]:
         rows = await self._query(

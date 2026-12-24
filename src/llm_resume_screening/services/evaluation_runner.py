@@ -87,9 +87,9 @@ class EvaluationRunner:
     async def _process(self, resume: Resume, requirements: Sequence[Requirement], stop: asyncio.Event) -> None:
         try:
             outcome = await self._evaluate(resume, requirements, stop)
-            model = await self._save_ratings(resume.id, outcome)
+            await self._save_ratings(resume.id, outcome)
             if outcome.error is None:
-                await self._repo.set_resume_status(resume.id, ResumeStatus.DONE, model=model)
+                await self._repo.set_resume_status(resume.id, ResumeStatus.DONE)
                 return
         except Exception:  # noqa: BLE001 - any failure of one resume must not stop the batch
             await self._repo.set_resume_status(resume.id, ResumeStatus.FAILED, error=UNEXPECTED_ERROR_MESSAGE)
@@ -97,7 +97,7 @@ class EvaluationRunner:
             await self._repo.set_resume_status(resume.id, ResumeStatus.PENDING)
             raise
         else:  # outside the handlers: a failure to record this status ends the task
-            await self._repo.set_resume_status(resume.id, ResumeStatus.FAILED, error=outcome.error, model=model)
+            await self._repo.set_resume_status(resume.id, ResumeStatus.FAILED, error=outcome.error)
 
     async def _evaluate(
         self, resume: Resume, requirements: Sequence[Requirement], stop: asyncio.Event
@@ -109,9 +109,7 @@ class EvaluationRunner:
             stop.set()  # before the results are written, so no other worker claims during the writes
         return outcome
 
-    async def _save_ratings(self, resume_id: int, outcome: EvaluationOutcome) -> str | None:
-        """Store the usable ratings; return the model to record, None when there are none."""
-        if not outcome.ratings:
-            return None
-        await self._repo.save_ratings(resume_id, outcome.ratings)
-        return self._client.model
+    async def _save_ratings(self, resume_id: int, outcome: EvaluationOutcome) -> None:
+        """Store the usable ratings, if any, together with the model that gave them."""
+        if outcome.ratings:
+            await self._repo.save_ratings(resume_id, outcome.ratings, self._client.model)

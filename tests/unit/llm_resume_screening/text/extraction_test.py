@@ -17,7 +17,12 @@ from llm_resume_screening.text.extraction import (
     UnsupportedFormatError,
     extract_text,
 )
-from tests.shared.factories.files import docx_bytes, zip_bytes
+from tests.shared.factories.files import (
+    STRUCTURED_DOCX_LINES,
+    docx_bytes,
+    structured_docx_bytes,
+    zip_bytes,
+)
 
 MAX_BYTES = 100
 CYRILLIC = "\u041f\u0440\u0438\u0432\u0456\u0442"
@@ -175,6 +180,12 @@ def test_docx_table_between_paragraphs_is_read_between_them() -> None:
 def test_docx_tab_and_line_break_are_kept() -> None:
     data = docx_bytes(["a\tb\nc"], [])
     assert extract_text("a.docx", data, DOCX_MAX_BYTES) == "a\tb\nc"
+
+
+def test_docx_repeated_copies_are_skipped_and_leave_an_empty_line() -> None:
+    alternate, between, moved, closing = STRUCTURED_DOCX_LINES[-4:]
+    text = extract_text("a.docx", structured_docx_bytes(), DOCX_MAX_BYTES)
+    assert text.endswith(f"\n{alternate}\n\n{between}\n{moved}\n{closing}")
 
 
 def test_docx_empty_document_gives_empty_text() -> None:

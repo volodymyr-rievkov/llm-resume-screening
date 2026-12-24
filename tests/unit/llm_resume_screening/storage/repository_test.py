@@ -243,17 +243,19 @@ async def test_delete_resume_reports_whether_a_row_was_deleted(rowcount: int, de
     conn.commit.assert_awaited_once()
 
 
-async def test_set_resume_status_writes_status_error_and_model(repository: Repository, conn) -> None:
-    await repository.set_resume_status(5, ResumeStatus.FAILED, error="boom", model="m")
+async def test_set_resume_status_writes_status_and_error_only(repository: Repository, conn) -> None:
+    await repository.set_resume_status(5, ResumeStatus.FAILED, error="boom")
 
-    assert conn.execute.call_args.args[1] == (ResumeStatus.FAILED.value, "boom", "m", 5)
+    query, params = conn.execute.call_args.args
+    assert params == (ResumeStatus.FAILED.value, "boom", 5)
+    assert "model" not in query
     conn.commit.assert_awaited_once()
 
 
-async def test_set_resume_status_without_error_and_model_passes_none_for_both(repository: Repository, conn) -> None:
+async def test_set_resume_status_without_error_passes_none(repository: Repository, conn) -> None:
     await repository.set_resume_status(5, ResumeStatus.PENDING)
 
-    assert conn.execute.call_args.args[1] == (ResumeStatus.PENDING.value, None, None, 5)
+    assert conn.execute.call_args.args[1] == (ResumeStatus.PENDING.value, None, 5)
     conn.commit.assert_awaited_once()
 
 
@@ -296,12 +298,13 @@ async def test_reset_processing_returns_count(session_id: str | None, scoped: bo
     assert params == (ResumeStatus.PENDING.value, ResumeStatus.PROCESSING.value, *([session_id] if scoped else []))
 
 
-async def test_save_ratings_upserts_each_draft_in_one_commit(repository: Repository, conn) -> None:
+async def test_save_ratings_upserts_each_draft_and_writes_the_model_in_one_commit(repository: Repository, conn) -> None:
     drafts = RatingDraftFactory.batch(2, rating=2)
 
-    await repository.save_ratings(9, drafts)
+    await repository.save_ratings(9, drafts, "m")
 
-    conn.execute.assert_not_called()
+    assert conn.execute.call_args.args[1] == ("m", 9)
+    conn.execute.assert_called_once()
     rows = conn.executemany.await_args.args[1]
     assert [row[:2] for row in rows] == [(9, d.requirement_id) for d in drafts]
     assert rows[0][2:] == (drafts[0].rating, drafts[0].explanation, drafts[0].quote, int(drafts[0].evidence_confirmed))
@@ -359,7 +362,7 @@ WRITE_CASES = [
     pytest.param(lambda r: r.claim_next_pending("s"), id="claim_next_pending"),
     pytest.param(lambda r: r.reset_processing(), id="reset_processing"),
     pytest.param(lambda r: r.requeue_failed("s"), id="requeue_failed"),
-    pytest.param(lambda r: r.save_ratings(1, RatingDraftFactory.batch(1)), id="save_ratings"),
+    pytest.param(lambda r: r.save_ratings(1, RatingDraftFactory.batch(1), "m"), id="save_ratings"),
 ]
 LOCK_WAIT = 1  # seconds; a broken lock fails a test instead of hanging it
 
