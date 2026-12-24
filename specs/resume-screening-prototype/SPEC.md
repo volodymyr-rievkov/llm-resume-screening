@@ -5,7 +5,7 @@ This document fixes every design decision for the prototype; the executor makes 
 
 ## 1. Goal and scope
 
-An end-to-end prototype: vacancy → LLM-extracted requirements → recruiter edits and approves → resumes are uploaded
+An end-to-end prototype: vacancy → LLM-extracted requirements → recruiter reviews and edits → resumes are uploaded
 and cleaned → one LLM evaluation per resume → code validates quotes and computes scores → ranked list, candidate
 details, CSV export.
 
@@ -21,12 +21,12 @@ provider and is for public test data only (the Djinni dataset). The UI says so.
 | # | Feature | Section |
 |---|---|---|
 | 1 | Vacancy from pasted text or a file; LLM extracts requirements; quotes checked against the vacancy; repair retries for failed items | 7, 8.1 |
-| 2 | Before approval, recruiter adds, edits, deletes, includes/excludes, re-categorizes requirements within limits; after approval only a confirmed re-extraction (scores reset, resumes evaluated again) or a new vacancy changes them | 8.2 |
+| 2 | Recruiter adds, edits, deletes, includes/excludes, re-categorizes requirements within limits at any time; only missing ratings are requested from the LLM again; a re-extraction or a new vacancy (both confirmed) resets the ratings and keeps the resumes | 8.2, 8.5 |
 | 3 | Resume upload (TXT, MD, PDF, DOCX): size/char limits, cut with warning in UI, reject empty, skip duplicates; preview of the exact text sent to the LLM | 6, 8.3 |
 | 4 | One LLM request per resume; structure, length and quote validation; up to 2 retries for failed items only | 7, 8.4 |
 | 5 | Scores, groups A/B/C, per-category counts, ranked list, candidate details, CSV export | 4.3, 8.6, 8.7 |
 | 6 | Sessions in SQLite, 1-day sliding TTL, "Clear session" with confirmation | 9.3, 11.2 |
-| 7 | Async evaluation with a concurrency limit, progress bar, Retry for failed resumes, basic 429 handling | 7.1, 8.5 |
+| 7 | Async evaluation with a concurrency limit, progress bar, evaluation of pending and failed resumes with one action, basic 429 handling | 7.1, 8.5 |
 
 ### 1.2 Deferred (post-prototype)
 
@@ -39,9 +39,9 @@ Each item needs its own spec later.
    evaluates every resume.
 4. Quote relevance check (§6): keyword + semantic similarity between a quote and its requirement, "weak match"
    flag, for both vacancy quotes and resume quotes. Threshold to be tuned.
-5. Rating cache by resume, requirement text and model (§6); score-only recalculation on category change/delete.
-6. Editing requirements after approval (§3), implemented together with item 5 so that only changed requirements are
-   re-evaluated.
+5. Rating cache: delivered for one session (stored ratings are reused, score-only recalculation, 8.2 and 8.5).
+   Deferred: reuse across sessions, by resume text, requirement text and model (§6).
+6. Editing requirements after evaluation (§3): delivered, 8.2.
 7. Manual rating override by the recruiter, keeping the original (§7).
 8. Personal-data masking before sending (§6), as one feature: emails; URLs, including bare links such as
    `linkedin.com/in/…` without matching tech terms like `Node.js/Express`; phones in international and national
@@ -57,11 +57,15 @@ Each item needs its own spec later.
 13. Logging: the project has no logging yet. At least log the raw provider error (7.1 keeps it as `__cause__` of
     the `LlmProviderError`) for operators, since the user only sees a fixed message.
 14. Upload size before parsing: the multipart parser writes the whole request body to a temporary file before
-    `/extract` sees it, so the 413 for a file over `MAX_FILE_BYTES` comes after the upload is stored. Reject early
+    `/files/text` sees it, so the 413 for a file over `MAX_FILE_BYTES` comes after the upload is stored. Reject early
     by `Content-Length` and a streaming body limit (a middleware) before exposing the server beyond local use.
 15. CPU-bound PDFs: the unpacking limit (5.1) bounds memory, but a crafted PDF can still keep a worker thread busy
     (e.g. many pages drawing one stream that yields no text). Add a time limit for the extraction (a page limit
     for files was dropped, see below).
+16. Duplicate requirements: the extraction sometimes returns the same requirement twice, in one category or in two,
+    although the prompt (7.3) asks to list each once; nothing in the code checks it. A duplicate takes a category slot
+    and counts twice in the score; in the prototype the recruiter excludes or deletes it. Decided: the full system
+    detects duplicates with a semantic check. Open there: whether to merge the items or only flag them.
 
 Dropped: flags for results from mixed models (§9); recruiter-added masks (§6); a page limit for files (§4).
 
@@ -80,7 +84,7 @@ Read this file first, then the part files a task cites.
 
 ## 14. Acceptance criteria
 
-1. The full flow works through the UI against the API with Groq: vacancy → requirements → approve → resumes →
+1. The full flow works through the UI against the API with Groq: vacancy → requirements → resumes →
    evaluation → ranked list → details → CSV.
 2. Every quote shown without a flag exists in its source by `quote_exists`.
 3. Every stored rating set came from a response that passed 7.2 parsing; unconfirmed quotes are flagged, never

@@ -13,7 +13,8 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
   repair and ratings JSON) and the `sleep`/`sleeps` recording fixtures in `tests/conftest.py`.
 - Factories (polyfactory) in `tests/shared/factories/` for `Session`, `Requirement`, `Resume`, `Rating`,
   `RatingDraft`, `Settings` (with a dummy key), plus `pdf_bytes(text)` (minimal hand-written PDF with Helvetica,
-  ASCII text) and `docx_bytes(paragraphs, table_cells)` (via python-docx into `BytesIO`).
+  ASCII text) and `docx_bytes(paragraphs, table_cells)` (via python-docx into `BytesIO`),
+  `structured_docx_bytes()` (content controls, nested table, merged cells, text box) and `encrypted_pdf_bytes(...)`.
 - No real network, clock or sleep in unit tests: `now` and `sleep` are injected; `OpenAiCompatibleClient` unit tests
   patch the SDK with `mocker.patch.object`; its integration test uses `httpx2.MockTransport`.
 - Streamlit views: unit-tested with `streamlit.testing.v1.AppTest`, `ApiClient` methods patched with
@@ -42,6 +43,6 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
   the hourly cleanup loop, driven by an injected `sleep` and clock, deletes an expired session and keeps a fresh
   one; leaving the lifespan while a resume is being evaluated leaves it PENDING in the database),
   `api_services_test.py` (routes ↔ services through `httpx.AsyncClient(transport=ASGITransport(app))`, real SQLite,
-  FakeLlmClient: full flow vacancy → extract → approve → upload → evaluate → results → CSV),
+  FakeLlmClient: full flow vacancy → extract → upload → evaluate → edit requirements → evaluate the missing ratings → results → CSV),
   `ui_client_api_test.py` (ApiClient ↔ FastAPI app via `TestClient`).
 
