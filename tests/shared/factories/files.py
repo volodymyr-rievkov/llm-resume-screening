@@ -1,9 +1,13 @@
 """Byte factories for PDF and DOCX files used by extraction tests."""
 
 import zipfile
+from collections.abc import Sequence
 from io import BytesIO
+from typing import Final
 
 from docx import Document
+from docx.document import Document as DocxDocument
+from docx.oxml import parse_xml
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 
@@ -36,8 +40,14 @@ def pdf_bytes(text: str) -> bytes:
     return bytes(out)
 
 
-def docx_bytes(paragraphs: list[str], table_cells: list[str]) -> bytes:
-    """Build a DOCX with the given paragraphs and a one-row table holding the cells."""
+def _saved(document: DocxDocument) -> bytes:
+    buffer = BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def docx_bytes(paragraphs: list[str], table_cells: list[str], closing: Sequence[str] = ()) -> bytes:
+    """Build a DOCX: the paragraphs, a one-row table holding the cells, then the closing paragraphs."""
     document = Document()
     for paragraph in paragraphs:
         document.add_paragraph(paragraph)
@@ -45,9 +55,76 @@ def docx_bytes(paragraphs: list[str], table_cells: list[str]) -> bytes:
         row = document.add_table(rows=1, cols=len(table_cells)).rows[0]
         for cell, text in zip(row.cells, table_cells, strict=True):
             cell.text = text
-    buffer = BytesIO()
-    document.save(buffer)
-    return buffer.getvalue()
+    for paragraph in closing:
+        document.add_paragraph(paragraph)
+    return _saved(document)
+
+
+# the lines of `structured_docx_bytes`, in document order
+STRUCTURED_DOCX_LINES: Final = (
+    "opening paragraph",
+    "block content control",
+    "skills: inline content control",
+    "cell merged over columns",
+    "nested table cell",
+    "cell merged over rows",
+    "first row neighbour",
+    "second row neighbour",
+    "text box host",
+    "text box content",
+    "closing paragraph",
+)
+
+_WORD_NS: Final = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+_TEXT_BOX_NS: Final = (
+    'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+    'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" '
+    'xmlns:v="urn:schemas-microsoft-com:vml"'
+)
+
+
+def _block_control(text: str) -> str:
+    return f"<w:sdt {_WORD_NS}><w:sdtContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:sdtContent></w:sdt>"
+
+
+def _inline_control(text: str) -> str:
+    return f"<w:sdt {_WORD_NS}><w:sdtContent><w:r><w:t>{text}</w:t></w:r></w:sdtContent></w:sdt>"
+
+
+def _text_box_run(text: str) -> str:
+    """A run holding a text box the way Word stores it: the same text in Choice and Fallback."""
+    content = f"<w:txbxContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:txbxContent>"
+    return (
+        f"<w:r {_WORD_NS} {_TEXT_BOX_NS}><mc:AlternateContent>"
+        f'<mc:Choice Requires="wps"><w:drawing><wps:txbx>{content}</wps:txbx></w:drawing></mc:Choice>'
+        f"<mc:Fallback><w:pict><v:textbox>{content}</v:textbox></w:pict></mc:Fallback>"
+        "</mc:AlternateContent></w:r>"
+    )
+
+
+def structured_docx_bytes() -> bytes:
+    """Build a DOCX with content controls, a nested table, merged cells and a text box."""
+    opening, block, inline, columns, nested, rows, first, second, host, box, closing = STRUCTURED_DOCX_LINES
+    label, control = inline.split(" ", 1)
+    document = Document()
+    document.add_paragraph(opening)
+    anchor = document.add_paragraph(f"{label} ")
+    anchor._p.addprevious(parse_xml(_block_control(block)))
+    anchor._p.append(parse_xml(_inline_control(control)))
+
+    wide = document.add_table(rows=1, cols=3)
+    merged = wide.cell(0, 0).merge(wide.cell(0, 2))
+    merged.text = columns
+    merged.add_table(rows=1, cols=1).cell(0, 0).text = nested
+
+    tall = document.add_table(rows=2, cols=2)
+    tall.cell(0, 0).merge(tall.cell(1, 0)).text = rows
+    tall.cell(0, 1).text = first
+    tall.cell(1, 1).text = second
+
+    document.add_paragraph(host)._p.append(parse_xml(_text_box_run(box)))
+    document.add_paragraph(closing)
+    return _saved(document)
 
 
 def zip_bytes(entries: dict[str, bytes]) -> bytes:

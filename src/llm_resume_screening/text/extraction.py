@@ -9,6 +9,8 @@ from typing import Final
 
 import pypdf
 from docx import Document
+from docx.oxml.ns import qn
+from docx.oxml.text.paragraph import CT_P
 from pypdf import PageObject, PdfReader
 from pypdf.errors import LimitReachedError
 
@@ -27,6 +29,7 @@ _PDF_UNPACKING_LIMITS: Final = (
 _PDF_TOO_LARGE: Final = "The PDF file is too large when unpacked."
 _DOCX_TOO_LARGE: Final = "The DOCX file is too large when unpacked."
 _UTF16_BOMS: Final = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+_FALLBACK: Final = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
 
 
 class ExtractionError(Exception):
@@ -106,12 +109,18 @@ def _check_docx_unpacked_size(data: bytes, max_bytes: int) -> None:
             raise FileTooLargeError(_DOCX_TOO_LARGE)
 
 
+def _paragraph_text(paragraph: CT_P) -> str:
+    """Text of the runs that belong to this paragraph, not to one nested inside it."""
+    runs = paragraph.iter(qn("w:r"))
+    return "".join(run.text for run in runs if next(run.iterancestors(qn("w:p"))) is paragraph)
+
+
 def _read_docx(data: bytes, max_bytes: int) -> str:
     try:
         _check_docx_unpacked_size(data, max_bytes)
         document = Document(BytesIO(data))
-        parts = [paragraph.text for paragraph in document.paragraphs]
-        parts.extend(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+        paragraphs = document.element.body.iter(qn("w:p"))
+        parts = [_paragraph_text(p) for p in paragraphs if next(p.iterancestors(_FALLBACK), None) is None]
     except FileTooLargeError:
         raise
     except Exception as error:

@@ -1,6 +1,7 @@
 import codecs
 import dataclasses
 import zipfile
+from io import BytesIO
 
 import pypdf
 import pytest
@@ -15,12 +16,13 @@ from llm_resume_screening.text.extraction import (
     UnsupportedFormatError,
     extract_text,
 )
-from tests.shared.factories.files import zip_bytes
+from tests.shared.factories.files import docx_bytes, zip_bytes
 
 MAX_BYTES = 100
 CYRILLIC = "\u041f\u0440\u0438\u0432\u0456\u0442"
 EMPTY_ZIP = zip_bytes({})  # passes the unpacked-size check, so the patched `Document` is reached
 UNPACK_LIMIT = 1_000
+DOCX_MAX_BYTES = 1_000_000  # a real DOCX is far larger than MAX_BYTES
 PDF_TOO_LARGE = "The PDF file is too large when unpacked."
 DOCX_TOO_LARGE = "The DOCX file is too large when unpacked."
 UNDECODABLE = "The text file cannot be decoded."
@@ -136,13 +138,23 @@ def test_pdf_page_error_is_unreadable(mocker: MockerFixture) -> None:
         extract_text("a.pdf", b"data", MAX_BYTES)
 
 
-def test_docx_paragraphs_then_table_cells(mocker: MockerFixture) -> None:
-    cells = [mocker.Mock(text="c1"), mocker.Mock(text="c2")]
-    table = mocker.Mock()
-    table.rows = [mocker.Mock(cells=cells)]
-    document = mocker.Mock(paragraphs=[mocker.Mock(text="p1"), mocker.Mock(text="p2")], tables=[table])
-    mocker.patch.object(extraction, "Document", return_value=document)
-    assert extract_text("a.docx", EMPTY_ZIP, MAX_BYTES) == "p1\np2\nc1\nc2"
+def test_docx_paragraphs_then_table_cells() -> None:
+    data = docx_bytes(["p1", "p2"], ["c1", "c2"])
+    assert extract_text("a.docx", data, DOCX_MAX_BYTES) == "p1\np2\nc1\nc2"
+
+
+def test_docx_table_between_paragraphs_is_read_between_them() -> None:
+    data = docx_bytes(["before"], ["c1", "c2"], closing=["after"])
+    assert extract_text("a.docx", data, DOCX_MAX_BYTES) == "before\nc1\nc2\nafter"
+
+
+def test_docx_tab_and_line_break_are_kept() -> None:
+    data = docx_bytes(["a\tb\nc"], [])
+    assert extract_text("a.docx", data, DOCX_MAX_BYTES) == "a\tb\nc"
+
+
+def test_docx_empty_document_gives_empty_text() -> None:
+    assert extract_text("a.docx", docx_bytes([], []), DOCX_MAX_BYTES) == ""
 
 
 @pytest.mark.parametrize("error", [zipfile.BadZipFile("x"), KeyError("x"), ValueError("x")])
@@ -190,9 +202,11 @@ def test_docx_unpacking_over_the_limit_is_too_large(mocker: MockerFixture, entri
     document.assert_not_called()
 
 
-def test_docx_unpacking_to_exactly_the_limit_is_parsed(mocker: MockerFixture) -> None:
-    mocker.patch.object(extraction, "Document", return_value=mocker.Mock(paragraphs=[], tables=[]))
-    assert extract_text("a.docx", zip_bytes({"a": b"x" * UNPACK_LIMIT}), UNPACK_LIMIT) == ""
+def test_docx_unpacking_to_exactly_the_limit_is_parsed() -> None:
+    data = docx_bytes([], [])
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        limit = sum(info.file_size for info in archive.infolist())
+    assert extract_text("a.docx", data, limit) == ""
 
 
 def test_docx_that_is_not_a_zip_is_unreadable() -> None:

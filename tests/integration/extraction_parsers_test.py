@@ -9,7 +9,14 @@ from llm_resume_screening.text.extraction import (
     UnsupportedFormatError,
     extract_text,
 )
-from tests.shared.factories.files import compact_docx_bytes, docx_bytes, flate_pdf_bytes, pdf_bytes
+from tests.shared.factories.files import (
+    STRUCTURED_DOCX_LINES,
+    compact_docx_bytes,
+    docx_bytes,
+    flate_pdf_bytes,
+    pdf_bytes,
+    structured_docx_bytes,
+)
 
 MAX_BYTES = 1_000_000
 UNPACK_LIMIT = 10_000
@@ -28,6 +35,17 @@ def test_docx_paragraphs_then_table_cells_in_order() -> None:
         "cell a",
         "cell b",
     ]
+
+
+def test_docx_structures_are_read_once_in_document_order() -> None:
+    text = extract_text("cv.docx", structured_docx_bytes(), MAX_BYTES)
+    assert [line for line in text.split("\n") if line] == list(STRUCTURED_DOCX_LINES)
+
+
+@pytest.mark.parametrize("line", STRUCTURED_DOCX_LINES)
+def test_docx_structure_text_occurs_once(line: str) -> None:
+    text = extract_text("cv.docx", structured_docx_bytes(), MAX_BYTES)
+    assert text.count(line) == 1
 
 
 @pytest.mark.parametrize("filename", ["bad.pdf", "bad.docx"])
