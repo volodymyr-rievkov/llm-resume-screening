@@ -344,6 +344,18 @@ async def test_vacancy_extract_upload_and_session_management(api_settings: Setti
         assert _code(await http.get(expiring)) == (404, "session_not_found")
 
 
+async def test_vacancy_replacement_keeps_the_resumes(api_settings: Settings) -> None:
+    async with _serve(api_settings, FakeLlmClient([]), FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http)
+        uploaded = (await _post_resume(http, base, "a.txt", RESUME_A)).json()["resume"]
+
+        await http.put(f"{base}/vacancy", json={"text": VACANCY + " Ще.", "replace": True})
+
+        assert (await http.get(f"{base}/resumes")).json() == [uploaded]
+        again = await _post_resume(http, base, "a-again.txt", RESUME_A)
+        assert (again.status_code, again.json()["resume"]) == (200, uploaded)
+
+
 async def test_requirement_editing_rules_and_locking(api_settings: Settings) -> None:
     async with _serve(api_settings, FakeLlmClient([]), FakeLlmClient([])) as (http, _runner):
         base = await _new_session(http)
