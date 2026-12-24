@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 from pydantic import ValidationError
 
 from llm_resume_screening.config import LlmProfile, Settings
-from llm_resume_screening.domain.models import Category, RatingDraft, Requirement
+from llm_resume_screening.domain.models import Category, FrozenModel, RatingDraft, Requirement
 from llm_resume_screening.domain.rules import allowed_chars
-from llm_resume_screening.llm.client import LlmProviderClient, LlmProviderError, LlmRateLimitError, LlmRequest
+from llm_resume_screening.llm.client import LlmError, LlmProviderClient, LlmRateLimitError, LlmRequest
 from llm_resume_screening.llm.prompts import EvaluationProblem, build_evaluation_system, build_evaluation_user
 from llm_resume_screening.llm.retry import Sleep, call_with_retries
 from llm_resume_screening.llm.schemas import RatingItem, RatingsResponse, ratings_schema
@@ -27,12 +27,12 @@ QUOTE_PROBLEMS = {
 type Problems = tuple[EvaluationProblem, ...]
 
 
-class EvaluationFailedError(Exception):
-    """The evaluation failed; the message is shown to the recruiter."""
+class EvaluationOutcome(FrozenModel):
+    """Every usable rating, and why the others are missing."""
 
-
-class EvaluationRateLimitedError(EvaluationFailedError):
-    """The provider rate limit stopped the evaluation; lets the runner stop the batch."""
+    ratings: list[RatingDraft]
+    error: str | None
+    rate_limited: bool
 
 
 def send_order(requirements: Sequence[Requirement]) -> list[tuple[str, Requirement]]:
@@ -82,18 +82,19 @@ class _Context:
 
 
 @dataclass(slots=True)
-class _Outcome:
-    """Accepted items, the last item seen per id and the problems of the ids still pending."""
+class _Progress:
+    """Accepted items, the last usable item per id, pending ids' problems and the LLM error."""
 
     accepted: dict[str, RatingItem] = field(default_factory=dict)
     last_item: dict[str, RatingItem] = field(default_factory=dict)
     problems: dict[str, Problems] = field(default_factory=dict)
+    failure: LlmError | None = None
 
     def absorb(self, pending: list[tuple[str, Requirement]], items: dict[str, RatingItem], ctx: _Context) -> None:
         self.problems = {}
         for llm_id, _ in pending:
             item = items.get(llm_id)
-            if item is not None:
+            if item is not None and item.explanation:
                 self.last_item[llm_id] = item
             if found := _classify(item, ctx.resume_text, ctx.settings):
                 self.problems[llm_id] = found
@@ -128,37 +129,52 @@ def _draft(requirement: Requirement, item: RatingItem, *, confirmed: bool) -> Ra
     )
 
 
-async def _collect(ctx: _Context, ordered: list[tuple[str, Requirement]]) -> _Outcome:
-    outcome = _Outcome()
+async def _collect(ctx: _Context, ordered: list[tuple[str, Requirement]]) -> _Progress:
+    progress = _Progress()
     pending = ordered
     for _ in range(1 + ctx.profile.validation_retries):
         if not pending:
             break
-        if (items := await _request_ratings(ctx, pending, outcome.problems)) is not None:
-            outcome.absorb(pending, items, ctx)
-            pending = [entry for entry in pending if entry[0] in outcome.problems]
-    return outcome
+        try:
+            items = await _request_ratings(ctx, pending, progress.problems)
+        except LlmError as error:  # what was collected so far is still used
+            progress.failure = error
+            break
+        if items is not None:
+            progress.absorb(pending, items, ctx)
+            pending = [entry for entry in pending if entry[0] in progress.problems]
+    return progress
 
 
-def _fallback_draft(requirement: Requirement, item: RatingItem | None, ctx: _Context) -> RatingDraft:
-    """Accept the last item seen for an id that never passed; fatal when it has none or no explanation."""
-    if item is None or not item.explanation:
-        raise EvaluationFailedError(FAILED_MESSAGE)
+def _final_draft(llm_id: str, requirement: Requirement, progress: _Progress, ctx: _Context) -> RatingDraft | None:
+    """The accepted item, else the last usable one as is; None when the id has neither."""
+    if llm_id in progress.accepted:
+        return _draft(requirement, progress.accepted[llm_id], confirmed=True)
+    if (item := progress.last_item.get(llm_id)) is None:
+        return None
     problems = _classify(item, ctx.resume_text, ctx.settings)
     return _draft(requirement, item, confirmed=not QUOTE_PROBLEMS & set(problems))
 
 
-def _assemble(ordered: list[tuple[str, Requirement]], outcome: _Outcome, ctx: _Context) -> list[RatingDraft]:
-    return [
-        _draft(requirement, outcome.accepted[llm_id], confirmed=True)
-        if llm_id in outcome.accepted
-        else _fallback_draft(requirement, outcome.last_item.get(llm_id), ctx)
+def _error_message(failure: LlmError | None) -> str:
+    if failure is None:
+        return FAILED_MESSAGE
+    if isinstance(failure, LlmRateLimitError):
+        return str(failure)
+    return f"Provider error: {failure}"
+
+
+def _assemble(ordered: list[tuple[str, Requirement]], progress: _Progress, ctx: _Context) -> EvaluationOutcome:
+    drafts = [
+        draft
         for llm_id, requirement in ordered
+        if (draft := _final_draft(llm_id, requirement, progress, ctx)) is not None
     ]
-
-
-def _provider_failure(error: LlmProviderError) -> EvaluationFailedError:
-    return EvaluationFailedError(f"Provider error: {error}")
+    return EvaluationOutcome(
+        ratings=drafts,
+        error=None if len(drafts) == len(ordered) else _error_message(progress.failure),
+        rate_limited=isinstance(progress.failure, LlmRateLimitError),
+    )
 
 
 async def evaluate_resume(
@@ -167,13 +183,7 @@ async def evaluate_resume(
     resume_text: str,
     settings: Settings,
     sleep: Sleep = asyncio.sleep,
-) -> list[RatingDraft]:
+) -> EvaluationOutcome:
     ordered = send_order(requirements)
     ctx = _Context(client, resume_text, settings, settings.evaluation_llm, sleep)
-    try:
-        outcome = await _collect(ctx, ordered)
-    except LlmRateLimitError as error:
-        raise EvaluationRateLimitedError(str(error)) from error
-    except LlmProviderError as error:
-        raise _provider_failure(error) from error
-    return _assemble(ordered, outcome, ctx)
+    return _assemble(ordered, await _collect(ctx, ordered), ctx)

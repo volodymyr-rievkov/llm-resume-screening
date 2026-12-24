@@ -141,6 +141,25 @@ async def test_rate_limit_stops_the_batch_and_a_later_start_finishes_the_rest(
     ]
 
 
+async def test_rate_limit_on_the_retry_stores_the_usable_ratings_and_fails_the_resume(
+    repository: Repository, settings: Settings, sleep: Sleep
+) -> None:
+    session_id = await _session_with_resumes(repository, 2)
+    partial = ratings_json(("R1", 2, "Uses Python", PYTHON_QUOTE))
+    client = FakeLlmClient([partial, *[LlmRateLimitError(12.0)] * (1 + settings.evaluation_llm_max_retries)])
+
+    runner = _runner(repository, client, settings, sleep)
+    runner.start(session_id)
+    await asyncio.wait_for(runner.wait(session_id), timeout=WAIT_SECONDS)
+
+    first, second = await _resumes(repository, session_id)
+    assert (first.status, first.error, first.model) == (ResumeStatus.FAILED, RATE_LIMIT_MESSAGE, client.model)
+    assert second.status == ResumeStatus.PENDING
+    assert [(r.resume_id, r.explanation) for r in await repository.list_ratings(session_id)] == [
+        (first.id, "Uses Python")
+    ]
+
+
 async def test_resume_retried_while_the_last_worker_is_exiting_is_evaluated(
     repository: Repository, settings: Settings, sleep: Sleep, mocker: MockerFixture
 ) -> None:

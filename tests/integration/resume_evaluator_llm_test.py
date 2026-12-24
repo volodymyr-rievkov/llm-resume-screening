@@ -11,8 +11,7 @@ from llm_resume_screening.llm.prompts import build_evaluation_system
 from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.llm.schemas import ratings_schema
 from llm_resume_screening.services.resume_evaluator import (
-    EvaluationFailedError,
-    EvaluationRateLimitedError,
+    EvaluationOutcome,
     evaluate_resume,
 )
 from tests.shared.factories.domain import RequirementFactory
@@ -45,10 +44,19 @@ def _sent_payload(request: LlmRequest) -> list[dict[str, str]]:
     return payload
 
 
+async def _outcome(
+    client: FakeLlmClient, requirements: list[Requirement], settings: Settings, sleep: Sleep
+) -> EvaluationOutcome:
+    return await evaluate_resume(client, requirements, RESUME, settings, sleep)
+
+
 async def _evaluate(
     client: FakeLlmClient, requirements: list[Requirement], settings: Settings, sleep: Sleep
 ) -> list[RatingDraft]:
-    return await evaluate_resume(client, requirements, RESUME, settings, sleep)
+    """The ratings of an evaluation that must fully succeed."""
+    outcome = await _outcome(client, requirements, settings, sleep)
+    assert (outcome.error, outcome.rate_limited) == (None, False)
+    return outcome.ratings
 
 
 async def test_request_has_no_category_and_schema_keys_in_spec_order(settings: Settings, sleep: Sleep) -> None:
@@ -187,7 +195,7 @@ async def test_quote_tolerance_boundary(settings: Settings, sleep: Sleep, length
     resume = f"Початок {'ж' * length} кінець"
     client = FakeLlmClient([ratings_json(("R1", 2, "ok", "ж" * length)), ratings_json(("R1", 2, "ok", "Початок"))])
 
-    drafts = await evaluate_resume(client, _requirements((11, Category.CRITICAL, 1)), resume, settings, sleep)
+    drafts = (await evaluate_resume(client, _requirements((11, Category.CRITICAL, 1)), resume, settings, sleep)).ratings
 
     assert len(client.requests) == (2 if retried else 1)
     assert drafts[0].quote == ("Початок" if retried else "ж" * length)
@@ -203,15 +211,16 @@ async def test_quote_tolerance_boundary(settings: Settings, sleep: Sleep, length
         pytest.param(None, id="missing"),
     ],
 )
-async def test_unresolved_fatal_problem_fails_evaluation(
+async def test_unresolved_fatal_problem_leaves_that_requirement_unrated(
     settings: Settings, sleep: Sleep, bad: tuple[str, int, str, str | None] | None
 ) -> None:
     response = ratings_json(GOOD_1, *([bad] if bad else []))
     client = FakeLlmClient([response] * (1 + settings.evaluation_llm_validation_retries))
 
-    with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
-        await _evaluate(client, _two(), settings, sleep)
+    outcome = await _outcome(client, _two(), settings, sleep)
 
+    assert [d.requirement_id for d in outcome.ratings] == [11]
+    assert (outcome.error, outcome.rate_limited) == (FAILED_MESSAGE, False)
     assert len(client.requests) == 1 + settings.evaluation_llm_validation_retries
 
 
@@ -224,11 +233,12 @@ async def test_invalid_structure_consumes_an_attempt_and_keeps_the_request(setti
     assert client.requests[0] == client.requests[1] == client.requests[2]
 
 
-async def test_structurally_invalid_every_attempt_fails(settings: Settings, sleep: Sleep) -> None:
+async def test_structurally_invalid_every_attempt_gives_no_ratings(settings: Settings, sleep: Sleep) -> None:
     client = FakeLlmClient(["nope"] * (1 + settings.evaluation_llm_validation_retries))
 
-    with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
-        await _evaluate(client, _two(), settings, sleep)
+    outcome = await _outcome(client, _two(), settings, sleep)
+
+    assert outcome == EvaluationOutcome(ratings=[], error=FAILED_MESSAGE, rate_limited=False)
 
 
 async def test_duplicate_and_unknown_ids_are_ignored(settings: Settings, sleep: Sleep) -> None:
@@ -259,27 +269,26 @@ async def test_transient_error_then_valid_response_waits_retry_wait_once(
     assert len(drafts) == 1
 
 
-async def test_rate_limit_after_all_retries_fails_evaluation(
+async def test_rate_limit_after_all_retries_gives_a_rate_limited_outcome(
     settings: Settings, sleep: Sleep, sleeps: list[float]
 ) -> None:
     client = FakeLlmClient([LlmRateLimitError(2.0)] * 3)
 
-    with pytest.raises(EvaluationRateLimitedError) as raised:
-        await _evaluate(client, _two(), settings, sleep)
+    outcome = await _outcome(client, _two(), settings, sleep)
 
-    assert str(raised.value) == "Rate limit reached. Try again in 2 s."
+    message = "Rate limit reached. Try again in 2 s."
+    assert outcome == EvaluationOutcome(ratings=[], error=message, rate_limited=True)
     assert sleeps == [2.0, 2.0]
 
 
-async def test_provider_error_fails_evaluation_without_waiting(
+async def test_provider_error_gives_an_error_outcome_without_waiting(
     settings: Settings, sleep: Sleep, sleeps: list[float]
 ) -> None:
     client = FakeLlmClient([LlmProviderError("boom")])
 
-    with pytest.raises(EvaluationFailedError) as raised:
-        await _evaluate(client, _two(), settings, sleep)
+    outcome = await _outcome(client, _two(), settings, sleep)
 
-    assert str(raised.value) == "Provider error: boom"
+    assert outcome == EvaluationOutcome(ratings=[], error="Provider error: boom", rate_limited=False)
     assert sleeps == []
 
 

@@ -8,11 +8,7 @@ from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Requirement, Resume, ResumeStatus
 from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.llm.retry import Sleep
-from llm_resume_screening.services.resume_evaluator import (
-    EvaluationFailedError,
-    EvaluationRateLimitedError,
-    evaluate_resume,
-)
+from llm_resume_screening.services.resume_evaluator import EvaluationOutcome, evaluate_resume
 from llm_resume_screening.storage.repository import Repository
 
 UNEXPECTED_ERROR_MESSAGE = "Unexpected error during evaluation."
@@ -90,15 +86,30 @@ class EvaluationRunner:
 
     async def _process(self, resume: Resume, requirements: Sequence[Requirement], stop: asyncio.Event) -> None:
         try:
-            drafts = await evaluate_resume(self._client, requirements, resume.text, self._settings, self._sleep)
-            await self._repo.save_ratings(resume.id, drafts)
-            await self._repo.set_resume_status(resume.id, ResumeStatus.DONE, model=self._client.model)
-        except EvaluationFailedError as error:
-            if isinstance(error, EvaluationRateLimitedError):
-                stop.set()
-            await self._repo.set_resume_status(resume.id, ResumeStatus.FAILED, error=str(error))
+            outcome = await self._evaluate(resume, requirements, stop)
+            model = await self._save_ratings(resume.id, outcome)
+            if outcome.error is None:
+                await self._repo.set_resume_status(resume.id, ResumeStatus.DONE, model=model)
+                return
         except Exception:  # noqa: BLE001 - any failure of one resume must not stop the batch
             await self._repo.set_resume_status(resume.id, ResumeStatus.FAILED, error=UNEXPECTED_ERROR_MESSAGE)
         except asyncio.CancelledError:
             await self._repo.set_resume_status(resume.id, ResumeStatus.PENDING)
             raise
+        else:  # outside the handlers: a failure to record this status ends the task
+            await self._repo.set_resume_status(resume.id, ResumeStatus.FAILED, error=outcome.error, model=model)
+
+    async def _evaluate(
+        self, resume: Resume, requirements: Sequence[Requirement], stop: asyncio.Event
+    ) -> EvaluationOutcome:
+        outcome = await evaluate_resume(self._client, requirements, resume.text, self._settings, self._sleep)
+        if outcome.rate_limited:
+            stop.set()  # before the results are written, so no other worker claims during the writes
+        return outcome
+
+    async def _save_ratings(self, resume_id: int, outcome: EvaluationOutcome) -> str | None:
+        """Store the usable ratings; return the model to record, None when there are none."""
+        if not outcome.ratings:
+            return None
+        await self._repo.save_ratings(resume_id, outcome.ratings)
+        return self._client.model
