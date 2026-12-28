@@ -15,11 +15,18 @@ function CardTags({ candidate: { unconfirmed_count, shortened } }: { candidate: 
   );
 }
 
+interface CandidateCardProps {
+  candidate: Candidate;
+  className: string;
+  onOpen: (resumeId: number) => void;
+}
+
 /** An evaluated candidate; the rank is the server's and runs across the groups. */
-export function CandidateCard({ candidate, className }: { candidate: Candidate; className: string }) {
+export function CandidateCard({ candidate, className, onOpen }: CandidateCardProps) {
   return (
     <button
       type="button"
+      onClick={() => onOpen(candidate.resume_id)}
       className={`grid w-full grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-x-2 rounded-[14px] border px-3.5 py-3 text-left transition motion-safe:hover:-translate-y-0.5 hover:shadow-md ${className}`}
     >
       <span className="text-faint tabular-nums">{candidate.rank}</span>

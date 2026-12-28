@@ -14,6 +14,8 @@ afterEach(() => {
   server.resetHandlers();
   localStorage.clear();
   sessionStorage.clear();
+  // jsdom draws its animation frames with an interval: one left on a fake clock would stop them for the whole file.
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(100);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

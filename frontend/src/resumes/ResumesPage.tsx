@@ -7,6 +7,8 @@ import { Notice } from "@/components/Notice";
 import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { formatNumber, plural } from "@/lib/format";
+import { CandidatePanel } from "@/results/CandidatePanel";
+import { usePanel } from "@/results/usePanel";
 import { useLoaded } from "@/session/useLoaded";
 import { DropZone } from "./DropZone";
 import { EvaluationButtons } from "./EvaluationButtons";
@@ -43,10 +45,11 @@ interface ResumeListProps {
   sessionId: string;
   resumes: Resume[];
   upload: ReturnType<typeof useUpload>;
+  onOpen: (resumeId: number) => void;
 }
 
 /** The files of this browser first, then the resumes of the session. */
-function ResumeList({ sessionId, resumes, upload }: ResumeListProps) {
+function ResumeList({ sessionId, resumes, upload, onOpen }: ResumeListProps) {
   const { config } = useLoaded();
   const remove = useRemoveResume(sessionId);
   if (upload.files.length + resumes.length === 0) return null;
@@ -64,7 +67,13 @@ function ResumeList({ sessionId, resumes, upload }: ResumeListProps) {
           <LocalRow key={file.key} file={file} onShorten={(one) => upload.shorten([one])} onDismiss={upload.dismiss} />
         ))}
         {resumes.map((resume) => (
-          <ResumeRow key={resume.id} resume={resume} maxChars={config.max_text_chars} onRemove={remove} />
+          <ResumeRow
+            key={resume.id}
+            resume={resume}
+            maxChars={config.max_text_chars}
+            onRemove={remove}
+            onOpen={onOpen}
+          />
         ))}
       </ul>
     </section>
@@ -76,9 +85,13 @@ function Resumes({ sessionId }: { sessionId: string }) {
   const resumes = useResumes(sessionId);
   const upload = useUpload(sessionId);
   const tooLong = upload.files.filter((file) => file.state === "too_long");
+  const panel = usePanel((id) => resumes.data?.find((resume) => resume.id === id));
 
   const list = () => {
-    if (resumes.data) return <ResumeList sessionId={sessionId} resumes={resumes.data} upload={upload} />;
+    if (resumes.data) {
+      const open = (id: number) => panel.open(id, "text");
+      return <ResumeList sessionId={sessionId} resumes={resumes.data} upload={upload} onOpen={open} />;
+    }
     if (!resumes.error || resumes.isFetching) return <Spinner />;
     return (
       <div className="mt-4.5">
@@ -100,6 +113,9 @@ function Resumes({ sessionId }: { sessionId: string }) {
           {resumes.data && <EvaluationButtons sessionId={sessionId} resumes={resumes.data} />}
         </span>
       </div>
+      {panel.shown && (
+        <CandidatePanel key={panel.shown.resume.id} sessionId={sessionId} onClose={panel.close} {...panel.shown} />
+      )}
     </>
   );
 }

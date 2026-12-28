@@ -8,11 +8,33 @@ import { formatNumber } from "@/lib/format";
 import type { LocalFile } from "@/session/drafts";
 import type { TooLongFile } from "./useUpload";
 
-function Row({ name, faint, children }: { name: string; faint?: boolean; children: ReactNode }) {
+interface RowProps {
+  name: string;
+  faint?: boolean;
+  /** With it the name is a button that opens the resume. */
+  onOpen?: () => void;
+  children: ReactNode;
+}
+
+function Name({ name, onOpen }: Pick<RowProps, "name" | "onOpen">) {
+  if (!onOpen) return name;
+  return (
+    <button
+      type="button"
+      className="max-w-full truncate text-left align-bottom underline-offset-3 hover:text-accent-dark hover:underline"
+      title="Show the text sent to the model"
+      onClick={onOpen}
+    >
+      {name}
+    </button>
+  );
+}
+
+function Row({ name, faint, onOpen, children }: RowProps) {
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line py-2 pr-2.5 pl-4 first:border-t-0">
-      <span className={`min-w-40 flex-1 truncate ${faint ? "text-faint" : ""}`} title={name}>
-        {name}
+      <span className={`min-w-40 flex-1 truncate ${faint ? "text-faint" : ""}`} title={onOpen ? undefined : name}>
+        <Name name={name} onOpen={onOpen} />
       </span>
       <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">{children}</span>
     </li>
@@ -79,14 +101,15 @@ interface ResumeRowProps {
   resume: Resume;
   maxChars: number;
   onRemove: (resume: Resume) => void;
+  onOpen: (resumeId: number) => void;
 }
 
-export function ResumeRow({ resume, maxChars, onRemove }: ResumeRowProps) {
+export function ResumeRow({ resume, maxChars, onRemove, onOpen }: ResumeRowProps) {
   const { tone, label } = STATUS[resume.status];
   const processing = resume.status === "processing";
 
   return (
-    <Row name={resume.filename}>
+    <Row name={resume.filename} onOpen={() => onOpen(resume.id)}>
       {resume.shortened && <Tag tone="warn">Shortened to {formatNumber(maxChars)} characters</Tag>}
       <span title={resume.error ?? undefined}>
         <Tag tone={tone}>

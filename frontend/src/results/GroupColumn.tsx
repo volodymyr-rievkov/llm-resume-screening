@@ -32,9 +32,10 @@ interface GroupColumnProps {
   group: Group;
   candidates: Candidate[];
   emptyText: string;
+  onOpen: (resumeId: number) => void;
 }
 
-export function GroupColumn({ group, candidates, emptyText }: GroupColumnProps) {
+export function GroupColumn({ group, candidates, emptyText, onOpen }: GroupColumnProps) {
   const headingId = useId();
   const { title, explain, border, head } = GROUPS[group];
   return (
@@ -51,7 +52,12 @@ export function GroupColumn({ group, candidates, emptyText }: GroupColumnProps) 
       <div className="flex flex-col gap-2">
         {candidates.length === 0 && <EmptyList text={emptyText} />}
         {candidates.map((candidate) => (
-          <CandidateCard key={candidate.resume_id} candidate={candidate} className="border-transparent bg-bg" />
+          <CandidateCard
+            key={candidate.resume_id}
+            candidate={candidate}
+            className="border-transparent bg-bg"
+            onOpen={onOpen}
+          />
         ))}
       </div>
     </section>

@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import type { RatingView } from "@/api/types";
 import { CATEGORIES } from "@/requirements/board";
 import { buildRatingView } from "@/test/factories";
@@ -53,5 +54,24 @@ describe("RatingBars", () => {
 
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByText("Partly met")).not.toBeInTheDocument();
+  });
+
+  it("has a button per segment when large, which names its requirement", async () => {
+    const onSelect = vi.fn();
+    render(
+      <RatingBars ratings={[rated(1, 0), rated(2, 2)]} categories={CATEGORIES} size="large" onSelect={onSelect} />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Skill 1: Not found" }));
+
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(1);
+    expect(screen.getByRole("button", { name: "Skill 2: Met" })).toHaveAttribute("title", "Skill 2: Met");
+  });
+
+  it("explains the segments in a legend when large", () => {
+    render(<RatingBars ratings={[rated(1, 2)]} categories={CATEGORIES} size="large" onSelect={vi.fn()} />);
+
+    const legend = screen.getByRole("list", { name: "Legend" });
+    expect(legend).toHaveTextContent("MetPartly metNot found");
   });
 });
