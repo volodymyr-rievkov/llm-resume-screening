@@ -83,3 +83,50 @@ export function serveExtraction({ requirements = buildRequirements(), extract, .
   );
   return { ...served, requirements, state, calls };
 }
+
+export interface RequirementsBackend extends SessionBackend {
+  requirements?: Api.Requirements;
+}
+
+/**
+ * A session with requirements. A test sets `state.answer` to what the list becomes with the next changes and
+ * `state.failure` to refuse them; `calls` holds the method, the path inside the session and the body of every change.
+ */
+export function serveRequirements({ requirements = buildRequirements(), ...backend }: RequirementsBackend = {}) {
+  const session = backend.session ?? buildSession({ has_vacancy: true, requirement_count: requirements.items.length });
+  const served = serveSession({ ...backend, session });
+  const state: {
+    requirements: Api.Requirements;
+    session: Api.Session;
+    evaluation: Api.EvaluationStatus;
+    answer?: Api.Requirements;
+    failure?: () => Response | Promise<Response>;
+    reads: number;
+  } = { requirements, session, evaluation: served.evaluation, reads: 0 };
+  const calls: [string, unknown][] = [];
+  const base = `/api/sessions/${session.session_id}`;
+  const change = async (name: string, body: unknown) => {
+    calls.push([name, body]);
+    if (state.failure) return state.failure();
+    state.requirements = state.answer ?? state.requirements;
+    state.session = { ...state.session, requirement_count: state.requirements.items.length };
+    return HttpResponse.json(state.requirements);
+  };
+  server.use(
+    http.get(base, () => HttpResponse.json(state.session)),
+    http.get(`${base}/evaluation`, () => HttpResponse.json(state.evaluation)),
+    http.get(`${base}/requirements`, () => {
+      state.reads += 1;
+      return HttpResponse.json(state.requirements);
+    }),
+    http.post(`${base}/requirements`, async ({ request }) => change("POST requirements", await request.json())),
+    http.put(`${base}/requirements/order`, async ({ request }) =>
+      change("PUT requirements/order", await request.json()),
+    ),
+    http.patch(`${base}/requirements/:id`, async ({ request, params }) =>
+      change(`PATCH requirements/${params.id}`, await request.json()),
+    ),
+    http.delete(`${base}/requirements/:id`, ({ params }) => change(`DELETE requirements/${params.id}`, null)),
+  );
+  return { ...served, state, calls };
+}

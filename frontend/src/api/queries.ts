@@ -26,6 +26,7 @@ export const queryKeys = {
 
 export const mutationKeys = {
   extraction: (id: string) => ["extraction", id] as const,
+  requirements: (id: string) => ["requirements", id] as const,
 };
 
 const inSession = (id: string) => ({ params: { path: { session_id: id } } });

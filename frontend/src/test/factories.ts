@@ -6,7 +6,7 @@ function builder<T>(defaults: () => T) {
   return (overrides: Partial<T> = {}): T => ({ ...defaults(), ...overrides });
 }
 
-export const buildCategoryConfig = builder<Api.CategoryConfig>(() => ({ limit: 4, weight: 2 }));
+export const buildCategoryConfig = builder<Api.CategoryConfig>(() => ({ limit: 4, weight: 0.5 }));
 
 export const buildConfig = builder<Api.Config>(() => ({
   file_extensions: [".docx", ".pdf", ".txt"],
@@ -18,9 +18,9 @@ export const buildConfig = builder<Api.Config>(() => ({
   max_resumes_per_session: 20,
   session_ttl_seconds: 3_600,
   categories: {
-    critical: buildCategoryConfig({ weight: 3 }),
-    must_have: buildCategoryConfig({ weight: 2 }),
-    nice_to_have: buildCategoryConfig({ weight: 1 }),
+    critical: buildCategoryConfig({ weight: 0.6 }),
+    must_have: buildCategoryConfig({ weight: 0.3 }),
+    nice_to_have: buildCategoryConfig({ weight: 0.1 }),
   },
 }));
 

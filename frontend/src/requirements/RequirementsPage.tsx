@@ -1,4 +1,158 @@
-/** The step's page; a later session fills it, see specs/resume-screening-prototype/ui.md. */
+import { useState } from "react";
+import { useNavigate, useParams } from "react-router";
+import { useRequirements, useVacancy } from "@/api/queries";
+import type { Category, Requirement } from "@/api/types";
+import { NEUTRAL_BUTTON } from "@/components/button-styles";
+import { Notice } from "@/components/Notice";
+import { Spinner } from "@/components/Spinner";
+import { Button } from "@/components/ui/button";
+import { useVacancyDraft } from "@/session/drafts";
+import { useLoaded } from "@/session/useLoaded";
+import { CATEGORIES, categoryConfig, toBoard } from "./board";
+import { Column, columnTitle } from "./Column";
+import { RequirementCard } from "./RequirementCard";
+import { RequirementDialog } from "./RequirementDialog";
+import { useRequirementActions } from "./useRequirementActions";
+
+/** What the dialog is open for: a new requirement of a category, or an existing one. */
+type Editing = { category: Category } | { card: Requirement };
+
+function EditedVacancyNotice({ sessionId }: { sessionId: string }) {
+  const { session } = useLoaded();
+  const { draft } = useVacancyDraft();
+  const vacancy = useVacancy(sessionId, session.has_vacancy);
+  const navigate = useNavigate();
+  if (draft === null || vacancy.data === undefined || draft.text === vacancy.data.text) return null;
+  return (
+    <Notice
+      action={
+        <Button variant="outline" className={NEUTRAL_BUTTON} onClick={() => navigate(`/s/${sessionId}/vacancy`)}>
+          Open vacancy
+        </Button>
+      }
+    >
+      The vacancy text was edited after these requirements were extracted.
+    </Notice>
+  );
+}
+
+interface EditorProps {
+  editing: Editing;
+  items: Requirement[];
+  actions: ReturnType<typeof useRequirementActions>;
+  onClose: () => void;
+}
+
+function Editor({ editing, items, actions, onClose }: EditorProps) {
+  const { config } = useLoaded();
+  const shared = { maxLength: config.max_requirement_chars, onClose };
+  if ("card" in editing) {
+    return (
+      <RequirementDialog
+        {...shared}
+        title="Edit requirement"
+        description="The source will change to Manual. The original quote stays in the details."
+        submitLabel="Save"
+        initial={editing.card.text}
+        onSubmit={(text) => actions.edit(editing.card, text)}
+      />
+    );
+  }
+  return (
+    <RequirementDialog
+      {...shared}
+      title={`Add to ${columnTitle(editing.category)}`}
+      submitLabel="Add"
+      initial=""
+      onSubmit={(text) => actions.add(items, editing.category, text)}
+    />
+  );
+}
+
+function Board({ sessionId, items }: { sessionId: string; items: Requirement[] }) {
+  const { config } = useLoaded();
+  const actions = useRequirementActions(sessionId);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const board = toBoard(items);
+
+  const renderCard = (card: Requirement) => (
+    <RequirementCard
+      card={card}
+      actions={{
+        open: openId === card.id,
+        only: items.length === 1,
+        onToggle: () => setOpenId(openId === card.id ? null : card.id),
+        onEdit: () => setEditing({ card }),
+        onDelete: () => actions.remove(items, card),
+      }}
+    />
+  );
+
+  return (
+    <>
+      <EditedVacancyNotice sessionId={sessionId} />
+      {board.critical.length === 0 && (
+        <Notice>
+          Nothing is critical yet, so candidates will be ranked by score only. Drag a requirement to Critical if
+          candidates cannot do without it.
+        </Notice>
+      )}
+      <div className="grid grid-cols-1 items-start gap-[18px] md:grid-cols-3">
+        {CATEGORIES.map((category) => (
+          <Column
+            key={category}
+            category={category}
+            config={categoryConfig(config.categories, category)}
+            cards={board[category]}
+            renderCard={renderCard}
+            onAdd={() => setEditing({ category })}
+          />
+        ))}
+      </div>
+      {editing && <Editor editing={editing} items={items} actions={actions} onClose={() => setEditing(null)} />}
+    </>
+  );
+}
+
+function Requirements({ sessionId }: { sessionId: string }) {
+  const requirements = useRequirements(sessionId);
+  if (requirements.data) return <Board sessionId={sessionId} items={requirements.data.items} />;
+  if (!requirements.error || requirements.isFetching) return <Spinner />;
+  return (
+    <Notice
+      tone="bad"
+      action={
+        <Button variant="outline" className={NEUTRAL_BUTTON} onClick={() => requirements.refetch()}>
+          Try again
+        </Button>
+      }
+    >
+      {requirements.error.message}
+    </Notice>
+  );
+}
+
+/** The second step; see specs/resume-screening-prototype/ui.md section 11.6. */
 export function RequirementsPage() {
-  return <h1 className="text-[32px] leading-tight font-bold tracking-tight">Review the requirements</h1>;
+  const { sessionId } = useParams() as { sessionId: string };
+  const navigate = useNavigate();
+
+  return (
+    <>
+      <div className="mb-5.5">
+        <h1 className="text-[32px] leading-tight font-bold tracking-tight">Review the requirements</h1>
+        <p className="mt-1.5 max-w-[65ch] text-muted">
+          Drag cards between columns or across the line. Only cards above the line are evaluated; their order does not
+          change the score.
+        </p>
+      </div>
+      <Requirements sessionId={sessionId} />
+      <div className="mt-5 flex justify-end">
+        <Button className="h-11 rounded-xl px-6 text-[15px]" onClick={() => navigate(`/s/${sessionId}/resumes`)}>
+          To resumes
+        </Button>
+      </div>
+    </>
+  );
 }
