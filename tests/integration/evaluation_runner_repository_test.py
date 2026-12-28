@@ -7,6 +7,7 @@ from pytest_mock import MockerFixture
 
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, Resume, ResumeStatus
+from llm_resume_screening.domain.rules import CATEGORY_LIMITS
 from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateLimitError, LlmRequest
 from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
@@ -43,13 +44,33 @@ class _GrowingClient(FakeLlmClient):
 async def _session_with_resumes(repository: Repository, count: int) -> str:
     session = await repository.create_session()
     for _ in range(2):
-        await repository.add_requirement(
-            session.id, NewRequirementFactory.build(category=Category.CRITICAL, included=True)
-        )
-    await repository.add_requirement(session.id, NewRequirementFactory.build(included=False))
+        await repository.add_requirement(session.id, NewRequirementFactory.build(category=Category.CRITICAL))
     for _ in range(count):
         await repository.add_resume(session.id, NewResumeFactory.build(text=RESUME))
     return session.id
+
+
+async def test_only_the_requirements_within_the_category_limit_are_requested(
+    repository: Repository, settings: Settings, sleep: Sleep
+) -> None:
+    session = await repository.create_session()
+    limit = CATEGORY_LIMITS[Category.CRITICAL]
+    requirements = [
+        await repository.add_requirement(session.id, NewRequirementFactory.build(category=Category.CRITICAL))
+        for _ in range(limit + 1)
+    ]
+    await repository.add_resume(session.id, NewResumeFactory.build(text=RESUME))
+    ids = [f"R{number}" for number in range(1, limit + 1)]
+    client = FakeLlmClient([ratings_json(*((i, 0, "No evidence", None) for i in ids))])
+    runner = _runner(repository, client, settings, sleep)
+
+    runner.start(session.id)
+    await asyncio.wait_for(runner.wait(session.id), timeout=WAIT_SECONDS)
+
+    (request,) = client.requests
+    assert schema_ids(request.schema, "ratings") == ids
+    assert {r.requirement_id for r in await repository.list_ratings(session.id)} == {r.id for r in requirements[:limit]}
+    assert [r.status for r in await _resumes(repository, session.id)] == [ResumeStatus.DONE]
 
 
 def _runner(
@@ -235,9 +256,7 @@ async def test_a_new_start_requests_only_the_missing_rating_of_a_failed_resume(
 ) -> None:
     session = await repository.create_session()
     rated, missing = [
-        await repository.add_requirement(
-            session.id, NewRequirementFactory.build(category=Category.CRITICAL, text=text, included=True)
-        )
+        await repository.add_requirement(session.id, NewRequirementFactory.build(category=Category.CRITICAL, text=text))
         for text in ("Python experience", "Team leadership")
     ]
     resume = await repository.add_resume(
@@ -305,7 +324,9 @@ async def test_a_cancel_during_the_done_write_keeps_the_model_with_the_ratings(
     await asyncio.wait_for(runner.cancel(session_id), timeout=WAIT_SECONDS)
 
     requirement, *_ = await repository.list_requirements(session_id)
-    await repository.update_requirement(requirement.model_copy(update={"category": Category.MUST_HAVE}))
+    _, second = await repository.list_requirements(session_id)
+    order = [(Category.MUST_HAVE, requirement.id), (second.category, second.id)]
+    await repository.reorder_requirements(session_id, order)
 
     (resume,) = await _resumes(repository, session_id)
     assert (resume.status, resume.model) == (ResumeStatus.DONE, client.model)

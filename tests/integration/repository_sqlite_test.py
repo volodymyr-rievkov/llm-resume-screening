@@ -11,7 +11,16 @@ import aiosqlite
 import pytest
 from pytest_mock import MockerFixture
 
-from llm_resume_screening.domain.models import Category, Rating, RatingDraft, Requirement, Resume, ResumeStatus
+from llm_resume_screening.domain.models import (
+    Category,
+    Rating,
+    RatingDraft,
+    Requirement,
+    RequirementSource,
+    Resume,
+    ResumeStatus,
+)
+from llm_resume_screening.domain.rules import CATEGORY_LIMITS
 from llm_resume_screening.storage.database import connect
 from llm_resume_screening.storage.repository import Repository, ResultsInputs
 from tests.integration.conftest import Clock
@@ -148,7 +157,8 @@ async def test_add_requirement_round_trips_fields(repository: Repository, quote_
 
     assert added.position == 1
     assert added.session_id == session.id
-    assert added.model_dump(exclude={"id", "session_id", "position"}) == item.model_dump()
+    assert added.included is True
+    assert added.model_dump(exclude={"id", "session_id", "position", "included"}) == item.model_dump()
     assert await repository.get_requirement(session.id, added.id) == added
 
 
@@ -216,17 +226,17 @@ async def test_list_requirements_is_ordered_by_position(repository: Repository) 
     assert await repository.list_requirements(session.id) == added
 
 
-async def test_update_requirement_persists_changes(repository: Repository) -> None:
+async def test_update_requirement_text_stores_a_manual_text_and_keeps_the_quote(repository: Repository) -> None:
     session = await repository.create_session()
     added = await repository.add_requirement(
-        session.id, NewRequirementFactory.build(category=Category.MUST_HAVE, included=True)
+        session.id,
+        NewRequirementFactory.build(source=RequirementSource.LLM, quote="q", quote_confirmed=True),
     )
-    changed = added.model_copy(update={"category": Category.CRITICAL, "text": "Changed", "included": False})
 
-    result = await repository.update_requirement(changed)
+    await repository.update_requirement_text(session.id, added.id, "Changed")
 
-    assert result == changed
-    assert await repository.get_requirement(session.id, added.id) == changed
+    changed = added.model_copy(update={"text": "Changed", "source": RequirementSource.MANUAL})
+    assert await repository.list_requirements(session.id) == [changed]
 
 
 async def test_delete_requirement_removes_only_that_one(repository: Repository) -> None:
@@ -634,49 +644,48 @@ async def _resume_state(repository: Repository, session_id: str, resume_id: int)
 
 
 async def _done_resume(repository: Repository) -> tuple[str, Resume, list[Requirement]]:
-    """A DONE resume rated on both included requirements of its session."""
+    """A DONE resume rated on both requirements of its session."""
     session_id, (resume,) = await _session_with_resumes(repository, 1)
-    item = NewRequirementFactory.build(category=Category.MUST_HAVE, included=True)
+    item = NewRequirementFactory.build(category=Category.MUST_HAVE)
     requirements = [await repository.add_requirement(session_id, item) for _ in range(2)]
     await repository.save_ratings(resume.id, _drafts(requirements, 2), "m")
     await repository.set_resume_status(resume.id, ResumeStatus.DONE)
     return session_id, resume, requirements
 
 
-async def _update(repository: Repository, requirement: Requirement, **changes: object) -> None:
-    await repository.update_requirement(requirement.model_copy(update=changes))
+def _order(*requirements: Requirement) -> list[tuple[Category, int]]:
+    return [(r.category, r.id) for r in requirements]
 
 
-async def _add_included(repository: Repository, session_id: str, _requirements: list[Requirement]) -> None:
-    await repository.add_requirement(session_id, NewRequirementFactory.build(included=True))
+async def _fill(repository: Repository, session_id: str, category: Category, count: int) -> list[Requirement]:
+    item = NewRequirementFactory.build(category=category)
+    return [await repository.add_requirement(session_id, item) for _ in range(count)]
 
 
-async def _add_excluded(repository: Repository, session_id: str, _requirements: list[Requirement]) -> None:
-    await repository.add_requirement(session_id, NewRequirementFactory.build(included=False))
+async def _included(repository: Repository, session_id: str) -> dict[int, bool]:
+    return {r.id: r.included for r in await repository.list_requirements(session_id)}
 
 
-async def _exclude_one(repository: Repository, _session_id: str, requirements: list[Requirement]) -> None:
-    await _update(repository, requirements[0], included=False)
+async def _full_critical(repository: Repository) -> tuple[str, Resume, list[Requirement]]:
+    """A DONE resume rated on a full critical category; one more requirement lies below the limit, unrated."""
+    session_id, (resume,) = await _session_with_resumes(repository, 1)
+    requirements = await _fill(repository, session_id, Category.CRITICAL, CATEGORY_LIMITS[Category.CRITICAL] + 1)
+    await repository.save_ratings(resume.id, _drafts(requirements[:-1], 2), "m")
+    await repository.set_resume_status(resume.id, ResumeStatus.DONE)
+    return session_id, resume, requirements
 
 
-async def _exclude_all(repository: Repository, _session_id: str, requirements: list[Requirement]) -> None:
-    for requirement in requirements:
-        await _update(repository, requirement, included=False)
+async def _add_within_limit(repository: Repository, session_id: str, _requirements: list[Requirement]) -> None:
+    await repository.add_requirement(session_id, NewRequirementFactory.build(category=Category.MUST_HAVE))
 
 
-async def _exclude_all_and_include_again(
-    repository: Repository, session_id: str, requirements: list[Requirement]
-) -> None:
-    await _exclude_all(repository, session_id, requirements)
-    await _update(repository, requirements[0], included=True)
+async def _change_category(repository: Repository, session_id: str, requirements: list[Requirement]) -> None:
+    moved = requirements[0].model_copy(update={"category": Category.CRITICAL})
+    await repository.reorder_requirements(session_id, _order(moved, *requirements[1:]))
 
 
-async def _change_category(repository: Repository, _session_id: str, requirements: list[Requirement]) -> None:
-    await _update(repository, requirements[0], category=Category.CRITICAL)
-
-
-async def _change_text(repository: Repository, _session_id: str, requirements: list[Requirement]) -> None:
-    await _update(repository, requirements[0], text=requirements[0].text + " changed")
+async def _change_text(repository: Repository, session_id: str, requirements: list[Requirement]) -> None:
+    await repository.update_requirement_text(session_id, requirements[0].id, requirements[0].text + " changed")
 
 
 async def _delete_one(repository: Repository, session_id: str, requirements: list[Requirement]) -> None:
@@ -691,11 +700,7 @@ async def _delete_all(repository: Repository, session_id: str, requirements: lis
 @pytest.mark.parametrize(
     ("edit", "status"),
     [
-        (_add_included, ResumeStatus.PENDING),
-        (_add_excluded, ResumeStatus.DONE),
-        (_exclude_one, ResumeStatus.DONE),
-        (_exclude_all, ResumeStatus.PENDING),
-        (_exclude_all_and_include_again, ResumeStatus.DONE),
+        (_add_within_limit, ResumeStatus.PENDING),
         (_change_category, ResumeStatus.DONE),
         (_change_text, ResumeStatus.PENDING),
         (_delete_one, ResumeStatus.DONE),
@@ -714,6 +719,164 @@ async def test_requirement_edit_refreshes_the_status_of_a_rated_resume(
     assert await _resume_state(repository, session_id, resume.id) == (status, None, "m")
 
 
+async def test_adding_past_the_limit_keeps_a_rated_resume_done(repository: Repository) -> None:
+    session_id, resume, _ = await _full_critical(repository)
+
+    added = await repository.add_requirement(session_id, NewRequirementFactory.build(category=Category.CRITICAL))
+
+    assert added.included is False
+    assert await _resume_state(repository, session_id, resume.id) == (ResumeStatus.DONE, None, "m")
+
+
+@pytest.mark.parametrize(("rate_extra", "status"), [(False, ResumeStatus.PENDING), (True, ResumeStatus.DONE)])
+async def test_promotion_makes_a_resume_pending_only_for_an_unrated_requirement(
+    repository: Repository, rate_extra: bool, status: ResumeStatus
+) -> None:
+    session_id, resume, requirements = await _full_critical(repository)
+    if rate_extra:
+        await repository.save_ratings(resume.id, _drafts(requirements[-1:], 2), "m")
+
+    await repository.reorder_requirements(session_id, _order(requirements[-1], *requirements[:-1]))
+
+    assert await _resume_state(repository, session_id, resume.id) == (status, None, "m")
+
+
+@pytest.mark.parametrize(("category", "limit"), list(CATEGORY_LIMITS.items()))
+async def test_only_requirements_up_to_the_category_limit_are_included(
+    repository: Repository, category: Category, limit: int
+) -> None:
+    session = await repository.create_session()
+
+    added = await _fill(repository, session.id, category, limit)
+    assert [r.included for r in added] == [True] * limit
+    over = await _fill(repository, session.id, category, 1)
+
+    assert [r.included for r in over] == [False]
+    assert [r.included for r in await repository.list_requirements(session.id)] == [True] * limit + [False]
+
+
+@pytest.mark.parametrize(("category", "limit"), list(CATEGORY_LIMITS.items()))
+async def test_replaced_requirements_past_the_limit_are_not_included(
+    repository: Repository, category: Category, limit: int
+) -> None:
+    session = await repository.create_session()
+    items = NewRequirementFactory.batch(limit + 1, category=category)
+
+    stored = await repository.replace_requirements(session.id, items)
+
+    assert [r.included for r in stored] == [True] * limit + [False]
+    assert await repository.list_requirements(session.id) == stored
+
+
+async def test_deleting_an_included_requirement_promotes_the_next_one(repository: Repository) -> None:
+    session_id, _, requirements = await _full_critical(repository)
+
+    await repository.delete_requirement(session_id, requirements[0].id)
+
+    assert await _included(repository, session_id) == {r.id: True for r in requirements[1:]}
+
+
+async def test_moving_into_a_full_category_pushes_the_last_out_and_moving_out_promotes(
+    repository: Repository,
+) -> None:
+    session_id, _, critical = await _full_critical(repository)
+    (other,) = await _fill(repository, session_id, Category.NICE_TO_HAVE, 1)
+    moved_in = other.model_copy(update={"category": Category.CRITICAL})
+    *included, last, below = critical
+
+    await repository.reorder_requirements(session_id, _order(moved_in, *included, last, below))
+    flags = await _included(repository, session_id)
+    assert (flags[other.id], flags[last.id], flags[below.id]) == (True, False, False)
+
+    await repository.reorder_requirements(session_id, _order(*included, last, below, other))
+    flags = await _included(repository, session_id)
+    assert (flags[other.id], flags[last.id], flags[below.id]) == (True, True, False)
+
+
+async def test_reorder_writes_order_categories_and_positions_that_survive_a_reload(
+    tmp_path: Path, clock: Clock
+) -> None:
+    path = tmp_path / "app.db"
+    conn = await connect(path)
+    repository = Repository(conn, clock)
+    session = await repository.create_session()
+    item = NewRequirementFactory.build(
+        category=Category.MUST_HAVE, source=RequirementSource.LLM, quote="q", quote_confirmed=True
+    )
+    first, second, third = [await repository.add_requirement(session.id, item) for _ in range(3)]
+    moved = third.model_copy(update={"category": Category.CRITICAL})
+    await repository.reorder_requirements(session.id, _order(moved, second, first))
+    await conn.close()
+
+    conn = await connect(path)
+    try:
+        stored = await Repository(conn, clock).list_requirements(session.id)
+    finally:
+        await conn.close()
+
+    assert [(r.id, r.position, r.category) for r in stored] == [
+        (third.id, 1, Category.CRITICAL),
+        (second.id, 2, Category.MUST_HAVE),
+        (first.id, 3, Category.MUST_HAVE),
+    ]
+    assert {(r.source, r.quote, r.quote_confirmed, r.text) for r in stored} == {
+        (RequirementSource.LLM, "q", True, item.text)
+    }
+
+
+async def test_reorder_leaves_other_sessions_untouched(repository: Repository) -> None:
+    session_id, _, requirements = await _done_resume(repository)
+    other_id, other_resume, other_requirements = await _full_critical(repository)
+    before = await repository.list_requirements(other_id)
+    foreign = other_requirements[0].model_copy(update={"category": Category.NICE_TO_HAVE})
+
+    await repository.reorder_requirements(session_id, _order(foreign, *reversed(requirements)))
+
+    assert await repository.list_requirements(other_id) == before
+    assert await _resume_state(repository, other_id, other_resume.id) == (ResumeStatus.DONE, None, "m")
+
+
+@pytest.mark.parametrize("status", [ResumeStatus.PENDING, ResumeStatus.FAILED])
+async def test_resume_is_done_when_the_only_unrated_requirement_drops_below_the_limit(
+    repository: Repository, status: ResumeStatus
+) -> None:
+    session_id, resume, requirements = await _full_critical(repository)
+    promoted = _order(requirements[-1], *requirements[:-1])
+    await repository.reorder_requirements(session_id, promoted)
+    error = "x" if status is ResumeStatus.FAILED else None
+    await repository.set_resume_status(resume.id, status, error=error)
+
+    await repository.reorder_requirements(session_id, promoted)  # unchanged: still incomplete
+    assert await _resume_state(repository, session_id, resume.id) == (status, error, "m")
+
+    await repository.reorder_requirements(session_id, _order(*requirements))
+    assert await _resume_state(repository, session_id, resume.id) == (ResumeStatus.DONE, None, "m")
+
+
+async def test_unrated_requirements_need_a_done_resume_without_their_rating(repository: Repository) -> None:
+    session_id, resume, requirements = await _done_resume(repository)
+    await repository.add_resume(session_id, NewResumeFactory.build())  # PENDING and unrated: ignored
+    assert await repository.list_unrated_requirement_ids(session_id) == set()
+
+    (missing,) = await _fill(repository, session_id, Category.NICE_TO_HAVE, 1)
+    assert await repository.list_unrated_requirement_ids(session_id) == set()  # no DONE resume left
+
+    await repository.set_resume_status(resume.id, ResumeStatus.DONE)
+    assert await repository.list_unrated_requirement_ids(session_id) == {missing.id}
+    assert requirements[0].id not in await repository.list_unrated_requirement_ids(session_id)
+
+
+async def test_unrated_requirements_are_empty_without_done_resumes_and_scoped_to_the_session(
+    repository: Repository,
+) -> None:
+    session = await repository.create_session()
+    await _fill(repository, session.id, Category.CRITICAL, 2)
+    other_id, _, _ = await _full_critical(repository)
+
+    assert await repository.list_unrated_requirement_ids(session.id) == set()
+    assert len(await repository.list_unrated_requirement_ids(other_id)) == 1
+
+
 async def test_changed_text_deletes_only_the_ratings_of_that_requirement(repository: Repository) -> None:
     session_id, resume, requirements = await _done_resume(repository)
 
@@ -726,24 +889,10 @@ async def test_update_through_another_session_keeps_the_ratings(repository: Repo
     session_id, resume, requirements = await _done_resume(repository)
     other = await repository.create_session()
 
-    await _update(repository, requirements[0], session_id=other.id, text="Changed")
+    await repository.update_requirement_text(other.id, requirements[0].id, "Changed")
 
     assert await repository.list_rated_requirement_ids(resume.id) == {r.id for r in requirements}
     assert await repository.get_requirement(session_id, requirements[0].id) == requirements[0]
-
-
-@pytest.mark.parametrize("status", [ResumeStatus.PENDING, ResumeStatus.FAILED])
-async def test_resume_that_becomes_complete_is_done_without_error(repository: Repository, status: ResumeStatus) -> None:
-    session_id, resume, requirements = await _done_resume(repository)
-    missing = await repository.add_requirement(session_id, NewRequirementFactory.build(included=True))
-    error = "x" if status is ResumeStatus.FAILED else None
-    await repository.set_resume_status(resume.id, status, error=error)
-
-    await _change_category(repository, session_id, requirements)  # unrelated: still incomplete
-    assert await _resume_state(repository, session_id, resume.id) == (status, error, "m")
-
-    await _update(repository, missing, included=False)
-    assert await _resume_state(repository, session_id, resume.id) == (ResumeStatus.DONE, None, "m")
 
 
 async def test_refresh_never_touches_processing_resumes_or_other_sessions(repository: Repository) -> None:
@@ -754,9 +903,9 @@ async def test_refresh_never_touches_processing_resumes_or_other_sessions(reposi
     other_id, other_resume, _ = await _done_resume(repository)
     await repository.set_resume_status(other_resume.id, ResumeStatus.FAILED, error="x")
 
-    await _add_excluded(repository, session_id, requirements)  # `resume` is complete here
+    await repository.reorder_requirements(session_id, _order(*reversed(requirements)))  # `resume` is complete here
     assert await _resume_state(repository, session_id, resume.id) == (ResumeStatus.PROCESSING, None, "m")
-    await _add_included(repository, session_id, requirements)
+    await _add_within_limit(repository, session_id, requirements)
 
     assert await _resume_state(repository, session_id, resume.id) == (ResumeStatus.PROCESSING, None, "m")
     assert await _resume_state(repository, session_id, incomplete.id) == (ResumeStatus.PROCESSING, None, None)

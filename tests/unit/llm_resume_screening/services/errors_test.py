@@ -15,7 +15,8 @@ WIRE_CODES = [
     "requirements_exist",
     "no_included_requirements",
     "resume_processing",
-    "category_full",
+    "requirements_changed",
+    "last_requirement",
     "resume_limit_reached",
     "file_too_large",
     "unsupported_format",
@@ -35,6 +36,8 @@ FIXED_MESSAGES = {
     "requirements_exist": "The session already has requirements; confirm re-extraction to replace them.",
     "no_included_requirements": "Include at least one requirement before evaluating.",
     "resume_processing": "The resume is being evaluated.",
+    "requirements_changed": "The requirements were changed elsewhere. Reload the page.",
+    "last_requirement": "At least one requirement is needed.",
 }
 
 
@@ -59,7 +62,7 @@ def test_app_error_takes_the_default_message(code):
     )
 
 
-@pytest.mark.parametrize("code", [ErrorCode.NO_VACANCY, ErrorCode.CATEGORY_FULL])
+@pytest.mark.parametrize("code", [ErrorCode.NO_VACANCY, ErrorCode.TEXT_TOO_LONG])
 def test_explicit_message_and_headers_are_kept(code):
     headers = {"Retry-After": "7"}
 

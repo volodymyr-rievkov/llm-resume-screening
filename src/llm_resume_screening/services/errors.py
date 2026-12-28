@@ -14,7 +14,8 @@ class ErrorCode(StrEnum):
     REQUIREMENTS_EXIST = "requirements_exist"
     NO_INCLUDED_REQUIREMENTS = "no_included_requirements"
     RESUME_PROCESSING = "resume_processing"
-    CATEGORY_FULL = "category_full"
+    REQUIREMENTS_CHANGED = "requirements_changed"
+    LAST_REQUIREMENT = "last_requirement"
     RESUME_LIMIT_REACHED = "resume_limit_reached"
     FILE_TOO_LARGE = "file_too_large"
     UNSUPPORTED_FORMAT = "unsupported_format"
@@ -35,6 +36,8 @@ DEFAULT_MESSAGES: Final[Mapping[ErrorCode, str]] = {
     ErrorCode.REQUIREMENTS_EXIST: "The session already has requirements; confirm re-extraction to replace them.",
     ErrorCode.NO_INCLUDED_REQUIREMENTS: "Include at least one requirement before evaluating.",
     ErrorCode.RESUME_PROCESSING: "The resume is being evaluated.",
+    ErrorCode.REQUIREMENTS_CHANGED: "The requirements were changed elsewhere. Reload the page.",
+    ErrorCode.LAST_REQUIREMENT: "At least one requirement is needed.",
 }
 
 

@@ -1,11 +1,10 @@
 """Requirements service; see specs/resume-screening-prototype/SPEC.md section 8.2."""
 
 import asyncio
-from collections import Counter
 
 from llm_resume_screening.config import Settings
-from llm_resume_screening.domain.models import Category, Requirement, RequirementSource, Session
-from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
+from llm_resume_screening.domain.models import Category, FrozenModel, RequirementSource, Session
+from llm_resume_screening.domain.rules import allowed_chars
 from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.services.errors import AppError, ErrorCode
@@ -22,12 +21,12 @@ def _clean_requirement_text(text: str, settings: Settings) -> str:
     return stripped
 
 
-def _ensure_room(requirements: list[Requirement], category: Category) -> None:
-    included = sum(1 for r in requirements if r.included and r.category is category)
-    if included >= CATEGORY_LIMITS[category]:
-        raise AppError(
-            ErrorCode.CATEGORY_FULL, f"Category {category.value} already has {CATEGORY_LIMITS[category]} items."
-        )
+class RequirementsOrder(FrozenModel):
+    """Requirement ids of each category, in order."""
+
+    critical: list[int]
+    must_have: list[int]
+    nice_to_have: list[int]
 
 
 async def run_extraction(  # noqa: PLR0913 - signature fixed by SPEC 8.2
@@ -39,28 +38,24 @@ async def run_extraction(  # noqa: PLR0913 - signature fixed by SPEC 8.2
     *,
     replace: bool = False,
     sleep: Sleep = asyncio.sleep,
-) -> list[Requirement]:
+) -> None:
     if session.vacancy_text is None:
         raise AppError(ErrorCode.NO_VACANCY)
     if not replace and await repo.list_requirements(session.id):
         raise AppError(ErrorCode.REQUIREMENTS_EXIST)
     extracted = await extract_requirements(client, session.vacancy_text, settings, sleep)
-    seen: Counter[Category] = Counter()
-    items = []
-    for item in extracted:
-        seen[item.category] += 1
-        items.append(
-            NewRequirement(
-                category=item.category,
-                text=item.text,
-                quote=item.quote,
-                quote_confirmed=item.quote_confirmed,
-                source=RequirementSource.LLM,
-                included=seen[item.category] <= CATEGORY_LIMITS[item.category],
-            )
+    items = [
+        NewRequirement(
+            category=item.category,
+            text=item.text,
+            quote=item.quote,
+            quote_confirmed=item.quote_confirmed,
+            source=RequirementSource.LLM,
         )
+        for item in extracted
+    ]
     await runner.cancel(session.id)
-    return await repo.replace_requirements(session.id, items)
+    await repo.replace_requirements(session.id, items)
 
 
 async def add_requirement(  # noqa: PLR0913, PLR0917 - signature fixed by SPEC 8.2
@@ -70,55 +65,59 @@ async def add_requirement(  # noqa: PLR0913, PLR0917 - signature fixed by SPEC 8
     category: Category,
     text: str,
     settings: Settings,
-) -> Requirement:
-    stripped = _clean_requirement_text(text, settings)
-    _ensure_room(await repo.list_requirements(session.id), category)
+) -> None:
     item = NewRequirement(
         category=category,
-        text=stripped,
+        text=_clean_requirement_text(text, settings),
         quote=None,
         quote_confirmed=None,
         source=RequirementSource.MANUAL,
-        included=True,
     )
     await runner.cancel(session.id)  # workers hold a snapshot of the requirements
-    return await repo.add_requirement(session.id, item)
+    await repo.add_requirement(session.id, item)
 
 
-async def update_requirement(  # noqa: PLR0913 - signature fixed by SPEC 8.2
+async def update_requirement(  # noqa: PLR0913, PLR0917 - signature fixed by SPEC 8.2
     repo: Repository,
     runner: EvaluationRunner,
     session: Session,
     requirement_id: int,
-    *,
-    text: str | None,
-    category: Category | None,
-    included: bool | None,
+    text: str,
     settings: Settings,
-) -> Requirement:
+) -> None:
     current = await repo.get_requirement(session.id, requirement_id)
     if current is None:
         raise AppError(ErrorCode.REQUIREMENT_NOT_FOUND)
-    updated = current.model_copy(
-        update={
-            "text": current.text
-            if text is None or text.strip() == current.text
-            else _clean_requirement_text(text, settings),
-            "category": current.category if category is None else category,
-            "included": current.included if included is None else included,
-        }
-    )
-    if updated == current:
-        return current
-    if updated.included:
-        others = [r for r in await repo.list_requirements(session.id) if r.id != current.id]
-        _ensure_room(others, updated.category)
+    if text.strip() == current.text:
+        return
+    cleaned = _clean_requirement_text(text, settings)
     await runner.cancel(session.id)
-    return await repo.update_requirement(updated)
+    await repo.update_requirement_text(session.id, requirement_id, cleaned)
+
+
+async def reorder_requirements(
+    repo: Repository, runner: EvaluationRunner, session: Session, order: RequirementsOrder
+) -> None:
+    requirements = await repo.list_requirements(session.id)
+    lists = {
+        Category.CRITICAL: order.critical,
+        Category.MUST_HAVE: order.must_have,
+        Category.NICE_TO_HAVE: order.nice_to_have,
+    }
+    new = [(category, requirement_id) for category, ids in lists.items() for requirement_id in ids]
+    if sorted(requirement_id for _, requirement_id in new) != sorted(r.id for r in requirements):
+        raise AppError(ErrorCode.REQUIREMENTS_CHANGED)
+    if all(ids == [r.id for r in requirements if r.category is category] for category, ids in lists.items()):
+        return
+    await runner.cancel(session.id)
+    await repo.reorder_requirements(session.id, new)
 
 
 async def delete_requirement(repo: Repository, runner: EvaluationRunner, session: Session, requirement_id: int) -> None:
-    if await repo.get_requirement(session.id, requirement_id) is None:
+    ids = [r.id for r in await repo.list_requirements(session.id)]
+    if requirement_id not in ids:
         raise AppError(ErrorCode.REQUIREMENT_NOT_FOUND)
+    if len(ids) == 1:
+        raise AppError(ErrorCode.LAST_REQUIREMENT)
     await runner.cancel(session.id)
     await repo.delete_requirement(session.id, requirement_id)

@@ -46,7 +46,7 @@ CASES = [
         None,
         {},
         _service(requirements_service, "run_extraction"),
-        [],
+        None,
         id="extract_requirements",
     ),
     pytest.param(
@@ -55,17 +55,26 @@ CASES = [
         REQUIREMENT_BODY,
         {},
         _service(requirements_service, "add_requirement"),
-        RequirementFactory.build(),
+        None,
         id="add_requirement",
     ),
     pytest.param(
         "PATCH",
         "/requirements/5",
-        {"included": False},
+        {"text": "Go"},
         {},
         _service(requirements_service, "update_requirement"),
-        RequirementFactory.build(),
+        None,
         id="update_requirement",
+    ),
+    pytest.param(
+        "PUT",
+        "/requirements/order",
+        {"critical": [5], "must_have": [], "nice_to_have": []},
+        {},
+        _service(requirements_service, "reorder_requirements"),
+        None,
+        id="reorder_requirements",
     ),
     pytest.param(
         "DELETE",
@@ -106,6 +115,7 @@ async def test_route_does_its_work_while_holding_the_session_lock(  # noqa: PLR0
 ):
     session = use_session(**session_kwargs)
     repo.list_requirements.return_value = [RequirementFactory.build(included=True)]
+    repo.list_unrated_requirement_ids.return_value = set()
     target = work(repo, runner, mocker)
 
     def record(*_args: Any, **_kwargs: Any) -> Any:

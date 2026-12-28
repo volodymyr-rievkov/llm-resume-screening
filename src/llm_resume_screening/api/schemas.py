@@ -1,6 +1,7 @@
 """Request and response models; see specs/resume-screening-prototype/SPEC.md section 10."""
 
 from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from typing import Annotated, Self
 
 from pydantic import AfterValidator, BaseModel, StringConstraints
@@ -104,19 +105,26 @@ class RequirementOut(BaseModel):
     source: RequirementSource
     included: bool
     text_too_long: bool
+    rated: bool  # every DONE resume has a rating for it
 
     @classmethod
-    def from_domain(cls, requirement: Requirement, settings: Settings) -> Self:
+    def from_domain(cls, requirement: Requirement, settings: Settings, *, rated: bool) -> Self:
         limit = allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
-        return cls(**requirement.model_dump(exclude={"session_id"}), text_too_long=len(requirement.text) > limit)
+        return cls(
+            **requirement.model_dump(exclude={"session_id"}),
+            text_too_long=len(requirement.text) > limit,
+            rated=rated,
+        )
 
 
 class RequirementsOut(BaseModel):
     items: list[RequirementOut]
 
     @classmethod
-    def from_domain(cls, requirements: Sequence[Requirement], settings: Settings) -> Self:
-        return cls(items=[RequirementOut.from_domain(r, settings) for r in requirements])
+    def from_domain(
+        cls, requirements: Sequence[Requirement], unrated_ids: AbstractSet[int], settings: Settings
+    ) -> Self:
+        return cls(items=[RequirementOut.from_domain(r, settings, rated=r.id not in unrated_ids) for r in requirements])
 
 
 class ExtractRequest(BaseModel):
@@ -129,9 +137,7 @@ class RequirementIn(BaseModel):
 
 
 class RequirementPatch(BaseModel):
-    text: SafeText | None = None
-    category: Category | None = None
-    included: bool | None = None
+    text: SafeText
 
 
 class ResumeIn(BaseModel):
