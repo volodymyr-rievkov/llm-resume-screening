@@ -46,6 +46,7 @@ export function useEvaluation(sessionId: string) {
 function refresh(queryClient: QueryClient, sessionId: string, ended: boolean) {
   queryClient.invalidateQueries({ queryKey: queryKeys.resumes(sessionId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.results(sessionId) });
+  queryClient.invalidateQueries({ queryKey: queryKeys.quotes(sessionId) });
   // A change of the requirements on its way brings the list itself; the stored one may still be the old one.
   if (ended && !queryClient.isMutating({ mutationKey: mutationKeys.requirements(sessionId) })) {
     queryClient.invalidateQueries({ queryKey: queryKeys.requirements(sessionId) });

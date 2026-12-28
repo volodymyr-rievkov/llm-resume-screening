@@ -20,6 +20,8 @@ export const queryKeys = {
   requirements: (id: string) => [...sessionKey(id), "requirements"] as const,
   resumes: (id: string) => [...sessionKey(id), "resumes"] as const,
   resumeText: (id: string, resumeId: number) => [...sessionKey(id), "resume-text", resumeId] as const,
+  quotes: (id: string) => [...sessionKey(id), "quotes"] as const,
+  quoteLocations: (id: string, resumeId: number) => [...sessionKey(id), "quotes", resumeId] as const,
   evaluation: (id: string) => [...sessionKey(id), "evaluation"] as const,
   results: (id: string) => [...sessionKey(id), "results"] as const,
 };
@@ -81,6 +83,19 @@ export function useResumeText(id: string, resumeId: number) {
         }),
       ),
     staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+export function useQuoteLocations(id: string, resumeId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.quoteLocations(id, resumeId),
+    queryFn: () =>
+      request(
+        client.GET("/api/sessions/{session_id}/resumes/{resume_id}/quotes", {
+          params: { path: { session_id: id, resume_id: resumeId } },
+        }),
+      ),
+    enabled,
   });
 }
 

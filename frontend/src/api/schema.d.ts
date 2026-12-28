@@ -197,6 +197,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{session_id}/resumes/{resume_id}/quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Quote Locations */
+        get: operations["get_quote_locations_api_sessions__session_id__resumes__resume_id__quotes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}/resumes/{resume_id}": {
         parameters: {
             query?: never;
@@ -401,6 +418,15 @@ export interface components {
             status: components["schemas"]["ResumeStatus"];
             /** Error */
             error: string | null;
+        };
+        /** QuoteLocationOut */
+        QuoteLocationOut: {
+            /** Requirement Id */
+            requirement_id: number;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
         };
         /** RatingView */
         RatingView: {
@@ -1125,6 +1151,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResumeTextOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_quote_locations_api_sessions__session_id__resumes__resume_id__quotes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resume_id: number;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteLocationOut"][];
                 };
             };
             /** @description Validation Error */

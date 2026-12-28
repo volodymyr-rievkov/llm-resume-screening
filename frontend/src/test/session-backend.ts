@@ -213,6 +213,8 @@ export function serveResumes({ resumes = [], ...backend }: ResumesBackend = {}) 
       state.reads.evaluation += 1;
       return HttpResponse.json(state.evaluation);
     }),
+    // No quote has a place unless a test serves one.
+    http.get(`${base}/resumes/:id/quotes`, () => HttpResponse.json([])),
     http.get(`${base}/resumes`, () => {
       state.reads.resumes += 1;
       return HttpResponse.json(state.resumes);

@@ -12,6 +12,7 @@ export type EvaluationStatus = Schemas["EvaluationStatusOut"];
 export type FileText = Schemas["FileTextOut"];
 export type Group = Schemas["Group"];
 export type PendingCandidate = Schemas["PendingCandidate"];
+export type QuoteLocation = Schemas["QuoteLocationOut"];
 export type RatingView = Schemas["RatingView"];
 export type Requirement = Schemas["RequirementOut"];
 export type RequirementSource = Schemas["RequirementSource"];

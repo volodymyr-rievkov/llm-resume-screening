@@ -177,6 +177,12 @@ class ResumeTextOut(BaseModel):
     text: str
 
 
+class QuoteLocationOut(BaseModel):
+    requirement_id: int
+    start: int
+    end: int
+
+
 class EvaluationStart(BaseModel):
     restart: bool = False
 

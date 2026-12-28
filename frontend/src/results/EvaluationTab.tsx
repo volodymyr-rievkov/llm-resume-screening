@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { Candidate, RatingView } from "@/api/types";
+import type { Candidate, QuoteLocation, RatingView } from "@/api/types";
 import { RatingBars, ratingOf } from "@/components/RatingBars";
 import { Tag } from "@/components/Tag";
 import { CATEGORIES } from "@/requirements/board";
@@ -9,9 +9,33 @@ interface RatingItemProps {
   id: string;
   rating: RatingView;
   highlighted: boolean;
+  /** Where the quote is in the resume, when that is known. */
+  place?: QuoteLocation;
+  onShow: (place: QuoteLocation) => void;
 }
 
-function RatingItem({ id, rating, highlighted }: RatingItemProps) {
+function Quote({ text, place, onShow }: Pick<RatingItemProps, "place" | "onShow"> & { text: string }) {
+  const quoted = `"${text}"`;
+  const look = "block w-full rounded-md bg-bg px-3 py-2 wrap-anywhere";
+  return (
+    <blockquote className="mt-2">
+      {place ? (
+        <button
+          type="button"
+          className={`${look} cursor-pointer text-left hover:bg-accent-soft`}
+          title="Show in the resume"
+          onClick={() => onShow(place)}
+        >
+          {quoted}
+        </button>
+      ) : (
+        <span className={look}>{quoted}</span>
+      )}
+    </blockquote>
+  );
+}
+
+function RatingItem({ id, rating, highlighted, place, onShow }: RatingItemProps) {
   const { label, tone } = ratingOf(rating.rating);
   return (
     <li
@@ -29,9 +53,7 @@ function RatingItem({ id, rating, highlighted }: RatingItemProps) {
         </span>
       </div>
       <p className="text-muted wrap-anywhere">{rating.explanation}</p>
-      {rating.quote && (
-        <blockquote className="mt-2 rounded-md bg-bg px-3 py-2 wrap-anywhere">"{rating.quote}"</blockquote>
-      )}
+      {rating.quote && <Quote text={rating.quote} place={place} onShow={onShow} />}
       {!rating.evidence_confirmed && (
         <p className="mt-2">
           <Tag tone="warn">This quote was not found in the resume</Tag>
@@ -41,8 +63,14 @@ function RatingItem({ id, rating, highlighted }: RatingItemProps) {
   );
 }
 
+interface EvaluationTabProps {
+  candidate: Candidate;
+  places?: QuoteLocation[];
+  onShow: (place: QuoteLocation) => void;
+}
+
 /** The ratings of a candidate by category; a segment of the bars leads to its requirement. */
-export function EvaluationTab({ candidate: { ratings, model } }: { candidate: Candidate }) {
+export function EvaluationTab({ candidate: { ratings, model }, places, onShow }: EvaluationTabProps) {
   const prefix = useId();
   const [selected, setSelected] = useState<number>();
   const itemId = (requirementId: number) => `${prefix}-${requirementId}`;
@@ -67,6 +95,8 @@ export function EvaluationTab({ candidate: { ratings, model } }: { candidate: Ca
                   id={itemId(rating.requirement_id)}
                   rating={rating}
                   highlighted={rating.requirement_id === selected}
+                  place={places?.find((place) => place.requirement_id === rating.requirement_id)}
+                  onShow={onShow}
                 />
               ))}
             </ul>

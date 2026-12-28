@@ -7,6 +7,7 @@ import {
   buildCandidate,
   buildEvaluationStatus,
   buildPendingCandidate,
+  buildQuoteLocation,
   buildRatingView,
   buildResults,
   buildResume,
@@ -305,6 +306,263 @@ describe("candidate panel from the results", () => {
 
     const dialog = await screen.findByRole("alertdialog");
     await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+  });
+});
+
+const quoted = "\u{1F600}\u{1F680} Jane Doe\nPython,\n5 years. Speaks English.";
+
+/** Offsets in code points, as the server counts them. */
+function locate(requirementId: number, quote: string, source = quoted) {
+  const start = Array.from(source.slice(0, source.indexOf(quote))).length;
+  return buildQuoteLocation({ requirement_id: requirementId, start, end: start + Array.from(quote).length });
+}
+
+const python = locate(1, "Python,\n5 years");
+const english = locate(2, "Speaks English");
+
+function serveQuotes(answer: (id: number) => Response | Promise<Response> = () => HttpResponse.json([python])) {
+  const asked: number[] = [];
+  server.use(
+    http.get("/api/sessions/session-1/resumes/:id/quotes", ({ params }) => {
+      asked.push(Number(params.id));
+      return answer(Number(params.id));
+    }),
+  );
+  return asked;
+}
+
+const quoteButton = (name = '"Python, 5 years"') => inPanel().getByRole("button", { name });
+const findQuoteButton = (name = '"Python, 5 years"') => inPanel().findByRole("button", { name });
+const mark = () => panel().querySelector("mark");
+
+describe("from a quote to the resume", () => {
+  const both = buildCandidate({
+    ratings: [
+      buildRatingView({ requirement_id: 1, requirement_text: "Python", quote: "Python, 5 years" }),
+      buildRatingView({ requirement_id: 2, requirement_text: "English", quote: "Speaks English" }),
+    ],
+  });
+
+  async function openQuotes(candidate = both, places = [python, english]) {
+    const texts = serveTexts(() => HttpResponse.json(buildResumeText({ text: quoted })));
+    const app = await openResults({ results: buildResults({ evaluated: [candidate] }) });
+    const asked = serveQuotes(() => HttpResponse.json(places));
+    await app.user.click(card());
+    return { ...app, asked, texts };
+  }
+
+  it("asks for the places when the panel opens, but not for the text", async () => {
+    const { asked, texts } = await openQuotes();
+
+    expect(await findQuoteButton()).toHaveAttribute("title", "Show in the resume");
+    expect(asked).toEqual([1]);
+    expect(texts).toEqual([]);
+  });
+
+  it("opens the text with the place marked, in the middle and focused, also after an emoji", async () => {
+    const { user } = await openQuotes();
+
+    await user.click(await findQuoteButton());
+
+    expect(tab("Resume text")).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(mark()).toHaveFocus());
+    expect(mark()?.textContent).toBe("Python,\n5 years");
+    expect(mark()).toHaveClass("bg-accent-soft");
+    expect(shownText().textContent).toBe(quoted);
+    expect(scrolled).toEqual([mark()]);
+  });
+
+  it("marks one quote at a time", async () => {
+    const { user } = await openQuotes();
+    await user.click(await findQuoteButton());
+    await user.click(tab("Evaluation"));
+
+    await user.click(quoteButton('"Speaks English"'));
+
+    await waitFor(() => expect(mark()?.textContent).toBe("Speaks English"));
+    expect(panel().querySelectorAll("mark")).toHaveLength(1);
+    expect(shownText().textContent).toBe(quoted);
+  });
+
+  it("scrolls to the same quote again", async () => {
+    const { user } = await openQuotes();
+    await user.click(await findQuoteButton());
+    await waitFor(() => expect(mark()).toHaveFocus());
+    await user.click(tab("Evaluation"));
+    scrolled.length = 0;
+
+    await user.click(quoteButton());
+
+    await waitFor(() => expect(mark()).toHaveFocus());
+    expect(scrolled).toEqual([mark()]);
+  });
+
+  it("has the evaluation out of the way when it moves to a place, also with the text at hand", async () => {
+    const { user } = await openQuotes();
+    await findQuoteButton();
+    const evaluation = inPanel().getByRole("tabpanel");
+    const gone: boolean[] = [];
+    // Both panels share the height of the sheet, so a shown evaluation would put the place off the middle.
+    Element.prototype.scrollIntoView = () => {
+      gone.push(evaluation.hidden || evaluation.classList.contains("hidden"));
+    };
+
+    for (const quote of ['"Python, 5 years"', '"Speaks English"', '"Speaks English"']) {
+      await user.click(quoteButton(quote));
+      await waitFor(() => expect(mark()).toHaveFocus());
+      await user.click(tab("Evaluation"));
+    }
+
+    expect(gone).toEqual([true, true, true]);
+    expect(evaluation).toBeVisible();
+    expect(evaluation).not.toHaveClass("hidden");
+  });
+
+  it("keeps the mark, without moving to it, when the text is opened by its tab", async () => {
+    const { user } = await openQuotes();
+    await user.click(await findQuoteButton());
+    await waitFor(() => expect(mark()).toHaveFocus());
+    await user.click(tab("Evaluation"));
+    scrolled.length = 0;
+
+    await user.click(tab("Resume text"));
+
+    expect(mark()?.textContent).toBe("Python,\n5 years");
+    expect(tab("Resume text")).toHaveFocus();
+    expect(scrolled).toEqual([]);
+  });
+
+  it("keeps the evaluation as it was for the way back", async () => {
+    const { user } = await openQuotes();
+    await findQuoteButton();
+    await user.click(inPanel().getByRole("button", { name: "English: Met" }));
+    const evaluation = inPanel().getByRole("tabpanel");
+
+    await user.click(quoteButton());
+    await user.click(tab("Evaluation"));
+
+    // The same element, so the browser keeps its scroll position.
+    expect(inPanel().getByRole("tabpanel")).toBe(evaluation);
+    expect(rating("English")).toHaveAttribute("aria-current", "true");
+  });
+
+  it("goes to the place with the keyboard", async () => {
+    const { user } = await openQuotes();
+    const quote = await findQuoteButton();
+    for (let presses = 0; presses < 10 && document.activeElement !== quote; presses++) await user.tab();
+    expect(quote).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(mark()).toHaveFocus());
+    expect(mark()?.textContent).toBe("Python,\n5 years");
+  });
+
+  it("leaves a quote without a place as plain text", async () => {
+    await openQuotes(both, [python]);
+
+    await findQuoteButton();
+
+    expect(inPanel().queryByRole("button", { name: '"Speaks English"' })).not.toBeInTheDocument();
+    expect(rating("English").querySelector("blockquote")).toHaveTextContent('"Speaks English"');
+  });
+
+  it("marks and scrolls once a slow text has come", async () => {
+    let answer = () => {};
+    const gate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { user } = await openQuotes();
+    server.use(
+      http.get("/api/sessions/session-1/resumes/:id/text", async () => {
+        await gate;
+        return HttpResponse.json(buildResumeText({ text: quoted }));
+      }),
+    );
+
+    await user.click(await findQuoteButton());
+    expect(mark()).toBeNull();
+    expect(scrolled).toEqual([]);
+    answer();
+
+    await waitFor(() => expect(mark()).toHaveFocus());
+    expect(scrolled).toEqual([mark()]);
+  });
+
+  it("does not move to the place after the reader has changed tabs", async () => {
+    let answer = () => {};
+    const gate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { user, queryClient } = await openQuotes();
+    server.use(
+      http.get("/api/sessions/session-1/resumes/:id/text", async () => {
+        await gate;
+        return HttpResponse.json(buildResumeText({ text: quoted }));
+      }),
+    );
+    await user.click(await findQuoteButton());
+    await user.click(tab("Evaluation"));
+
+    answer();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    await user.click(tab("Resume text"));
+
+    expect(mark()).not.toBeNull();
+    expect(scrolled).toEqual([]);
+  });
+
+  it.each([
+    ["are still loading", () => new Promise<Response>(() => {})],
+    [
+      "cannot be loaded",
+      () => HttpResponse.json({ detail: { code: "broken", message: "It broke." } }, { status: 500 }),
+    ],
+  ])("has plain quotes and the rest of the panel while the places %s", async (_state, answer) => {
+    serveTexts();
+    const { user } = await openResults({ results: buildResults({ evaluated: [both] }) });
+    const asked = serveQuotes(answer);
+
+    await user.click(card());
+    await waitFor(() => expect(asked).toEqual([1]));
+
+    expect(rating("Python")).toHaveTextContent('"Python, 5 years"');
+    expect(inPanel().queryByRole("button", { name: '"Python, 5 years"' })).not.toBeInTheDocument();
+    expect(screen.queryByText("It broke.")).not.toBeInTheDocument();
+    await user.click(tab("Resume text"));
+    expect(await inPanel().findByTestId("resume-text")).toBeInTheDocument();
+  });
+
+  it("does not ask for the places of a resume without a result", async () => {
+    serveTexts();
+    const { user } = await openResumes({ resumes: [buildResume({ id: 7, filename: "new.pdf" })] });
+    const asked = serveQuotes();
+
+    await user.click(resumeName("new.pdf"));
+    await inPanel().findByTestId("resume-text");
+
+    expect(asked).toEqual([]);
+  });
+
+  it("gets the places again after a resume is evaluated", async () => {
+    let places = [english];
+    serveTexts();
+    useFakeClock();
+    const { user, state, queryClient } = await openResults({
+      results: buildResults({ evaluated: [both] }),
+      evaluation: buildEvaluationStatus({ running: true, processing: 1, done: 1 }),
+    });
+    serveQuotes(() => HttpResponse.json(places));
+    await user.click(card());
+    await findQuoteButton('"Speaks English"');
+
+    places = [python];
+    state.evaluation = buildEvaluationStatus({ done: 2 });
+    await advance(1_000);
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    expect(await findQuoteButton()).toBeInTheDocument();
+    expect(inPanel().queryByRole("button", { name: '"Speaks English"' })).not.toBeInTheDocument();
   });
 });
 

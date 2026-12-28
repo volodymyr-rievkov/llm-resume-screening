@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { useState } from "react";
-import { useResults } from "@/api/queries";
-import type { Candidate } from "@/api/types";
+import { useQuoteLocations, useResults } from "@/api/queries";
+import type { Candidate, QuoteLocation } from "@/api/types";
 import { ScoreRing } from "@/components/ScoreRing";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -10,6 +10,7 @@ import { EvaluationTab } from "./EvaluationTab";
 import { GROUPS } from "./GroupColumn";
 import { ResumeTextTab } from "./ResumeTextTab";
 import type { PanelResume, PanelTab } from "./usePanel";
+import { useQuoteMark } from "./useQuoteMark";
 
 function PanelHeader({ filename, candidate }: { filename: string; candidate?: Candidate }) {
   return (
@@ -47,6 +48,16 @@ export function CandidatePanel({ sessionId, resume, initialTab, onClose }: Candi
   const candidate = useResults(sessionId).data?.evaluated.find((one) => one.resume_id === resume.id);
   const [chosen, setChosen] = useState(initialTab);
   const tab: PanelTab = candidate ? chosen : "text";
+  const places = useQuoteLocations(sessionId, resume.id, !!candidate).data;
+  const { mark, reveal, show, cancel } = useQuoteMark();
+  const choose = (next: PanelTab) => {
+    cancel();
+    setChosen(next);
+  };
+  const showInResume = (place: QuoteLocation) => {
+    show(place);
+    setChosen("text");
+  };
 
   return (
     <Sheet open onOpenChange={onClose}>
@@ -55,7 +66,7 @@ export function CandidatePanel({ sessionId, resume, initialTab, onClose }: Candi
         className="gap-0 text-[15px] data-[side=right]:w-[min(620px,94vw)] data-[side=right]:sm:max-w-[620px]"
       >
         <PanelHeader filename={resume.filename} candidate={candidate} />
-        <Tabs value={tab} onValueChange={setChosen} className="min-h-0 flex-1 gap-0">
+        <Tabs value={tab} onValueChange={choose} className="min-h-0 flex-1 gap-0">
           <TabsList variant="line" className="mt-3.5 w-full justify-start gap-5 border-b border-line px-6">
             {candidate && (
               <TabsTrigger value="evaluation" className={TAB}>
@@ -66,13 +77,15 @@ export function CandidatePanel({ sessionId, resume, initialTab, onClose }: Candi
               Resume text
             </TabsTrigger>
           </TabsList>
+          {/* Kept mounted: the way back from a quote finds the same scroll position. Hidden here too, because the
+              library does it a commit later, after a marked place has already been moved to. */}
           {candidate && (
-            <TabsContent value="evaluation" className={BODY}>
-              <EvaluationTab candidate={candidate} />
+            <TabsContent value="evaluation" className={tab === "evaluation" ? BODY : `${BODY} hidden`} keepMounted>
+              <EvaluationTab candidate={candidate} places={places} onShow={showInResume} />
             </TabsContent>
           )}
           <TabsContent value="text" className={BODY}>
-            <ResumeTextTab sessionId={sessionId} resume={resume} />
+            <ResumeTextTab sessionId={sessionId} resume={resume} mark={mark} markRef={reveal} />
           </TabsContent>
         </Tabs>
       </SheetContent>

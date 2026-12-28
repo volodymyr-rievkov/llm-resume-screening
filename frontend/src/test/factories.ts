@@ -77,6 +77,7 @@ export const buildResume = builder<Api.Resume>(() => ({
 
 export const buildResumeAdded = builder<Api.ResumeAdded>(() => ({ resume: buildResume(), duplicate: false }));
 
+export const buildQuoteLocation = builder<Api.QuoteLocation>(() => ({ requirement_id: 1, start: 0, end: 4 }));
 export const buildResumeText = builder<Api.ResumeText>(() => ({ text: "Jane Doe, Python developer." }));
 
 export const buildEvaluationStatus = builder<Api.EvaluationStatus>(() => ({
