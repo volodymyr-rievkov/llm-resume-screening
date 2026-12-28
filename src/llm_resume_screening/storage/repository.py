@@ -24,6 +24,14 @@ from llm_resume_screening.domain.models import (
 Row = Any  # sqlite3.Row, read by column name
 
 
+# A resume is complete: its session has an included requirement and the resume is rated on each of them.
+_COMPLETE = (
+    "(EXISTS (SELECT 1 FROM requirements q WHERE q.session_id = resumes.session_id AND q.included = 1) "
+    "AND NOT EXISTS (SELECT 1 FROM requirements q WHERE q.session_id = resumes.session_id AND q.included = 1 "
+    "AND NOT EXISTS (SELECT 1 FROM ratings t WHERE t.resume_id = resumes.id AND t.requirement_id = q.id)))"
+)
+
+
 class NewRequirement(FrozenModel):
     category: Category
     text: str
@@ -62,7 +70,6 @@ def session_from_row(row: Row) -> Session:
         created_at=datetime.fromisoformat(row["created_at"]),
         last_activity_at=datetime.fromisoformat(row["last_activity_at"]),
         vacancy_text=row["vacancy_text"],
-        requirements_approved=bool(row["requirements_approved"]),
     )
 
 
@@ -139,7 +146,6 @@ class Repository:
                 created_at=now,
                 last_activity_at=now,
                 vacancy_text=None,
-                requirements_approved=False,
             )
             await self._execute(
                 "INSERT INTO sessions (id, created_at, last_activity_at) VALUES (?, ?, ?)",
@@ -168,17 +174,26 @@ class Repository:
 
     async def set_vacancy(self, session_id: str, text: str) -> None:
         async with self._transaction():
-            await self._execute(
-                "UPDATE sessions SET vacancy_text = ?, requirements_approved = 0 WHERE id = ?", (text, session_id)
-            )
+            await self._execute("UPDATE sessions SET vacancy_text = ? WHERE id = ?", (text, session_id))
             await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
-            await self._execute("DELETE FROM resumes WHERE session_id = ?", (session_id,))
+            await self._reset_resumes(session_id)
 
-    async def set_requirements_approved(self, session_id: str, approved: bool) -> None:  # noqa: FBT001
-        async with self._transaction():
-            await self._execute(
-                "UPDATE sessions SET requirements_approved = ? WHERE id = ?", (int(approved), session_id)
-            )
+    async def _reset_resumes(self, session_id: str) -> None:
+        await self._execute(
+            "UPDATE resumes SET status = ?, error = NULL, model = NULL WHERE session_id = ?",
+            (ResumeStatus.PENDING.value, session_id),
+        )
+
+    async def _refresh_resume_statuses(self, session_id: str) -> None:
+        """Derive DONE/PENDING from the stored ratings; PROCESSING is never touched."""
+        await self._execute(
+            f"UPDATE resumes SET status = ?, error = NULL WHERE session_id = ? AND status IN (?, ?) AND {_COMPLETE}",  # noqa: S608 (constant only)
+            (ResumeStatus.DONE.value, session_id, ResumeStatus.PENDING.value, ResumeStatus.FAILED.value),
+        )
+        await self._execute(
+            f"UPDATE resumes SET status = ? WHERE session_id = ? AND status = ? AND NOT {_COMPLETE}",  # noqa: S608 (constant only)
+            (ResumeStatus.PENDING.value, session_id, ResumeStatus.DONE.value),
+        )
 
     async def _insert_requirement(self, session_id: str, item: NewRequirement) -> Requirement:
         rows = await self._query(
@@ -201,16 +216,14 @@ class Repository:
     async def replace_requirements(self, session_id: str, items: Sequence[NewRequirement]) -> list[Requirement]:
         async with self._transaction():
             await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
-            await self._execute(
-                "UPDATE resumes SET status = ?, error = NULL, model = NULL WHERE session_id = ?",
-                (ResumeStatus.PENDING.value, session_id),
-            )
-            await self._execute("UPDATE sessions SET requirements_approved = 0 WHERE id = ?", (session_id,))
+            await self._reset_resumes(session_id)
             return [await self._insert_requirement(session_id, item) for item in items]
 
     async def add_requirement(self, session_id: str, item: NewRequirement) -> Requirement:
         async with self._transaction():
-            return await self._insert_requirement(session_id, item)
+            added = await self._insert_requirement(session_id, item)
+            await self._refresh_resume_statuses(session_id)
+            return added
 
     async def get_requirement(self, session_id: str, requirement_id: int) -> Requirement | None:
         async with self._transaction():
@@ -229,6 +242,12 @@ class Repository:
 
     async def update_requirement(self, requirement: Requirement) -> Requirement:
         async with self._transaction():
+            # Ratings of a changed text are stale; compare with the stored text before it is overwritten.
+            await self._execute(
+                "DELETE FROM ratings WHERE requirement_id IN "
+                "(SELECT id FROM requirements WHERE id = ? AND session_id = ? AND text != ?)",
+                (requirement.id, requirement.session_id, requirement.text),
+            )
             await self._execute(
                 "UPDATE requirements SET position = ?, category = ?, text = ?, quote = ?, quote_confirmed = ?, "
                 "source = ?, included = ? WHERE id = ? AND session_id = ?",
@@ -244,6 +263,7 @@ class Repository:
                     requirement.session_id,
                 ),
             )
+            await self._refresh_resume_statuses(requirement.session_id)
             return requirement
 
     async def delete_requirement(self, session_id: str, requirement_id: int) -> None:
@@ -251,6 +271,7 @@ class Repository:
             await self._execute(
                 "DELETE FROM requirements WHERE id = ? AND session_id = ?", (requirement_id, session_id)
             )
+            await self._refresh_resume_statuses(session_id)
 
     async def add_resume(self, session_id: str, item: NewResume) -> Resume:
         async with self._transaction():
@@ -306,13 +327,10 @@ class Repository:
             )
             return deleted > 0
 
-    async def set_resume_status(
-        self, resume_id: int, status: ResumeStatus, error: str | None = None, model: str | None = None
-    ) -> None:
+    async def set_resume_status(self, resume_id: int, status: ResumeStatus, error: str | None = None) -> None:
         async with self._transaction():
             await self._execute(
-                "UPDATE resumes SET status = ?, error = ?, model = ? WHERE id = ?",
-                (status.value, error, model, resume_id),
+                "UPDATE resumes SET status = ?, error = ? WHERE id = ?", (status.value, error, resume_id)
             )
 
     async def claim_next_pending(self, session_id: str) -> Resume | None:
@@ -324,6 +342,18 @@ class Repository:
             )
             return resume_from_row(rows[0]) if rows else None
 
+    async def requeue_failed(self, session_id: str) -> int:
+        async with self._transaction():
+            return await self._execute(
+                "UPDATE resumes SET status = ?, error = NULL WHERE session_id = ? AND status = ?",
+                (ResumeStatus.PENDING.value, session_id, ResumeStatus.FAILED.value),
+            )
+
+    async def list_rated_requirement_ids(self, resume_id: int) -> set[int]:
+        async with self._transaction():
+            rows = await self._query("SELECT requirement_id FROM ratings WHERE resume_id = ?", (resume_id,))
+            return {int(row["requirement_id"]) for row in rows}
+
     async def reset_processing(self, session_id: str | None = None) -> int:
         query = "UPDATE resumes SET status = ? WHERE status = ?"
         params: tuple[str, ...] = (ResumeStatus.PENDING.value, ResumeStatus.PROCESSING.value)
@@ -333,17 +363,20 @@ class Repository:
         async with self._transaction():
             return await self._execute(query, params)
 
-    async def save_ratings(self, resume_id: int, drafts: Sequence[RatingDraft]) -> None:
+    async def save_ratings(self, resume_id: int, drafts: Sequence[RatingDraft], model: str) -> None:
         async with self._transaction():
-            await self._execute("DELETE FROM ratings WHERE resume_id = ?", (resume_id,))
             await self._conn.executemany(
                 "INSERT INTO ratings (resume_id, requirement_id, rating, explanation, quote, evidence_confirmed) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(resume_id, requirement_id) DO UPDATE SET rating = excluded.rating, "
+                "explanation = excluded.explanation, quote = excluded.quote, "
+                "evidence_confirmed = excluded.evidence_confirmed",
                 [
                     (resume_id, d.requirement_id, d.rating, d.explanation, d.quote, int(d.evidence_confirmed))
                     for d in drafts
                 ],
             )
+            await self._execute("UPDATE resumes SET model = ? WHERE id = ?", (model, resume_id))
 
     async def _list_ratings(self, session_id: str) -> list[Rating]:
         rows = await self._query(

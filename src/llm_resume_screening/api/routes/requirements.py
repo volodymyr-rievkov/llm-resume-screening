@@ -44,7 +44,7 @@ async def extract_requirements(  # noqa: PLR0913, PLR0917 - one dependency per c
     replace = body.replace if body else False
     async with locks.hold(repo, session.id) as fresh:
         requirements = await requirements_service.run_extraction(repo, client, runner, fresh, settings, replace=replace)
-    return RequirementsOut.from_domain(requirements, approved=False, settings=settings)
+    return RequirementsOut.from_domain(requirements, settings)
 
 
 @router.get("")
@@ -53,21 +53,20 @@ async def list_requirements(
     repo: Annotated[Repository, Depends(get_repository)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> RequirementsOut:
-    return RequirementsOut.from_domain(
-        await repo.list_requirements(session.id), approved=session.requirements_approved, settings=settings
-    )
+    return RequirementsOut.from_domain(await repo.list_requirements(session.id), settings)
 
 
 @router.post("", status_code=HTTPStatus.CREATED)
-async def add_requirement(
+async def add_requirement(  # noqa: PLR0913, PLR0917 - one dependency per collaborator
     body: RequirementIn,
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
+    runner: Annotated[EvaluationRunner, Depends(get_runner)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> RequirementOut:
     async with locks.hold(repo, session.id) as fresh:
-        created = await requirements_service.add_requirement(repo, fresh, body.category, body.text, settings)
+        created = await requirements_service.add_requirement(repo, runner, fresh, body.category, body.text, settings)
     return RequirementOut.from_domain(created, settings)
 
 
@@ -77,12 +76,14 @@ async def update_requirement(  # noqa: PLR0913, PLR0917 - one dependency per col
     body: RequirementPatch,
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
+    runner: Annotated[EvaluationRunner, Depends(get_runner)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> RequirementOut:
     async with locks.hold(repo, session.id) as fresh:
         updated = await requirements_service.update_requirement(
             repo,
+            runner,
             fresh,
             requirement_id,
             text=body.text,
@@ -98,20 +99,9 @@ async def delete_requirement(
     requirement_id: int,
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
+    runner: Annotated[EvaluationRunner, Depends(get_runner)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> Response:
     async with locks.hold(repo, session.id) as fresh:
-        await requirements_service.delete_requirement(repo, fresh, requirement_id)
-    return Response(status_code=HTTPStatus.NO_CONTENT)
-
-
-@router.post("/approve", status_code=HTTPStatus.NO_CONTENT)
-async def approve_requirements(
-    session: Annotated[Session, Depends(get_active_session)],
-    repo: Annotated[Repository, Depends(get_repository)],
-    settings: Annotated[Settings, Depends(get_app_settings)],
-    locks: Annotated[SessionLocks, Depends(get_session_locks)],
-) -> Response:
-    async with locks.hold(repo, session.id) as fresh:
-        await requirements_service.approve_requirements(repo, fresh, settings)
+        await requirements_service.delete_requirement(repo, runner, fresh, requirement_id)
     return Response(status_code=HTTPStatus.NO_CONTENT)

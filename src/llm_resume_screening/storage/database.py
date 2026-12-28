@@ -10,8 +10,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
     last_activity_at TEXT NOT NULL,
-    vacancy_text TEXT,
-    requirements_approved INTEGER NOT NULL DEFAULT 0
+    vacancy_text TEXT
 );
 CREATE TABLE IF NOT EXISTS requirements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -7,13 +7,13 @@ from pytest_mock import MockerFixture
 
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, Resume, ResumeStatus
-from llm_resume_screening.llm.client import LlmError, LlmRateLimitError, LlmRequest
+from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateLimitError, LlmRequest
 from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.storage.repository import Repository
-from tests.shared.factories.domain import NewRequirementFactory, NewResumeFactory
+from tests.shared.factories.domain import NewRequirementFactory, NewResumeFactory, RatingDraftFactory
 from tests.shared.fake_llm import FakeLlmClient
-from tests.shared.llm_responses import ratings_json
+from tests.shared.llm_responses import ratings_json, schema_ids
 
 RESUME = "Senior Python developer who leads a team of five engineers."
 PYTHON_QUOTE = "Senior Python developer"
@@ -49,7 +49,6 @@ async def _session_with_resumes(repository: Repository, count: int) -> str:
     await repository.add_requirement(session.id, NewRequirementFactory.build(included=False))
     for _ in range(count):
         await repository.add_resume(session.id, NewResumeFactory.build(text=RESUME))
-    await repository.set_requirements_approved(session.id, approved=True)
     return session.id
 
 
@@ -141,12 +140,30 @@ async def test_rate_limit_stops_the_batch_and_a_later_start_finishes_the_rest(
     ]
 
 
-async def test_resume_retried_while_the_last_worker_is_exiting_is_evaluated(
+async def test_rate_limit_on_the_retry_stores_the_usable_ratings_and_fails_the_resume(
+    repository: Repository, settings: Settings, sleep: Sleep
+) -> None:
+    session_id = await _session_with_resumes(repository, 2)
+    partial = ratings_json(("R1", 2, "Uses Python", PYTHON_QUOTE))
+    client = FakeLlmClient([partial, *[LlmRateLimitError(12.0)] * (1 + settings.evaluation_llm_max_retries)])
+
+    runner = _runner(repository, client, settings, sleep)
+    runner.start(session_id)
+    await asyncio.wait_for(runner.wait(session_id), timeout=WAIT_SECONDS)
+
+    first, second = await _resumes(repository, session_id)
+    assert (first.status, first.error, first.model) == (ResumeStatus.FAILED, RATE_LIMIT_MESSAGE, client.model)
+    assert second.status == ResumeStatus.PENDING
+    assert [(r.resume_id, r.explanation) for r in await repository.list_ratings(session_id)] == [
+        (first.id, "Uses Python")
+    ]
+
+
+async def test_failed_resume_queued_again_while_the_last_worker_is_exiting_is_evaluated(
     repository: Repository, settings: Settings, sleep: Sleep, mocker: MockerFixture
 ) -> None:
     session_id = await _session_with_resumes(repository, 1)
-    (resume,) = await _resumes(repository, session_id)
-    client = FakeLlmClient([GOOD, GOOD])
+    client = FakeLlmClient([LlmProviderError("down"), GOOD])
     runner = _runner(repository, client, settings, sleep)
     claim, exiting, release = repository.claim_next_pending, asyncio.Event(), asyncio.Event()
 
@@ -159,9 +176,9 @@ async def test_resume_retried_while_the_last_worker_is_exiting_is_evaluated(
 
     mocker.patch.object(repository, "claim_next_pending", side_effect=gated_claim)
     runner.start(session_id)
-    await asyncio.wait_for(exiting.wait(), timeout=WAIT_SECONDS)  # first resume done, worker about to end
+    await asyncio.wait_for(exiting.wait(), timeout=WAIT_SECONDS)  # resume failed, worker about to end
 
-    await repository.set_resume_status(resume.id, ResumeStatus.PENDING)  # a retry arrives now
+    await repository.requeue_failed(session_id)  # an evaluation start arrives now
     runner.start(session_id)
     release.set()
     while runner.is_running(session_id):
@@ -211,3 +228,86 @@ async def test_a_double_start_before_a_rate_limit_does_not_restart_the_batch(
 
     assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.FAILED, ResumeStatus.PENDING]
     assert not runner.is_running(session_id)
+
+
+async def test_a_new_start_requests_only_the_missing_rating_of_a_failed_resume(
+    repository: Repository, settings: Settings, sleep: Sleep
+) -> None:
+    session = await repository.create_session()
+    rated, missing = [
+        await repository.add_requirement(
+            session.id, NewRequirementFactory.build(category=Category.CRITICAL, text=text, included=True)
+        )
+        for text in ("Python experience", "Team leadership")
+    ]
+    resume = await repository.add_resume(
+        session.id, NewResumeFactory.build(text=RESUME, status=ResumeStatus.FAILED, error="boom")
+    )
+    await repository.save_ratings(resume.id, [RatingDraftFactory.build(requirement_id=rated.id)], "earlier-model")
+    client = FakeLlmClient([ratings_json(("R1", 1, "Leads a team", TEAM_QUOTE))])
+    runner = _runner(repository, client, settings, sleep)
+
+    await repository.requeue_failed(session.id)
+    runner.start(session.id)
+    await asyncio.wait_for(runner.wait(session.id), timeout=WAIT_SECONDS)
+
+    (request,) = client.requests
+    assert schema_ids(request.schema, "ratings") == ["R1"]
+    assert missing.text in request.user
+    assert rated.text not in request.user
+    assert {r.requirement_id for r in await repository.list_ratings(session.id)} == {rated.id, missing.id}
+    assert [r.status for r in await _resumes(repository, session.id)] == [ResumeStatus.DONE]
+
+
+async def test_a_cancel_during_the_failed_write_leaves_nothing_processing(
+    repository: Repository, settings: Settings, sleep: Sleep, mocker: MockerFixture
+) -> None:
+    session_id = await _session_with_resumes(repository, 1)
+    client = FakeLlmClient([LlmProviderError("down"), GOOD])
+    write, writing = repository.set_resume_status, asyncio.Event()
+
+    async def gated_write(resume_id: int, status: ResumeStatus, **kwargs: object) -> None:
+        if status is ResumeStatus.FAILED:
+            writing.set()
+            await asyncio.wait_for(asyncio.Event().wait(), timeout=WAIT_SECONDS)
+        await write(resume_id, status, **kwargs)  # type: ignore[arg-type]
+
+    mocker.patch.object(repository, "set_resume_status", side_effect=gated_write)
+    runner = _runner(repository, client, settings, sleep)
+
+    runner.start(session_id)
+    await asyncio.wait_for(writing.wait(), timeout=WAIT_SECONDS)
+    await asyncio.wait_for(runner.cancel(session_id), timeout=WAIT_SECONDS)
+
+    assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.PENDING]
+    runner.start(session_id)
+    await asyncio.wait_for(runner.wait(session_id), timeout=WAIT_SECONDS)
+    assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.DONE]
+
+
+async def test_a_cancel_during_the_done_write_keeps_the_model_with_the_ratings(
+    repository: Repository, settings: Settings, sleep: Sleep, mocker: MockerFixture
+) -> None:
+    session_id = await _session_with_resumes(repository, 1)
+    client = FakeLlmClient([GOOD])
+    write, writing = repository.set_resume_status, asyncio.Event()
+
+    async def gated_write(resume_id: int, status: ResumeStatus, **kwargs: object) -> None:
+        if status is ResumeStatus.DONE:
+            writing.set()
+            await asyncio.wait_for(asyncio.Event().wait(), timeout=WAIT_SECONDS)
+        await write(resume_id, status, **kwargs)  # type: ignore[arg-type]
+
+    mocker.patch.object(repository, "set_resume_status", side_effect=gated_write)
+    runner = _runner(repository, client, settings, sleep)
+    runner.start(session_id)
+    await asyncio.wait_for(writing.wait(), timeout=WAIT_SECONDS)
+    await asyncio.wait_for(runner.cancel(session_id), timeout=WAIT_SECONDS)
+
+    requirement, *_ = await repository.list_requirements(session_id)
+    await repository.update_requirement(requirement.model_copy(update={"category": Category.MUST_HAVE}))
+
+    (resume,) = await _resumes(repository, session_id)
+    assert (resume.status, resume.model) == (ResumeStatus.DONE, client.model)
+    assert len(await repository.list_ratings(session_id)) == 2
+    assert len(client.requests) == 1

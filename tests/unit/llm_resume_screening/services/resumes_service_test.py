@@ -165,30 +165,3 @@ async def test_delete_resume_claimed_after_the_check_is_processing(repo):
 
     assert await _code(service.delete_resume(repo, session, 7)) == ErrorCode.RESUME_PROCESSING
     repo.delete_resume.assert_awaited_once_with(session.id, 7)
-
-
-# ---- retry_resume ----
-
-
-async def test_retry_resume_not_found(repo):
-    repo.get_resume.return_value = None
-
-    assert await _code(service.retry_resume(repo, _session(), 1)) == ErrorCode.RESUME_NOT_FOUND
-
-
-@pytest.mark.parametrize("status", [ResumeStatus.PENDING, ResumeStatus.PROCESSING, ResumeStatus.DONE])
-async def test_retry_resume_only_from_failed(repo, status):
-    repo.get_resume.return_value = ResumeFactory.build(status=status)
-
-    assert await _code(service.retry_resume(repo, _session(), 1)) == ErrorCode.INVALID_STATE
-    repo.set_resume_status.assert_not_called()
-
-
-async def test_retry_resume_sets_pending_and_clears_error(repo):
-    failed = ResumeFactory.build(status=ResumeStatus.FAILED, error="boom")
-    repo.get_resume.return_value = failed
-
-    result = await service.retry_resume(repo, _session(), failed.id)
-
-    repo.set_resume_status.assert_awaited_once_with(failed.id, ResumeStatus.PENDING, None)
-    assert (result.status, result.error) == (ResumeStatus.PENDING, None)

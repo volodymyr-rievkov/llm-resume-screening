@@ -2,6 +2,9 @@
 
 Streamlit frontend and the sample data script (sections 11–12). Read [`SPEC.md`](SPEC.md) first: it holds the scope and the index of parts; section numbers are global.
 
+> **Superseded.** The Streamlit frontend was dropped; a React UI will replace it and get its own spec. Section 11 is
+> kept as background only and does not follow later API changes: section 10 is the only source for the API.
+
 ## 11. Frontend (Streamlit)
 
 ### 11.1 `ApiClient` (`ui/api_client.py`)

@@ -22,8 +22,8 @@ uv run streamlit run src/llm_resume_screening/ui/app.py
 
 ### 2.1 Dependencies
 
-Runtime (`uv add`): `fastapi`, `uvicorn`, `python-multipart`, `pydantic-settings`, `aiosqlite`, `openai`, `pypdf`,
-`python-docx`, `streamlit`, `httpx`, `httpx2`. `httpx2` is the HTTP client the `openai` SDK is typed against and is
+Runtime (`uv add`): `fastapi`, `uvicorn`, `python-multipart`, `pydantic-settings`, `aiosqlite`, `openai`,
+`pypdf[crypto]` (the extra brings `cryptography`, needed to open AES-encrypted PDFs, 5.1), `python-docx`, `streamlit`, `httpx`, `httpx2`. `httpx2` is the HTTP client the `openai` SDK is typed against and is
 used only for `OpenAiCompatibleClient` and its tests; `httpx` stays for the API test transport and the UI client.
 Dev (`uv add --dev`): `pytest-asyncio`, `polyfactory`.
 `pytest-asyncio` runs with `asyncio_mode = "auto"` in `[tool.pytest.ini_options]`. If a library has no type
@@ -59,7 +59,7 @@ src/llm_resume_screening/
   api/errors.py                HTTP status per error code, exception handlers
   api/dependencies.py          request-scoped accessors
   api/schemas.py               request/response models
-  api/routes/sessions.py | vacancy.py | requirements.py | resumes.py | evaluation.py | results.py | extract.py
+  api/routes/sessions.py | vacancy.py | requirements.py | resumes.py | evaluation.py | results.py | files.py
   ui/app.py                    Streamlit entry point
   ui/settings.py               UiSettings
   ui/api_client.py             ApiClient (sync httpx)
@@ -158,7 +158,6 @@ class Session(BaseModel):
     created_at: datetime           # UTC, tz-aware
     last_activity_at: datetime
     vacancy_text: str | None
-    requirements_approved: bool
 
 class Requirement(BaseModel):
     id: int
@@ -180,7 +179,7 @@ class Resume(BaseModel):
     text_hash: str                 # sha256 hex of `text`
     status: ResumeStatus
     error: str | None              # human-readable, set when FAILED
-    model: str | None              # LLM model that produced the ratings
+    model: str | None              # LLM model of the latest evaluation that gave ratings
     created_at: datetime
 
 class RatingDraft(BaseModel):      # evaluator output, not yet tied to a resume (8.4)
@@ -196,7 +195,7 @@ class Rating(RatingDraft):         # a stored rating: the draft plus its resume
 
 `Requirement.included`: extraction can return more items than a category limit (4.2). Items past the limit are
 stored with `included=False` instead of being dropped; the UI lists them under "Not included" and the recruiter can
-swap them in before approval (8.2). Only included requirements count toward limits and are sent for evaluation.
+swap them in at any time (8.2). Only included requirements count toward limits and are sent for evaluation.
 `models.py` carries a one-line comment on `included` pointing here.
 
 ### 4.2 Rules (`domain/rules.py`)
@@ -260,7 +259,11 @@ def extract_text(filename: str, data: bytes, max_bytes: int) -> str
 ```
 - Order: size check (`len(data) > max_bytes` → FileTooLargeError) → extension (lower-cased `Path(filename).suffix`;
   not in the set → UnsupportedFormatError) → format reader.
-- `.txt`/`.md`: decode `utf-8-sig`; on `UnicodeDecodeError` decode `cp1251`; a failure there → UnreadableFileError.
+- `.txt`/`.md`: bytes that start with a UTF-16 BOM (`codecs.BOM_UTF16_LE` or `codecs.BOM_UTF16_BE`) are decoded as
+  `utf-16`; everything else as `utf-8-sig`, then on `UnicodeDecodeError` as `cp1251`. A failed last decode, or a
+  decoded text that contains `"\0"` (UTF-16 without a BOM, UTF-32, a renamed binary file), → UnreadableFileError
+  "The text file cannot be decoded.": cp1251 accepts almost any byte, so without the NUL check such files became
+  unreadable text with no error.
 - **Unpacking limit:** `max_bytes` also bounds what one PDF or DOCX may unpack to, because a small compressed file
   can expand to gigabytes (a "zip bomb") before any text length check runs. Over the limit →
   FileTooLargeError ("The PDF file is too large when unpacked." / "The DOCX file is too large when unpacked."),
@@ -272,12 +275,32 @@ def extract_text(filename: str, data: bytes, max_bytes: int) -> str
   longer than `max_bytes` characters → FileTooLargeError (pages that share one large stream). pypdf itself catches
   the limit inside a form XObject (and never unpacks a page without fonts), logging a warning and skipping that
   content: memory stays bounded, the text is just missing (an empty result then fails `text_too_short`). Accepted;
-  no detection of pypdf's warnings. An encrypted file
-  (`reader.is_encrypted`) → UnreadableFileError.
+  no detection of pypdf's warnings. An encrypted file (`reader.is_encrypted`) is opened with the empty user
+  password: `reader.decrypt("") is pypdf.PasswordType.NOT_DECRYPTED` → UnreadableFileError "The PDF file is
+  encrypted."; otherwise it is read as usual. Such files (only copy or print restrictions) open in any viewer
+  without a password.
 - `.docx`: first open the archive with `zipfile.ZipFile`; when the sum of `file_size` over all entries is over
   `max_bytes` → FileTooLargeError (python-docx loads every part into memory; `zipfile` never unpacks an entry past
   its declared size, a lying entry fails its CRC → UnreadableFileError). Then `docx.Document(BytesIO(data))`;
-  paragraphs' text, then each table cell's text, joined with `"\n"`.
+  the text of every `w:p` in the body in document order, joined with `"\n"`. Walking the XML covers what
+  `document.paragraphs` and `row.cells` miss or repeat: content controls (`w:sdt`, block and inline), nested tables,
+  text boxes, merged cells (each once). A paragraph's text is the joined `text` of the `w:r` elements whose nearest
+  `w:p` ancestor is that paragraph (a text box is a paragraph inside a run). Runs inside `mc:Fallback` or
+  `w:moveFrom`, at any depth, are skipped: Word stores the same text a second time there (the fallback of `mc:Choice`,
+  the old place of a tracked move). A skipped paragraph leaves an empty line. Headers and footers are not read.
+  ```python
+  _REPEATED: Final = ("{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback", qn("w:moveFrom"))
+
+  def _belongs_to(run, paragraph) -> bool:
+      nearest = next(run.iterancestors(qn("w:p")))
+      return nearest is paragraph and next(run.iterancestors(*_REPEATED), None) is None
+
+  def _paragraph_text(paragraph) -> str:
+      return "".join(run.text for run in paragraph.iter(qn("w:r")) if _belongs_to(run, paragraph))
+
+  # in _read_docx, body = document.element.body:
+  parts = [_paragraph_text(p) for p in body.iter(qn("w:p"))]
+  ```
 - Damaged files raise many exception types from the parsers (pypdf, python-docx, zipfile, lxml), so **any
   other `Exception` raised while reading a PDF or DOCX** → UnreadableFileError ("The PDF file cannot be read." /
   "The DOCX file cannot be read."). The FileTooLargeError cases above are not turned into UnreadableFileError.
@@ -311,9 +334,10 @@ clean_text(x)` must be a test.
 def normalize_for_match(text: str) -> str
 def quote_exists(quote: str, source: str) -> bool
 ```
-- Normalization: map `“ ” „ ‟ « » ″` → `"`, `‘ ’ ‚ ‛ ′ `` ` `` → `'`, the dashes U+2010 `‐`, U+2011 `‑`
+- Normalization: first `unicodedata.normalize("NFKC", …)`, because stored texts went through it (5.2) and the model's
+  quote did not: the source has `No` and `...` where the model may write `№` and `…`. Then map `“ ” „ ‟ « » ″` → `"`, `‘ ’ ‚ ‛ ′ `` ` `` → `'`, the dashes U+2010 `‐`, U+2011 `‑`
   (non-breaking hyphen), U+2012 `‒`, U+2013 `–`, U+2014 `—`, U+2212 `−` → `-`, then `re.sub(r"\s+", " ", …)`, then
-  strip. The dash rule exists because models often write U+2011 where the source has `-` (seen on real calls, 7.4).
+  strip. NFKC turns `″` into two `′`, so it matches as `''`, on both sides alike. The dash rule exists because models often write U+2011 where the source has `-` (seen on real calls, 7.4).
 - `quote_exists`: normalized quote non-empty **and** a substring of the normalized source. Case-sensitive. No fuzzy
   matching; line-break hyphenation and other differences make the quote not found.
 
@@ -321,13 +345,13 @@ def quote_exists(quote: str, source: str) -> bool
 
 | Check | Where | Result |
 |---|---|---|
-| File bytes > `MAX_FILE_BYTES` | `/extract` | 413 `file_too_large` |
-| PDF/DOCX unpacks to > `MAX_FILE_BYTES` (5.1) | `/extract` | 413 `file_too_large` |
-| Extension not supported | `/extract` | 415 `unsupported_format` |
-| File cannot be parsed | `/extract` | 422 `unreadable_file` |
-| Clean text has < `MIN_TEXT_CHARS` meaningful chars | `/extract`, vacancy and resume submit | 422 `text_too_short` ("empty or scanned") |
+| File bytes > `MAX_FILE_BYTES` | `/files/text` | 413 `file_too_large` |
+| PDF/DOCX unpacks to > `MAX_FILE_BYTES` (5.1) | `/files/text` | 413 `file_too_large` |
+| Extension not supported | `/files/text` | 415 `unsupported_format` |
+| File cannot be parsed | `/files/text` | 422 `unreadable_file` |
+| Clean text has < `MIN_TEXT_CHARS` meaningful chars | `/files/text`, vacancy and resume submit | 422 `text_too_short` ("empty or scanned") |
 | Clean text > `MAX_TEXT_CHARS` | vacancy and resume submit | 422 `text_too_long` |
-| Over-limit text at `/extract` | `/extract` | **not an error**: returns `char_count > max_chars`; the UI warns and cuts |
+| Over-limit text at `/files/text` | `/files/text` | **not an error**: returns `char_count > max_chars`; the UI warns and cuts |
 | Resume text hash already in the session | resume submit | 200, `duplicate=true`, nothing stored |
 | Resume count ≥ `MAX_RESUMES_PER_SESSION` | resume submit | 409 `resume_limit_reached` |
 

@@ -20,7 +20,7 @@ from llm_resume_screening.api.dependencies import (
 )
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
-from tests.shared.factories.domain import SessionFactory
+from tests.shared.factories.domain import RequirementFactory, SessionFactory
 from tests.shared.fake_llm import FakeLlmClient
 from tests.unit.mocks import FakeSessionLocks
 
@@ -75,6 +75,12 @@ def use_session(app: FastAPI, locks: FakeSessionLocks) -> Callable[..., Session]
         return session
 
     return install
+
+
+@pytest.fixture
+def included(repo: Any) -> None:
+    """The session has an included requirement, so an evaluation may start."""
+    repo.list_requirements.return_value = [RequirementFactory.build(included=True)]
 
 
 @pytest.fixture

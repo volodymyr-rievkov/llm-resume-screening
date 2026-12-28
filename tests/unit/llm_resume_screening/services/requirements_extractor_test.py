@@ -323,14 +323,68 @@ async def test_fix_keeps_original_category(sleep):
     assert result[0].category is Category.MUST_HAVE
 
 
-@pytest.mark.parametrize("fail_at", [0, 1])
-async def test_provider_error_propagates(sleep, fail_at):
-    responses: list[str | LlmError] = (
-        [LlmProviderError("boom")] if fail_at == 0 else [extraction_json(BAD_QUOTE), LlmProviderError("boom")]
+REQUEST_ERRORS = [
+    pytest.param(LlmRateLimitError(3600), id="rate_limit"),
+    pytest.param(LlmProviderError("boom"), id="provider_error"),
+]
+
+
+@pytest.mark.parametrize("error", REQUEST_ERRORS)
+async def test_error_on_the_extraction_request_propagates(sleep, error):
+    with pytest.raises(type(error)):
+        await _run([error], sleep)
+
+
+@pytest.mark.parametrize("error", REQUEST_ERRORS)
+async def test_repair_error_keeps_the_extracted_items(sleep, error):
+    result, client = await _run([extraction_json(GOOD, BAD_QUOTE), error], sleep)
+
+    assert len(client.requests) == 2
+    assert [(r.text, r.quote_confirmed) for r in result] == [("Python experience", True), ("Kubernetes", False)]
+
+
+@pytest.mark.parametrize("error", REQUEST_ERRORS)
+async def test_fix_from_an_earlier_repair_survives_a_later_repair_error(sleep, error):
+    other_bad = (NICE, "Terraform", "Terraform is needed")
+    result, client = await _run(
+        [extraction_json(BAD_QUOTE, other_bad), repair_json(("R1", "Kubernetes", "Kubernetes is nice")), error], sleep
     )
 
-    with pytest.raises(LlmProviderError):
-        await _run(responses, sleep)
+    assert len(client.requests) == 3
+    assert [(r.quote, r.quote_confirmed) for r in result] == [
+        ("Kubernetes is nice", True),
+        ("Terraform is needed", False),
+    ]
+
+
+@pytest.mark.parametrize("error", REQUEST_ERRORS)
+async def test_repair_error_with_no_item_with_text_fails(sleep, error):
+    with pytest.raises(ExtractionFailedError) as raised:
+        await _run([extraction_json((CRITICAL, "  ", "Python")), error], sleep)
+
+    assert str(raised.value) == EXTRACTION_FAILED_MESSAGE
+
+
+@pytest.mark.parametrize("empty", ["", "   "])
+async def test_fix_with_an_empty_text_is_ignored(sleep, empty):
+    result, client = await _run(
+        [extraction_json(BAD_QUOTE), repair_json(("R1", empty, "Kubernetes is nice")), "bad"], sleep
+    )
+
+    assert len(client.requests) == 3
+    assert [(r.text, r.quote, r.quote_confirmed) for r in result] == [("Kubernetes", "Kubernetes is required", False)]
+
+
+async def test_usable_fix_after_an_empty_one_for_the_same_id_is_applied(sleep):
+    result, _ = await _run(
+        [
+            extraction_json(BAD_QUOTE),
+            repair_json(("R1", " ", "Docker"), ("R1", "Kubernetes", "Kubernetes is nice")),
+        ],
+        sleep,
+    )
+
+    assert [(r.text, r.quote, r.quote_confirmed) for r in result] == [("Kubernetes", "Kubernetes is nice", True)]
 
 
 async def test_rate_limit_waits_use_given_sleep(sleep, sleeps):

@@ -14,11 +14,6 @@ from llm_resume_screening.services.requirements_extractor import extract_require
 from llm_resume_screening.storage.repository import NewRequirement, Repository
 
 
-def _ensure_unlocked(session: Session) -> None:
-    if session.requirements_approved:
-        raise AppError(ErrorCode.REQUIREMENTS_LOCKED)
-
-
 def _clean_requirement_text(text: str, settings: Settings) -> str:
     stripped = text.strip()
     limit = allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
@@ -47,8 +42,8 @@ async def run_extraction(  # noqa: PLR0913 - signature fixed by SPEC 8.2
 ) -> list[Requirement]:
     if session.vacancy_text is None:
         raise AppError(ErrorCode.NO_VACANCY)
-    if session.requirements_approved and not replace:
-        raise AppError(ErrorCode.REQUIREMENTS_APPROVED)
+    if not replace and await repo.list_requirements(session.id):
+        raise AppError(ErrorCode.REQUIREMENTS_EXIST)
     extracted = await extract_requirements(client, session.vacancy_text, settings, sleep)
     seen: Counter[Category] = Counter()
     items = []
@@ -68,10 +63,14 @@ async def run_extraction(  # noqa: PLR0913 - signature fixed by SPEC 8.2
     return await repo.replace_requirements(session.id, items)
 
 
-async def add_requirement(
-    repo: Repository, session: Session, category: Category, text: str, settings: Settings
+async def add_requirement(  # noqa: PLR0913, PLR0917 - signature fixed by SPEC 8.2
+    repo: Repository,
+    runner: EvaluationRunner,
+    session: Session,
+    category: Category,
+    text: str,
+    settings: Settings,
 ) -> Requirement:
-    _ensure_unlocked(session)
     stripped = _clean_requirement_text(text, settings)
     _ensure_room(await repo.list_requirements(session.id), category)
     item = NewRequirement(
@@ -82,11 +81,13 @@ async def add_requirement(
         source=RequirementSource.MANUAL,
         included=True,
     )
+    await runner.cancel(session.id)  # workers hold a snapshot of the requirements
     return await repo.add_requirement(session.id, item)
 
 
 async def update_requirement(  # noqa: PLR0913 - signature fixed by SPEC 8.2
     repo: Repository,
+    runner: EvaluationRunner,
     session: Session,
     requirement_id: int,
     *,
@@ -95,7 +96,6 @@ async def update_requirement(  # noqa: PLR0913 - signature fixed by SPEC 8.2
     included: bool | None,
     settings: Settings,
 ) -> Requirement:
-    _ensure_unlocked(session)
     current = await repo.get_requirement(session.id, requirement_id)
     if current is None:
         raise AppError(ErrorCode.REQUIREMENT_NOT_FOUND)
@@ -108,21 +108,17 @@ async def update_requirement(  # noqa: PLR0913 - signature fixed by SPEC 8.2
             "included": current.included if included is None else included,
         }
     )
+    if updated == current:
+        return current
     if updated.included:
         others = [r for r in await repo.list_requirements(session.id) if r.id != current.id]
         _ensure_room(others, updated.category)
+    await runner.cancel(session.id)
     return await repo.update_requirement(updated)
 
 
-async def delete_requirement(repo: Repository, session: Session, requirement_id: int) -> None:
-    _ensure_unlocked(session)
+async def delete_requirement(repo: Repository, runner: EvaluationRunner, session: Session, requirement_id: int) -> None:
     if await repo.get_requirement(session.id, requirement_id) is None:
         raise AppError(ErrorCode.REQUIREMENT_NOT_FOUND)
+    await runner.cancel(session.id)
     await repo.delete_requirement(session.id, requirement_id)
-
-
-async def approve_requirements(repo: Repository, session: Session, settings: Settings) -> None:  # noqa: ARG001 - SPEC 8.2
-    _ensure_unlocked(session)
-    if not any(r.included for r in await repo.list_requirements(session.id)):
-        raise AppError(ErrorCode.NO_INCLUDED_REQUIREMENTS)
-    await repo.set_requirements_approved(session.id, approved=True)

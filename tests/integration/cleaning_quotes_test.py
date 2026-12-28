@@ -17,6 +17,12 @@ def test_quote_from_raw_text_is_found_in_cleaned_text(raw: str, quote: str) -> N
     assert quote_exists(clean_text(quote), clean_text(raw))
 
 
+@pytest.mark.parametrize("quote", ["\u2116 5", "Python\u2026", "40 m\u00b2"])
+def test_uncleaned_quote_is_found_in_cleaned_text(quote: str) -> None:
+    raw = "Project \u2116 5:  Python\u2026\r\nOffice of 40 m\u00b2"
+    assert quote_exists(quote, clean_text(raw))
+
+
 @pytest.mark.parametrize(
     "quote",
     ["PYTHON DEVELOPER", "", "   "],

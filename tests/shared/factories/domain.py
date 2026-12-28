@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
+from polyfactory import Use
 from polyfactory.factories.pydantic_factory import ModelFactory
 
 from llm_resume_screening.domain.models import (
@@ -11,6 +12,7 @@ from llm_resume_screening.domain.models import (
     ResumeStatus,
     Session,
 )
+from llm_resume_screening.services.resume_evaluator import EvaluationOutcome
 from llm_resume_screening.storage.repository import NewRequirement, NewResume
 
 FIXED_TIME = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -63,6 +65,16 @@ class RatingDraftFactory(ModelFactory[RatingDraft]):
     @classmethod
     def build(cls, factory_use_construct: bool = False, **kwargs: Any) -> RatingDraft:
         return super().build(factory_use_construct, **_normalize_rating_kwargs(kwargs))
+
+
+class EvaluationOutcomeFactory(ModelFactory[EvaluationOutcome]):
+    """A successful outcome unless overridden."""
+
+    __model__ = EvaluationOutcome
+
+    ratings = Use(RatingDraftFactory.batch, size=2)
+    error = None
+    rate_limited = False
 
 
 class NewRequirementFactory(ModelFactory[NewRequirement]):

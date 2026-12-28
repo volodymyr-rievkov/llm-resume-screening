@@ -104,25 +104,12 @@ async def test_delete_passes_service_error_through(http, mocker: MockerFixture, 
     assert (response.status_code, response.json()["detail"]["code"]) == (409, "resume_processing")
 
 
-async def test_retry_resets_resume_then_starts_runner(http, mocker: MockerFixture, repo, runner, use_session):
+async def test_there_is_no_retry_route(http, runner, use_session):
     session = use_session()
-    resume = ResumeFactory.build(status=ResumeStatus.PENDING, error=None)
-    retry = mocker.patch.object(resumes_service, "retry_resume", return_value=resume)
-    runner.start.side_effect = lambda _id: retry.assert_awaited_once_with(repo, session, 5)
 
     response = await http.post(_url(session, "/5/retry"))
 
-    assert (response.status_code, response.json()) == (200, _out(resume))
-    runner.start.assert_called_once_with(session.id)
-
-
-async def test_retry_error_does_not_start_runner(http, mocker: MockerFixture, runner, use_session):
-    session = use_session()
-    mocker.patch.object(resumes_service, "retry_resume", side_effect=AppError(ErrorCode.INVALID_STATE, "no"))
-
-    response = await http.post(_url(session, "/5/retry"))
-
-    assert (response.status_code, response.json()["detail"]["code"]) == (409, "invalid_state")
+    assert response.status_code == 404
     runner.start.assert_not_called()
 
 

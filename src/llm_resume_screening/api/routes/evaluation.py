@@ -25,8 +25,9 @@ async def start_evaluation(
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> Response:
     async with locks.hold(repo, session.id) as fresh:
-        if not fresh.requirements_approved:
-            raise AppError(ErrorCode.REQUIREMENTS_NOT_APPROVED)
+        if not any(r.included for r in await repo.list_requirements(fresh.id)):
+            raise AppError(ErrorCode.NO_INCLUDED_REQUIREMENTS)
+        await repo.requeue_failed(fresh.id)
         runner.start(fresh.id)
     return Response(status_code=HTTPStatus.ACCEPTED)
 

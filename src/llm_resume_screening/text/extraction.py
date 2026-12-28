@@ -1,5 +1,6 @@
 """Raw text extraction from uploaded files; see specs/resume-screening-prototype/SPEC.md §5.1."""
 
+import codecs
 import zipfile
 from collections.abc import Sequence
 from io import BytesIO
@@ -8,7 +9,10 @@ from typing import Final
 
 import pypdf
 from docx import Document
-from pypdf import PageObject, PdfReader
+from docx.oxml.ns import qn
+from docx.oxml.text.paragraph import CT_P
+from docx.oxml.text.run import CT_R
+from pypdf import PageObject, PasswordType, PdfReader
 from pypdf.errors import LimitReachedError
 
 SUPPORTED_EXTENSIONS: Final = frozenset({".txt", ".md", ".pdf", ".docx"})
@@ -25,6 +29,9 @@ _PDF_UNPACKING_LIMITS: Final = (
 )
 _PDF_TOO_LARGE: Final = "The PDF file is too large when unpacked."
 _DOCX_TOO_LARGE: Final = "The DOCX file is too large when unpacked."
+_UTF16_BOMS: Final = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+# Word stores a second copy of the text there: the fallback of a choice, the old place of a tracked move
+_REPEATED: Final = ("{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback", qn("w:moveFrom"))
 
 
 class ExtractionError(Exception):
@@ -45,16 +52,24 @@ class UnreadableFileError(ExtractionError):
     code = "unreadable_file"
 
 
+def _decode_text(data: bytes) -> str | None:
+    """Decode by the UTF-16 BOM, else as UTF-8 or cp1251; None when that fails."""
+    encodings = ("utf-16",) if data.startswith(_UTF16_BOMS) else ("utf-8-sig", "cp1251")
+    for encoding in encodings:
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
 def _read_plain_text(data: bytes) -> str:
-    try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        pass
-    try:
-        return data.decode("cp1251")
-    except UnicodeDecodeError as error:
+    text = _decode_text(data)
+    # cp1251 accepts almost any byte, so a NUL marks a file that is not text in these encodings
+    if text is None or "\0" in text:
         msg = "The text file cannot be decoded."
-        raise UnreadableFileError(msg) from error
+        raise UnreadableFileError(msg)
+    return text
 
 
 def _join_pages(pages: Sequence[PageObject], max_length: int) -> str:
@@ -75,7 +90,8 @@ def _read_pdf(data: bytes, max_bytes: int) -> str:
         # context-local, so it has to be applied in the thread that reads the file
         with pypdf.apply_configuration(None, **dict.fromkeys(_PDF_UNPACKING_LIMITS, max_bytes)):
             reader = PdfReader(BytesIO(data))
-            encrypted = reader.is_encrypted
+            # a file with only usage restrictions opens with the empty user password
+            encrypted = reader.is_encrypted and reader.decrypt("") is PasswordType.NOT_DECRYPTED
             text = "" if encrypted else _join_pages(reader.pages, max_bytes)
     except FileTooLargeError:
         raise
@@ -96,12 +112,21 @@ def _check_docx_unpacked_size(data: bytes, max_bytes: int) -> None:
             raise FileTooLargeError(_DOCX_TOO_LARGE)
 
 
+def _belongs_to(run: CT_R, paragraph: CT_P) -> bool:
+    """True for a run of this paragraph itself, not of one nested inside it, that is no repeated copy."""
+    nearest = next(run.iterancestors(qn("w:p")))
+    return nearest is paragraph and next(run.iterancestors(*_REPEATED), None) is None
+
+
+def _paragraph_text(paragraph: CT_P) -> str:
+    return "".join(run.text for run in paragraph.iter(qn("w:r")) if _belongs_to(run, paragraph))
+
+
 def _read_docx(data: bytes, max_bytes: int) -> str:
     try:
         _check_docx_unpacked_size(data, max_bytes)
         document = Document(BytesIO(data))
-        parts = [paragraph.text for paragraph in document.paragraphs]
-        parts.extend(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+        parts = [_paragraph_text(p) for p in document.element.body.iter(qn("w:p"))]
     except FileTooLargeError:
         raise
     except Exception as error:

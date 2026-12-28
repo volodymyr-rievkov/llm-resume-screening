@@ -13,7 +13,7 @@ from llm_resume_screening.text.cleaning import replace_lone_surrogates
 SafeText = Annotated[str, AfterValidator(replace_lone_surrogates)]
 
 
-class ExtractOut(BaseModel):
+class FileTextOut(BaseModel):
     text: str
     char_count: int
     max_chars: int
@@ -26,7 +26,6 @@ class SessionCreatedOut(BaseModel):
 class SessionOut(BaseModel):
     session_id: str
     has_vacancy: bool
-    requirements_approved: bool
     resume_count: int
     max_resumes: int
 
@@ -65,14 +64,12 @@ class RequirementOut(BaseModel):
 class RequirementsOut(BaseModel):
     items: list[RequirementOut]
     limits: dict[Category, int]
-    approved: bool
 
     @classmethod
-    def from_domain(cls, requirements: Sequence[Requirement], *, approved: bool, settings: Settings) -> Self:
+    def from_domain(cls, requirements: Sequence[Requirement], settings: Settings) -> Self:
         return cls(
             items=[RequirementOut.from_domain(r, settings) for r in requirements],
             limits=dict(CATEGORY_LIMITS),
-            approved=approved,
         )
 
 

@@ -1,8 +1,11 @@
+import codecs
 import dataclasses
 import zipfile
+from io import BytesIO
 
 import pypdf
 import pytest
+from pypdf import PasswordType
 from pypdf.errors import LimitReachedError, PdfReadError
 from pytest_mock import MockerFixture
 
@@ -14,14 +17,21 @@ from llm_resume_screening.text.extraction import (
     UnsupportedFormatError,
     extract_text,
 )
-from tests.shared.factories.files import zip_bytes
+from tests.shared.factories.files import (
+    STRUCTURED_DOCX_LINES,
+    docx_bytes,
+    structured_docx_bytes,
+    zip_bytes,
+)
 
 MAX_BYTES = 100
 CYRILLIC = "\u041f\u0440\u0438\u0432\u0456\u0442"
 EMPTY_ZIP = zip_bytes({})  # passes the unpacked-size check, so the patched `Document` is reached
 UNPACK_LIMIT = 1_000
+DOCX_MAX_BYTES = 1_000_000  # a real DOCX is far larger than MAX_BYTES
 PDF_TOO_LARGE = "The PDF file is too large when unpacked."
 DOCX_TOO_LARGE = "The DOCX file is too large when unpacked."
+UNDECODABLE = "The text file cannot be decoded."
 
 
 def test_error_codes() -> None:
@@ -70,6 +80,33 @@ def test_txt_undecodable_is_unreadable() -> None:
         extract_text("a.txt", b"\x98", MAX_BYTES)
 
 
+@pytest.mark.parametrize("filename", ["a.txt", "a.md"])
+@pytest.mark.parametrize(
+    ("bom", "encoding"),
+    [
+        pytest.param(codecs.BOM_UTF16_LE, "utf-16-le", id="little-endian"),
+        pytest.param(codecs.BOM_UTF16_BE, "utf-16-be", id="big-endian"),
+    ],
+)
+def test_text_utf16_with_bom_is_decoded(filename: str, bom: bytes, encoding: str) -> None:
+    assert extract_text(filename, bom + CYRILLIC.encode(encoding), MAX_BYTES) == CYRILLIC
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(f"{CYRILLIC} 5".encode("utf-16-le"), id="utf16-without-bom"),
+        pytest.param(codecs.BOM_UTF32_LE + CYRILLIC.encode("utf-32-le"), id="utf32-le"),
+        pytest.param(codecs.BOM_UTF32_BE + CYRILLIC.encode("utf-32-be"), id="utf32-be"),
+        pytest.param(b"ab\x00cd", id="nul-byte"),
+        pytest.param(codecs.BOM_UTF16_LE + b"a\x00b", id="truncated-utf16"),
+    ],
+)
+def test_text_that_cannot_be_decoded_is_unreadable(data: bytes) -> None:
+    with pytest.raises(UnreadableFileError, match=UNDECODABLE):
+        extract_text("a.txt", data, MAX_BYTES)
+
+
 def test_md_decoded() -> None:
     assert extract_text("a.md", b"# Title", MAX_BYTES) == "# Title"
 
@@ -84,12 +121,35 @@ def test_pdf_pages_joined_and_none_becomes_empty(mocker: MockerFixture) -> None:
     assert extract_text("a.pdf", b"data", MAX_BYTES) == "one\n\nthree"
 
 
-def test_pdf_encrypted_is_unreadable(mocker: MockerFixture) -> None:
-    reader = mocker.Mock(is_encrypted=True, pages=[])
+def test_pdf_encrypted_that_the_empty_password_does_not_open_is_unreadable(mocker: MockerFixture) -> None:
+    page = mocker.Mock()
+    reader = mocker.Mock(is_encrypted=True, pages=[page])
+    reader.decrypt.return_value = PasswordType.NOT_DECRYPTED
     mocker.patch.object(extraction, "PdfReader", return_value=reader)
-    with pytest.raises(UnreadableFileError) as info:
+    with pytest.raises(UnreadableFileError, match=r"The PDF file is encrypted\.") as info:
         extract_text("a.pdf", b"data", MAX_BYTES)
     assert info.value.code == "unreadable_file"
+    page.extract_text.assert_not_called()
+
+
+@pytest.mark.parametrize("password_type", [PasswordType.USER_PASSWORD, PasswordType.OWNER_PASSWORD])
+def test_pdf_encrypted_that_the_empty_password_opens_is_read(
+    mocker: MockerFixture, password_type: PasswordType
+) -> None:
+    page = mocker.Mock()
+    page.extract_text.return_value = "hello"
+    reader = mocker.Mock(is_encrypted=True, pages=[page])
+    reader.decrypt.return_value = password_type
+    mocker.patch.object(extraction, "PdfReader", return_value=reader)
+    assert extract_text("a.pdf", b"data", MAX_BYTES) == "hello"
+    reader.decrypt.assert_called_once_with("")
+
+
+def test_pdf_that_is_not_encrypted_is_not_decrypted(mocker: MockerFixture) -> None:
+    reader = mocker.Mock(is_encrypted=False, pages=[])
+    mocker.patch.object(extraction, "PdfReader", return_value=reader)
+    extract_text("a.pdf", b"data", MAX_BYTES)
+    reader.decrypt.assert_not_called()
 
 
 def test_pdf_reader_error_is_unreadable(mocker: MockerFixture) -> None:
@@ -107,13 +167,29 @@ def test_pdf_page_error_is_unreadable(mocker: MockerFixture) -> None:
         extract_text("a.pdf", b"data", MAX_BYTES)
 
 
-def test_docx_paragraphs_then_table_cells(mocker: MockerFixture) -> None:
-    cells = [mocker.Mock(text="c1"), mocker.Mock(text="c2")]
-    table = mocker.Mock()
-    table.rows = [mocker.Mock(cells=cells)]
-    document = mocker.Mock(paragraphs=[mocker.Mock(text="p1"), mocker.Mock(text="p2")], tables=[table])
-    mocker.patch.object(extraction, "Document", return_value=document)
-    assert extract_text("a.docx", EMPTY_ZIP, MAX_BYTES) == "p1\np2\nc1\nc2"
+def test_docx_paragraphs_then_table_cells() -> None:
+    data = docx_bytes(["p1", "p2"], ["c1", "c2"])
+    assert extract_text("a.docx", data, DOCX_MAX_BYTES) == "p1\np2\nc1\nc2"
+
+
+def test_docx_table_between_paragraphs_is_read_between_them() -> None:
+    data = docx_bytes(["before"], ["c1", "c2"], closing=["after"])
+    assert extract_text("a.docx", data, DOCX_MAX_BYTES) == "before\nc1\nc2\nafter"
+
+
+def test_docx_tab_and_line_break_are_kept() -> None:
+    data = docx_bytes(["a\tb\nc"], [])
+    assert extract_text("a.docx", data, DOCX_MAX_BYTES) == "a\tb\nc"
+
+
+def test_docx_repeated_copies_are_skipped_and_leave_an_empty_line() -> None:
+    alternate, between, moved, closing = STRUCTURED_DOCX_LINES[-4:]
+    text = extract_text("a.docx", structured_docx_bytes(), DOCX_MAX_BYTES)
+    assert text.endswith(f"\n{alternate}\n\n{between}\n{moved}\n{closing}")
+
+
+def test_docx_empty_document_gives_empty_text() -> None:
+    assert extract_text("a.docx", docx_bytes([], []), DOCX_MAX_BYTES) == ""
 
 
 @pytest.mark.parametrize("error", [zipfile.BadZipFile("x"), KeyError("x"), ValueError("x")])
@@ -161,9 +237,11 @@ def test_docx_unpacking_over_the_limit_is_too_large(mocker: MockerFixture, entri
     document.assert_not_called()
 
 
-def test_docx_unpacking_to_exactly_the_limit_is_parsed(mocker: MockerFixture) -> None:
-    mocker.patch.object(extraction, "Document", return_value=mocker.Mock(paragraphs=[], tables=[]))
-    assert extract_text("a.docx", zip_bytes({"a": b"x" * UNPACK_LIMIT}), UNPACK_LIMIT) == ""
+def test_docx_unpacking_to_exactly_the_limit_is_parsed() -> None:
+    data = docx_bytes([], [])
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        limit = sum(info.file_size for info in archive.infolist())
+    assert extract_text("a.docx", data, limit) == ""
 
 
 def test_docx_that_is_not_a_zip_is_unreadable() -> None:

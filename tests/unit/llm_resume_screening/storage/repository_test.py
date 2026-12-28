@@ -26,9 +26,9 @@ from tests.shared.factories.domain import (
 from tests.unit.mocks import make_connection, row_of
 
 
-@pytest.mark.parametrize("approved", [True, False])
-def test_session_from_row_round_trips(approved: bool) -> None:
-    session = SessionFactory.build(requirements_approved=approved)
+@pytest.mark.parametrize("vacancy_text", ["vacancy", None])
+def test_session_from_row_round_trips(vacancy_text: str | None) -> None:
+    session = SessionFactory.build(vacancy_text=vacancy_text)
 
     assert session_from_row(row_of(session)) == session
 
@@ -49,7 +49,6 @@ async def test_create_session_inserts_new_session_with_now_and_commits(repositor
         created_at=FIXED_TIME,
         last_activity_at=FIXED_TIME,
         vacancy_text=None,
-        requirements_approved=False,
     )
     assert len(session.id) == 32
     conn.execute.assert_called_once()
@@ -92,19 +91,19 @@ async def test_delete_expired_sessions_uses_cutoff_and_returns_count() -> None:
     conn.commit.assert_awaited_once()
 
 
-async def test_set_vacancy_updates_session_and_clears_children_in_one_commit(repository: Repository, conn) -> None:
+async def test_set_vacancy_updates_session_deletes_requirements_and_resets_resumes_in_one_commit(
+    repository: Repository, conn
+) -> None:
     await repository.set_vacancy("s1", "vacancy text")
 
     statements = [call.args[0] for call in conn.execute.call_args_list]
-    assert len(statements) == 3
+    assert [sql.split()[0:3] for sql in statements] == [
+        ["UPDATE", "sessions", "SET"],
+        ["DELETE", "FROM", "requirements"],
+        ["UPDATE", "resumes", "SET"],
+    ]
     assert conn.execute.call_args_list[0].args[1] == ("vacancy text", "s1")
-    conn.commit.assert_awaited_once()
-
-
-async def test_set_requirements_approved_stores_flag_as_int(repository: Repository, conn) -> None:
-    await repository.set_requirements_approved("s1", True)
-
-    assert conn.execute.call_args.args[1] == (1, "s1")
+    assert conn.execute.call_args_list[2].args[1] == (ResumeStatus.PENDING.value, "s1")
     conn.commit.assert_awaited_once()
 
 
@@ -129,11 +128,11 @@ async def test_replace_requirements_deletes_old_inserts_each_and_commits_once() 
     result = await repository.replace_requirements(requirement.session_id, items)
 
     assert result == [requirement, requirement]
-    assert conn.execute.call_count == 5
+    assert conn.execute.call_count == 4
     conn.commit.assert_awaited_once()
 
 
-async def test_replace_requirements_with_no_items_resets_resumes_and_approval() -> None:
+async def test_replace_requirements_with_no_items_resets_resumes() -> None:
     conn = make_connection()
     repository = Repository(conn, lambda: FIXED_TIME)
 
@@ -142,11 +141,9 @@ async def test_replace_requirements_with_no_items_resets_resumes_and_approval() 
     assert [sql.split()[0:3] for sql in statements] == [
         ["DELETE", "FROM", "requirements"],
         ["UPDATE", "resumes", "SET"],
-        ["UPDATE", "sessions", "SET"],
     ]
     assert "error = NULL" in statements[1]
     assert "model = NULL" in statements[1]
-    assert "requirements_approved = 0" in statements[2]
     conn.commit.assert_awaited_once()
 
 
@@ -172,7 +169,7 @@ async def test_update_requirement_writes_all_fields_and_returns_it(repository: R
     result = await repository.update_requirement(requirement)
 
     assert result == requirement
-    params = conn.execute.call_args.args[1]
+    params = conn.execute.call_args_list[1].args[1]  # after the ratings delete, before the status refresh
     assert params[-2:] == (requirement.id, requirement.session_id)
     conn.commit.assert_awaited_once()
 
@@ -180,7 +177,7 @@ async def test_update_requirement_writes_all_fields_and_returns_it(repository: R
 async def test_delete_requirement_commits(repository: Repository, conn) -> None:
     await repository.delete_requirement("s1", 7)
 
-    assert conn.execute.call_args.args[1] == (7, "s1")
+    assert conn.execute.call_args_list[0].args[1] == (7, "s1")
     conn.commit.assert_awaited_once()
 
 
@@ -246,17 +243,36 @@ async def test_delete_resume_reports_whether_a_row_was_deleted(rowcount: int, de
     conn.commit.assert_awaited_once()
 
 
-async def test_set_resume_status_writes_status_error_and_model(repository: Repository, conn) -> None:
-    await repository.set_resume_status(5, ResumeStatus.FAILED, error="boom", model="m")
+async def test_set_resume_status_writes_status_and_error_only(repository: Repository, conn) -> None:
+    await repository.set_resume_status(5, ResumeStatus.FAILED, error="boom")
 
-    assert conn.execute.call_args.args[1] == (ResumeStatus.FAILED.value, "boom", "m", 5)
+    query, params = conn.execute.call_args.args
+    assert params == (ResumeStatus.FAILED.value, "boom", 5)
+    assert "model" not in query
     conn.commit.assert_awaited_once()
 
 
-async def test_set_resume_status_defaults_error_and_model_to_none(repository: Repository, conn) -> None:
+async def test_set_resume_status_without_error_passes_none(repository: Repository, conn) -> None:
     await repository.set_resume_status(5, ResumeStatus.PENDING)
 
-    assert conn.execute.call_args.args[1] == (ResumeStatus.PENDING.value, None, None, 5)
+    assert conn.execute.call_args.args[1] == (ResumeStatus.PENDING.value, None, 5)
+    conn.commit.assert_awaited_once()
+
+
+async def test_requeue_failed_returns_count_and_commits_once() -> None:
+    conn = make_connection(rowcount=2)
+
+    assert await Repository(conn, lambda: FIXED_TIME).requeue_failed("s1") == 2
+    assert conn.execute.call_args.args[1] == (ResumeStatus.PENDING.value, "s1", ResumeStatus.FAILED.value)
+    conn.commit.assert_awaited_once()
+
+
+async def test_list_rated_requirement_ids_returns_the_ids_of_the_resume() -> None:
+    conn = make_connection([{"requirement_id": 3}, {"requirement_id": 4}])
+
+    assert await Repository(conn, lambda: FIXED_TIME).list_rated_requirement_ids(9) == {3, 4}
+    assert conn.execute.call_args.args[1] == (9,)
+    conn.commit.assert_awaited_once()
 
 
 async def test_claim_next_pending_returns_claimed_resume_or_none() -> None:
@@ -282,12 +298,13 @@ async def test_reset_processing_returns_count(session_id: str | None, scoped: bo
     assert params == (ResumeStatus.PENDING.value, ResumeStatus.PROCESSING.value, *([session_id] if scoped else []))
 
 
-async def test_save_ratings_replaces_existing_in_one_commit(repository: Repository, conn) -> None:
+async def test_save_ratings_upserts_each_draft_and_writes_the_model_in_one_commit(repository: Repository, conn) -> None:
     drafts = RatingDraftFactory.batch(2, rating=2)
 
-    await repository.save_ratings(9, drafts)
+    await repository.save_ratings(9, drafts, "m")
 
-    assert conn.execute.call_args.args[1] == (9,)
+    assert conn.execute.call_args.args[1] == ("m", 9)
+    conn.execute.assert_called_once()
     rows = conn.executemany.await_args.args[1]
     assert [row[:2] for row in rows] == [(9, d.requirement_id) for d in drafts]
     assert rows[0][2:] == (drafts[0].rating, drafts[0].explanation, drafts[0].quote, int(drafts[0].evidence_confirmed))
@@ -326,6 +343,7 @@ READ_CASES = [
     pytest.param(lambda r: r.list_resumes("s"), [], id="list_resumes"),
     pytest.param(lambda r: r.count_resumes("s"), [{"count": 0}], id="count_resumes"),
     pytest.param(lambda r: r.list_ratings("s"), [], id="list_ratings"),
+    pytest.param(lambda r: r.list_rated_requirement_ids(1), [], id="list_rated_requirement_ids"),
     pytest.param(lambda r: r.read_results_inputs("s"), [], id="read_results_inputs"),
 ]
 WRITE_CASES = [
@@ -334,7 +352,6 @@ WRITE_CASES = [
     pytest.param(lambda r: r.delete_session("s"), id="delete_session"),
     pytest.param(lambda r: r.delete_expired_sessions(timedelta(hours=1)), id="delete_expired_sessions"),
     pytest.param(lambda r: r.set_vacancy("s", "text"), id="set_vacancy"),
-    pytest.param(lambda r: r.set_requirements_approved("s", True), id="set_requirements_approved"),
     pytest.param(lambda r: r.replace_requirements("s", [NewRequirementFactory.build()]), id="replace_requirements"),
     pytest.param(lambda r: r.add_requirement("s", NewRequirementFactory.build()), id="add_requirement"),
     pytest.param(lambda r: r.update_requirement(RequirementFactory.build()), id="update_requirement"),
@@ -344,7 +361,8 @@ WRITE_CASES = [
     pytest.param(lambda r: r.set_resume_status(1, ResumeStatus.DONE), id="set_resume_status"),
     pytest.param(lambda r: r.claim_next_pending("s"), id="claim_next_pending"),
     pytest.param(lambda r: r.reset_processing(), id="reset_processing"),
-    pytest.param(lambda r: r.save_ratings(1, RatingDraftFactory.batch(1)), id="save_ratings"),
+    pytest.param(lambda r: r.requeue_failed("s"), id="requeue_failed"),
+    pytest.param(lambda r: r.save_ratings(1, RatingDraftFactory.batch(1), "m"), id="save_ratings"),
 ]
 LOCK_WAIT = 1  # seconds; a broken lock fails a test instead of hanging it
 
@@ -363,6 +381,33 @@ async def test_read_methods_commit_once_inside_the_transaction(call, rows) -> No
 async def test_failing_method_rolls_back_without_commit_and_reraises(call) -> None:
     conn = make_connection()
     conn.execute.side_effect = RuntimeError("boom")
+    conn.executemany.side_effect = RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await call(Repository(conn, lambda: FIXED_TIME))
+
+    conn.rollback.assert_awaited_once()
+    conn.commit.assert_not_called()
+
+
+REFRESHING_EDITS = [
+    pytest.param(lambda r: r.add_requirement("s", NewRequirementFactory.build()), id="add_requirement"),
+    pytest.param(lambda r: r.update_requirement(RequirementFactory.build()), id="update_requirement"),
+    pytest.param(lambda r: r.delete_requirement("s", 1), id="delete_requirement"),
+]
+
+
+@pytest.mark.parametrize("call", REFRESHING_EDITS)
+async def test_failing_status_refresh_rolls_the_edit_back(call) -> None:
+    conn = make_connection([row_of(RequirementFactory.build())])
+    cursor_context = conn.execute.return_value
+
+    def execute(sql: str, _params: object = ()) -> object:
+        if sql.startswith("UPDATE resumes"):
+            raise RuntimeError("boom")
+        return cursor_context
+
+    conn.execute.side_effect = execute
 
     with pytest.raises(RuntimeError, match="boom"):
         await call(Repository(conn, lambda: FIXED_TIME))

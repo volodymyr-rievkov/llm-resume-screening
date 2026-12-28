@@ -9,8 +9,13 @@ from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import RatingDraft, Resume, ResumeStatus
 from llm_resume_screening.services import evaluation_runner
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
-from llm_resume_screening.services.resume_evaluator import EvaluationFailedError, EvaluationRateLimitedError
-from tests.shared.factories.domain import RatingDraftFactory, RequirementFactory, ResumeFactory, SessionFactory
+from llm_resume_screening.services.resume_evaluator import EvaluationOutcome
+from tests.shared.factories.domain import (
+    EvaluationOutcomeFactory,
+    RatingDraftFactory,
+    RequirementFactory,
+    ResumeFactory,
+)
 from tests.shared.fake_llm import FakeLlmClient
 
 SESSION_ID = "session-1"
@@ -40,16 +45,22 @@ def drafts() -> list[RatingDraft]:
 
 
 @pytest.fixture
+def limited_outcome() -> EvaluationOutcome:
+    return EvaluationOutcomeFactory.build(ratings=[], error=RATE_LIMIT_MESSAGE, rate_limited=True)
+
+
+@pytest.fixture
 def evaluate(mocker: MockerFixture, drafts: list[RatingDraft]) -> Any:
-    return mocker.patch.object(evaluation_runner, "evaluate_resume", return_value=drafts)
+    outcome = EvaluationOutcomeFactory.build(ratings=drafts)
+    return mocker.patch.object(evaluation_runner, "evaluate_resume", return_value=outcome)
 
 
 @pytest.fixture
 def build_runner(
     repo: Any, client: FakeLlmClient, sleep: Any, included: list[Any], settings: Settings
 ) -> Callable[[int], EvaluationRunner]:
-    repo.get_session.return_value = SessionFactory.build(id=SESSION_ID, requirements_approved=True)
     repo.list_requirements.return_value = [*included, RequirementFactory.build(included=False)]
+    repo.list_rated_requirement_ids.return_value = set()
 
     def build(concurrency: int = 1) -> EvaluationRunner:
         return EvaluationRunner(repo, client, settings.model_copy(update={CONCURRENCY: concurrency}), sleep)
@@ -99,8 +110,8 @@ async def test_success_saves_ratings_and_marks_done(
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
-    repo.save_ratings.assert_awaited_once_with(resume.id, drafts)
-    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.DONE, model=client.model)
+    repo.save_ratings.assert_awaited_once_with(resume.id, drafts, client.model)
+    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.DONE)
 
 
 async def test_evaluates_with_the_included_requirements(
@@ -116,27 +127,92 @@ async def test_evaluates_with_the_included_requirements(
     evaluate.assert_awaited_once_with(*expected_call(resume.text))
 
 
-async def test_failed_evaluation_marks_failed_and_batch_continues(
-    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient, drafts: list[RatingDraft]
+async def test_only_requirements_without_a_stored_rating_are_sent(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, included: list[Any]
+) -> None:
+    resume = ResumeFactory.build()
+    _queue(repo, [resume])
+    repo.list_rated_requirement_ids.return_value = {included[0].id}
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.list_rated_requirement_ids.assert_awaited_once_with(resume.id)
+    assert evaluate.await_args.args[1] == included[1:]
+
+
+async def test_nothing_missing_evaluates_an_empty_list_and_marks_done(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, included: list[Any]
+) -> None:
+    resume = ResumeFactory.build()
+    _queue(repo, [resume])
+    repo.list_rated_requirement_ids.return_value = {requirement.id for requirement in included}
+    evaluate.return_value = EvaluationOutcomeFactory.build(ratings=[])
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    assert evaluate.await_args.args[1] == []
+    repo.save_ratings.assert_not_called()
+    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.DONE)
+
+
+async def test_a_failing_rated_lookup_marks_only_that_resume_failed(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient
 ) -> None:
     first, second = ResumeFactory.build(), ResumeFactory.build()
     _queue(repo, [first, second])
-    evaluate.side_effect = [EvaluationFailedError("boom"), drafts]
+    repo.list_rated_requirement_ids.side_effect = [RuntimeError("disk"), set()]
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.set_resume_status.assert_any_await(
+        first.id, ResumeStatus.FAILED, error=evaluation_runner.UNEXPECTED_ERROR_MESSAGE
+    )
+    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE)
+    evaluate.assert_awaited_once()
+
+
+async def test_failed_evaluation_marks_failed_and_batch_continues(
+    runner: EvaluationRunner,
+    repo: Any,
+    evaluate: Any,
+    client: FakeLlmClient,
+    drafts: list[RatingDraft],
+) -> None:
+    first, second = ResumeFactory.build(), ResumeFactory.build()
+    _queue(repo, [first, second])
+    evaluate.side_effect = [EvaluationOutcomeFactory.build(ratings=[], error="boom"), evaluate.return_value]
 
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
     repo.set_resume_status.assert_any_await(first.id, ResumeStatus.FAILED, error="boom")
-    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE, model=client.model)
-    repo.save_ratings.assert_awaited_once_with(second.id, drafts)
+    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE)
+    repo.save_ratings.assert_awaited_once_with(second.id, drafts, client.model)
+
+
+async def test_failed_evaluation_with_usable_ratings_saves_them_with_the_model(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient, drafts: list[RatingDraft]
+) -> None:
+    resume = ResumeFactory.build()
+    _queue(repo, [resume])
+    evaluate.return_value = EvaluationOutcomeFactory.build(ratings=drafts, error="boom")
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.save_ratings.assert_awaited_once_with(resume.id, drafts, client.model)
+    repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.FAILED, error="boom")
 
 
 async def test_rate_limit_stops_batch_and_leaves_the_rest_pending(
-    runner: EvaluationRunner, repo: Any, evaluate: Any
+    runner: EvaluationRunner, repo: Any, evaluate: Any, limited_outcome: EvaluationOutcome
 ) -> None:
     resumes = ResumeFactory.batch(3)
     _queue(repo, resumes)
-    evaluate.side_effect = EvaluationRateLimitedError(RATE_LIMIT_MESSAGE)
+    evaluate.return_value = limited_outcome
 
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
@@ -147,25 +223,42 @@ async def test_rate_limit_stops_batch_and_leaves_the_rest_pending(
     assert not runner.is_running(SESSION_ID)
 
 
+async def test_rate_limit_with_every_rating_usable_marks_done_and_stops_the_batch(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient, drafts: list[RatingDraft]
+) -> None:
+    resumes = ResumeFactory.batch(2)
+    _queue(repo, resumes)
+    evaluate.return_value = EvaluationOutcomeFactory.build(ratings=drafts, rate_limited=True)
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.save_ratings.assert_awaited_once_with(resumes[0].id, drafts, client.model)
+    repo.set_resume_status.assert_awaited_once_with(resumes[0].id, ResumeStatus.DONE)
+    repo.claim_next_pending.assert_awaited_once()
+
+
 async def test_rate_limit_lets_the_other_worker_finish_its_resume(
     build_runner: Callable[[int], EvaluationRunner],
     repo: Any,
     evaluate: Any,
     client: FakeLlmClient,
-    drafts: list[RatingDraft],
+    limited_outcome: EvaluationOutcome,
 ) -> None:
     runner = build_runner(2)
     limited, finishing, untouched = ResumeFactory.batch(3)
     _queue(repo, [limited, finishing, untouched])
     finishing_started, release = asyncio.Event(), asyncio.Event()
 
-    async def run(_client: Any, _requirements: Any, text: str, *_rest: Any) -> list[RatingDraft]:
+    success: EvaluationOutcome = evaluate.return_value
+
+    async def run(_client: Any, _requirements: Any, text: str, *_rest: Any) -> EvaluationOutcome:
         if text == limited.text:
             await asyncio.wait_for(finishing_started.wait(), timeout=WAIT_TIMEOUT)
-            raise EvaluationRateLimitedError(RATE_LIMIT_MESSAGE)
+            return limited_outcome
         finishing_started.set()
         await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
-        return drafts
+        return success
 
     evaluate.side_effect = run
 
@@ -176,28 +269,33 @@ async def test_rate_limit_lets_the_other_worker_finish_its_resume(
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
     repo.set_resume_status.assert_any_await(limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE)
-    repo.set_resume_status.assert_any_await(finishing.id, ResumeStatus.DONE, model=client.model)
+    repo.set_resume_status.assert_any_await(finishing.id, ResumeStatus.DONE)
     assert repo.claim_next_pending.await_count == 2
     assert untouched.id not in {call.args[0] for call in repo.set_resume_status.await_args_list}
 
 
 async def test_rate_limit_stops_claiming_before_the_failed_status_is_recorded(
-    build_runner: Callable[[int], EvaluationRunner], repo: Any, evaluate: Any, drafts: list[RatingDraft]
+    build_runner: Callable[[int], EvaluationRunner],
+    repo: Any,
+    evaluate: Any,
+    limited_outcome: EvaluationOutcome,
 ) -> None:
     runner = build_runner(2)
     limited, finishing, untouched = ResumeFactory.batch(3)
     _queue(repo, [limited, finishing, untouched])
     finishing_started, failure_recording, write_gate = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def run(_client: Any, _requirements: Any, text: str, *_rest: Any) -> list[RatingDraft]:
+    success: EvaluationOutcome = evaluate.return_value
+
+    async def run(_client: Any, _requirements: Any, text: str, *_rest: Any) -> EvaluationOutcome:
         if text == limited.text:
             await asyncio.wait_for(finishing_started.wait(), timeout=WAIT_TIMEOUT)
-            raise EvaluationRateLimitedError(RATE_LIMIT_MESSAGE)
+            return limited_outcome
         finishing_started.set()
         await asyncio.wait_for(
             failure_recording.wait(), timeout=WAIT_TIMEOUT
         )  # finishes only while the FAILED write of the other worker is blocked
-        return drafts
+        return success
 
     async def record(_resume_id: int, status: ResumeStatus, **_kwargs: Any) -> None:
         if status == ResumeStatus.FAILED:
@@ -222,7 +320,6 @@ async def test_concurrency_equals_the_setting(
     build_runner: Callable[[int], EvaluationRunner],
     repo: Any,
     evaluate: Any,
-    drafts: list[RatingDraft],
     concurrency: int,
 ) -> None:
     runner = build_runner(concurrency)
@@ -230,7 +327,9 @@ async def test_concurrency_equals_the_setting(
     active = peak = 0
     saturated, release = asyncio.Event(), asyncio.Event()
 
-    async def run(*_args: Any) -> list[RatingDraft]:
+    success: EvaluationOutcome = evaluate.return_value
+
+    async def run(*_args: Any) -> EvaluationOutcome:
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
@@ -238,7 +337,7 @@ async def test_concurrency_equals_the_setting(
             saturated.set()
         await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
         active -= 1
-        return drafts
+        return success
 
     evaluate.side_effect = run
 
@@ -258,10 +357,10 @@ async def test_cancel_resets_the_processing_resume_to_pending(
     _queue(repo, [resume])
     started = asyncio.Event()
 
-    async def run(*_args: Any) -> list[RatingDraft]:
+    async def run(*_args: Any) -> EvaluationOutcome:
         started.set()
         await asyncio.Event().wait()
-        return []
+        return EvaluationOutcomeFactory.build()
 
     evaluate.side_effect = run
 
@@ -270,7 +369,35 @@ async def test_cancel_resets_the_processing_resume_to_pending(
     await runner.cancel(SESSION_ID)
 
     repo.set_resume_status.assert_awaited_once_with(resume.id, ResumeStatus.PENDING)
+    repo.reset_processing.assert_awaited_once_with(SESSION_ID)
     assert not runner.is_running(SESSION_ID)
+
+
+async def test_cancel_during_the_failed_write_resets_processing_after_the_task_ended(
+    runner: EvaluationRunner, repo: Any, evaluate: Any
+) -> None:
+    _queue(repo, [ResumeFactory.build()])
+    evaluate.return_value = EvaluationOutcomeFactory.build(ratings=[], error="boom")
+    writing = asyncio.Event()
+    running_at_reset: list[bool] = []
+
+    async def write(_resume_id: int, _status: ResumeStatus, **_kwargs: Any) -> None:
+        writing.set()
+        await asyncio.wait_for(asyncio.Event().wait(), timeout=WAIT_TIMEOUT)
+
+    async def reset(_session_id: str) -> int:
+        running_at_reset.append(runner.is_running(SESSION_ID))
+        return 1
+
+    repo.set_resume_status.side_effect = write
+    repo.reset_processing.side_effect = reset
+
+    runner.start(SESSION_ID)
+    await asyncio.wait_for(writing.wait(), timeout=WAIT_TIMEOUT)
+    await asyncio.wait_for(runner.cancel(SESSION_ID), timeout=WAIT_TIMEOUT)
+
+    repo.reset_processing.assert_awaited_once_with(SESSION_ID)
+    assert running_at_reset == [False]
 
 
 async def test_cancel_before_the_task_runs_is_clean(runner: EvaluationRunner, repo: Any, evaluate: Any) -> None:
@@ -281,10 +408,11 @@ async def test_cancel_before_the_task_runs_is_clean(runner: EvaluationRunner, re
     repo.claim_next_pending.assert_not_called()
 
 
-async def test_cancel_without_a_task_is_a_no_op(runner: EvaluationRunner) -> None:
+async def test_cancel_without_a_task_is_a_no_op(runner: EvaluationRunner, repo: Any) -> None:
     await runner.cancel(SESSION_ID)
 
     assert not runner.is_running(SESSION_ID)
+    repo.reset_processing.assert_not_called()
 
 
 async def test_is_running_while_running_and_false_after_and_restartable(
@@ -318,11 +446,11 @@ async def test_wait_without_a_task_returns(runner: EvaluationRunner) -> None:
 
 
 async def test_unexpected_error_marks_failed_with_fixed_message_and_batch_continues(
-    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient, drafts: list[RatingDraft]
+    runner: EvaluationRunner, repo: Any, evaluate: Any, client: FakeLlmClient
 ) -> None:
     first, second = ResumeFactory.build(), ResumeFactory.build()
     _queue(repo, [first, second])
-    evaluate.side_effect = [RuntimeError("secret detail"), drafts]
+    evaluate.side_effect = [RuntimeError("secret detail"), evaluate.return_value]
 
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
@@ -330,7 +458,7 @@ async def test_unexpected_error_marks_failed_with_fixed_message_and_batch_contin
     repo.set_resume_status.assert_any_await(
         first.id, ResumeStatus.FAILED, error=evaluation_runner.UNEXPECTED_ERROR_MESSAGE
     )
-    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE, model=client.model)
+    repo.set_resume_status.assert_any_await(second.id, ResumeStatus.DONE)
     assert evaluation_runner.UNEXPECTED_ERROR_MESSAGE == "Unexpected error during evaluation."
     assert not runner.is_running(SESSION_ID)
 
@@ -358,10 +486,10 @@ async def test_cancel_all_cancels_every_session_and_resets_their_processing_resu
     async def claim(session_id: str) -> Resume | None:
         return claims[session_id].pop(0) if claims[session_id] else None
 
-    async def run(_client: Any, _requirements: Any, text: str, *_rest: Any) -> list[RatingDraft]:
+    async def run(_client: Any, _requirements: Any, text: str, *_rest: Any) -> EvaluationOutcome:
         started["a" if text == resume_a.text else "b"].set()
         await asyncio.Event().wait()
-        return []
+        return EvaluationOutcomeFactory.build()
 
     repo.claim_next_pending.side_effect = claim
     evaluate.side_effect = run
@@ -388,21 +516,18 @@ async def _settle(runner: EvaluationRunner) -> None:
         await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
 
-@pytest.mark.parametrize(
-    "session",
-    [None, SessionFactory.build(id=SESSION_ID, requirements_approved=False)],
-    ids=["deleted", "not_approved"],
-)
-async def test_task_for_a_missing_or_unapproved_session_claims_nothing(
-    runner: EvaluationRunner, repo: Any, evaluate: Any, session: Any
+@pytest.mark.parametrize("flags", [[], [False, False]], ids=["no_requirements", "nothing_included"])
+async def test_task_without_included_requirements_claims_nothing(
+    runner: EvaluationRunner, repo: Any, evaluate: Any, flags: list[bool]
 ) -> None:
-    repo.get_session.return_value = session
+    repo.list_requirements.return_value = [RequirementFactory.build(included=flag) for flag in flags]
     _queue(repo, ResumeFactory.batch(1))
 
     runner.start(SESSION_ID)
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
 
-    repo.get_session.assert_awaited_once_with(SESSION_ID)
+    repo.list_requirements.assert_awaited_once_with(SESSION_ID)
+    repo.get_session.assert_not_called()
     repo.claim_next_pending.assert_not_called()
     evaluate.assert_not_called()
 
@@ -431,22 +556,26 @@ async def test_start_while_the_task_is_ending_runs_a_new_task_for_the_late_resum
 
     repo.save_ratings.assert_awaited_once()
     assert repo.save_ratings.await_args.args[0] == late.id
-    assert repo.get_session.await_count == 2
+    assert repo.list_requirements.await_count == 2
 
 
 @pytest.mark.parametrize("requests_before_limit", [True, False], ids=["before_the_limit", "during_the_stop"])
 async def test_a_rate_limit_stop_drops_the_restart_request(
-    runner: EvaluationRunner, repo: Any, evaluate: Any, requests_before_limit: bool
+    runner: EvaluationRunner,
+    repo: Any,
+    evaluate: Any,
+    limited_outcome: EvaluationOutcome,
+    requests_before_limit: bool,
 ) -> None:
     limited, waiting = ResumeFactory.batch(2)
     _queue(repo, [limited, waiting])
     evaluating, release, recording = asyncio.Event(), asyncio.Event(), asyncio.Event()
     write_gate = asyncio.Event()
 
-    async def run(*_args: Any) -> list[RatingDraft]:
+    async def run(*_args: Any) -> EvaluationOutcome:
         evaluating.set()
         await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
-        raise EvaluationRateLimitedError(RATE_LIMIT_MESSAGE)
+        return limited_outcome
 
     async def record(_resume_id: int, status: ResumeStatus, **_kwargs: Any) -> None:
         recording.set()
@@ -467,7 +596,7 @@ async def test_a_rate_limit_stop_drops_the_restart_request(
     await _settle(runner)
 
     repo.set_resume_status.assert_awaited_once_with(limited.id, ResumeStatus.FAILED, error=RATE_LIMIT_MESSAGE)
-    assert repo.get_session.await_count == 1
+    assert repo.list_requirements.await_count == 1
     assert repo.claim_next_pending.await_count == 1
 
 
@@ -478,7 +607,7 @@ async def test_a_task_that_raised_still_restarts_when_requested(
     _queue(repo, [resume])
     evaluating, release = asyncio.Event(), asyncio.Event()
 
-    async def run(*_args: Any) -> list[RatingDraft]:
+    async def run(*_args: Any) -> EvaluationOutcome:
         evaluating.set()
         await asyncio.wait_for(release.wait(), timeout=WAIT_TIMEOUT)
         raise RuntimeError("boom")
@@ -494,7 +623,7 @@ async def test_a_task_that_raised_still_restarts_when_requested(
         await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
     await _settle(runner)
 
-    assert repo.get_session.await_count == 2
+    assert repo.list_requirements.await_count == 2
 
 
 async def test_a_failed_status_write_resets_the_session_processing_resumes(
@@ -538,7 +667,7 @@ async def test_start_while_idle_after_a_finished_task_starts_one_task_only(
     await asyncio.wait_for(runner.wait(SESSION_ID), timeout=WAIT_TIMEOUT)
     await _settle(runner)
 
-    assert repo.get_session.await_count == 1
+    assert repo.list_requirements.await_count == 1
 
 
 @pytest.mark.parametrize("cancel_all", [False, True], ids=["cancel", "cancel_all"])
@@ -548,10 +677,10 @@ async def test_cancel_clears_a_restart_request(
     _queue(repo, [ResumeFactory.build()])
     started = asyncio.Event()
 
-    async def run(*_args: Any) -> list[RatingDraft]:
+    async def run(*_args: Any) -> EvaluationOutcome:
         started.set()
         await asyncio.Event().wait()
-        return []
+        return EvaluationOutcomeFactory.build()
 
     evaluate.side_effect = run
 
@@ -562,7 +691,7 @@ async def test_cancel_clears_a_restart_request(
     await asyncio.sleep(0)  # a wrongly restarted task would begin here
 
     assert not runner.is_running(SESSION_ID)
-    assert repo.get_session.await_count == 1
+    assert repo.list_requirements.await_count == 1
 
 
 async def test_start_while_a_cancel_is_finishing_does_not_restart(
@@ -571,10 +700,10 @@ async def test_start_while_a_cancel_is_finishing_does_not_restart(
     _queue(repo, [ResumeFactory.build()])
     started, resetting, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def run(*_args: Any) -> list[RatingDraft]:
+    async def run(*_args: Any) -> EvaluationOutcome:
         started.set()
         await asyncio.Event().wait()
-        return []
+        return EvaluationOutcomeFactory.build()
 
     async def record(*_args: Any, **_kwargs: Any) -> None:
         resetting.set()
@@ -592,11 +721,11 @@ async def test_start_while_a_cancel_is_finishing_does_not_restart(
     await asyncio.wait_for(cancelling, timeout=WAIT_TIMEOUT)
     await asyncio.sleep(0)
     assert not runner.is_running(SESSION_ID)
-    assert repo.get_session.await_count == 1
+    assert repo.list_requirements.await_count == 1
 
     repo.set_resume_status.side_effect = None
     _queue(repo, [])
     runner.start(SESSION_ID)  # a leftover request would make this task start once more
     await _settle(runner)
 
-    assert repo.get_session.await_count == 2
+    assert repo.list_requirements.await_count == 2

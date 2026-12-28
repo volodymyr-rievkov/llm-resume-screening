@@ -40,7 +40,6 @@ class Session(FrozenModel):
     created_at: datetime
     last_activity_at: datetime
     vacancy_text: str | None
-    requirements_approved: bool
 
 
 class Requirement(FrozenModel):

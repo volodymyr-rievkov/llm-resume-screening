@@ -10,8 +10,7 @@ from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateL
 from llm_resume_screening.llm.prompts import build_evaluation_system, build_evaluation_user
 from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.services.resume_evaluator import (
-    EvaluationFailedError,
-    EvaluationRateLimitedError,
+    EvaluationOutcome,
     evaluate_resume,
 )
 from tests.shared.factories.domain import RatingDraftFactory, RequirementFactory
@@ -69,16 +68,25 @@ def _response(*items: tuple[str, int, str, str | None] | None) -> str:
     return ratings_json(*(item for item in items if item is not None))
 
 
-async def _run(
+async def _outcome(
     responses: Sequence[str | LlmError],
     sleep: Sleep,
     requirements: Sequence[Any] = REQUIREMENTS,
     resume: str = RESUME,
     **settings: Any,
-) -> tuple[list[RatingDraft], FakeLlmClient]:
+) -> tuple[EvaluationOutcome, FakeLlmClient]:
     client = FakeLlmClient(responses)
-    result = await evaluate_resume(client, requirements, resume, SettingsFactory.build(**settings), sleep)
-    return result, client
+    outcome = await evaluate_resume(client, requirements, resume, SettingsFactory.build(**settings), sleep)
+    return outcome, client
+
+
+async def _run(
+    responses: Sequence[str | LlmError], sleep: Sleep, **options: Any
+) -> tuple[list[RatingDraft], FakeLlmClient]:
+    """The ratings of an evaluation that must fully succeed."""
+    outcome, client = await _outcome(responses, sleep, **options)
+    assert (outcome.error, outcome.rate_limited) == (None, False)
+    return outcome.ratings, client
 
 
 def _draft(requirement_id: int, rating: int, explanation: str, quote: str | None, confirmed: bool = True):
@@ -174,16 +182,21 @@ async def test_no_retries_means_single_call_and_unconfirmed(sleep):
 
 
 @pytest.mark.parametrize("bad", FATAL_PROBLEMS)
-async def test_missing_or_empty_explanation_never_fixed_fails(sleep, bad):
-    with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
-        await _run([_response(GOOD_1, bad)] * 3, sleep)
+async def test_missing_or_empty_explanation_never_fixed_leaves_only_that_requirement_unrated(sleep, bad):
+    outcome, client = await _outcome([_response(GOOD_1, bad)] * 3, sleep)
+
+    assert len(client.requests) == 3
+    assert outcome.ratings == [_draft(11, 2, "Uses Python", "Python developer")]
+    assert (outcome.error, outcome.rate_limited) == (FAILED_MESSAGE, False)
 
 
-async def test_fatal_problem_next_to_quote_problem_fails(sleep):
+async def test_unrated_requirement_next_to_quote_problem_keeps_the_unconfirmed_rating(sleep):
     response = _response(("R1", 2, "ok", "not there"), MISSING)
 
-    with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
-        await _run([response] * 3, sleep)
+    outcome, _ = await _outcome([response] * 3, sleep)
+
+    assert outcome.ratings == [_draft(11, 2, "ok", "not there", confirmed=False)]
+    assert (outcome.error, outcome.rate_limited) == (FAILED_MESSAGE, False)
 
 
 async def test_quote_problem_item_then_missing_on_last_response_is_accepted_unconfirmed(sleep):
@@ -198,14 +211,75 @@ async def test_long_explanation_then_missing_is_accepted_uncut_and_confirmed(sle
     assert result[1] == _draft(12, 1, "e" * 211, "Led a team", confirmed=True)
 
 
-async def test_empty_explanation_then_missing_fails(sleep):
-    with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
-        await _run([_response(GOOD_1, EXPLANATION_EMPTY), _response(), _response()], sleep)
+async def test_empty_explanation_then_missing_leaves_that_requirement_unrated(sleep):
+    outcome, _ = await _outcome([_response(GOOD_1, EXPLANATION_EMPTY), _response(), _response()], sleep)
+
+    assert [d.requirement_id for d in outcome.ratings] == [11]
+    assert (outcome.error, outcome.rate_limited) == (FAILED_MESSAGE, False)
 
 
-async def test_id_never_rated_in_any_response_fails(sleep):
-    with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
-        await _run([_response(GOOD_1)] * 3, sleep)
+async def test_id_never_rated_in_any_response_is_left_out(sleep):
+    outcome, _ = await _outcome([_response(GOOD_1)] * 3, sleep)
+
+    assert [d.requirement_id for d in outcome.ratings] == [11]
+    assert (outcome.error, outcome.rate_limited) == (FAILED_MESSAGE, False)
+
+
+@pytest.mark.parametrize(
+    ("earlier", "expected"),
+    [
+        pytest.param(QUOTE_ABSENT, _draft(12, 2, "ok", "not in the resume", confirmed=False), id="quote_problem"),
+        pytest.param(EXPLANATION_LONG, _draft(12, 1, "e" * 211, "Led a team"), id="long_explanation"),
+    ],
+)
+async def test_later_empty_explanation_keeps_the_earlier_usable_item(sleep, earlier, expected):
+    empty = _response(EXPLANATION_EMPTY)
+
+    result, _ = await _run([_response(GOOD_1, earlier), empty, empty], sleep)
+
+    assert result[1] == expected
+
+
+async def test_one_of_three_never_usable_returns_the_other_two(sleep):
+    requirements = [*REQUIREMENTS, RequirementFactory.build(id=13, position=3, category=CRITICAL)]
+    third = ("R3", 0, "Absent", None)
+
+    outcome, _ = await _outcome([_response(GOOD_1, third), _response(), _response()], sleep, requirements=requirements)
+
+    assert [d.requirement_id for d in outcome.ratings] == [11, 13]
+    assert (outcome.error, outcome.rate_limited) == (FAILED_MESSAGE, False)
+
+
+async def test_no_requirements_gives_an_empty_outcome_without_a_call(sleep):
+    outcome, client = await _outcome([], sleep, requirements=[])
+
+    assert outcome == EvaluationOutcome(ratings=[], error=None, rate_limited=False)
+    assert client.requests == []
+
+
+RETRY_ERRORS = [
+    pytest.param(LlmRateLimitError(3600), "Rate limit reached. Try again in 3600 s.", True, id="rate_limit"),
+    pytest.param(LlmProviderError("boom"), "Provider error: boom", False, id="provider_error"),
+]
+
+
+@pytest.mark.parametrize(("error", "_message", "rate_limited"), RETRY_ERRORS)
+async def test_error_on_a_retry_with_every_id_usable_is_not_a_failure(sleep, error, _message, rate_limited):
+    outcome, _ = await _outcome([_response(GOOD_1, QUOTE_ABSENT), error], sleep)
+
+    assert outcome.ratings == [
+        _draft(11, 2, "Uses Python", "Python developer"),
+        _draft(12, 2, "ok", "not in the resume", confirmed=False),
+    ]
+    assert (outcome.error, outcome.rate_limited) == (None, rate_limited)
+
+
+@pytest.mark.parametrize(("error", "message", "rate_limited"), RETRY_ERRORS)
+async def test_error_on_a_retry_with_one_id_unrated_returns_the_rest(sleep, error, message, rate_limited):
+    outcome, _ = await _outcome([_response(GOOD_1), error], sleep)
+
+    assert outcome.ratings == [_draft(11, 2, "Uses Python", "Python developer")]
+    assert (outcome.error, outcome.rate_limited) == (message, rate_limited)
 
 
 async def test_long_explanation_never_fixed_is_accepted_uncut(sleep):
@@ -237,13 +311,11 @@ async def test_blank_quote_with_rating_never_fixed_is_none_and_unconfirmed(sleep
     assert result[1] == _draft(12, 1, "ok", None, confirmed=False)
 
 
-async def test_never_any_valid_response_fails_after_all_attempts(sleep):
-    client = FakeLlmClient(["not json", json.dumps({"ratings": [{"requirement_id": "R1"}]}), "{}"])
-
-    with pytest.raises(EvaluationFailedError, match=FAILED_MESSAGE):
-        await evaluate_resume(client, REQUIREMENTS, RESUME, SettingsFactory.build(), sleep)
+async def test_never_any_valid_response_gives_no_ratings_and_an_error_after_all_attempts(sleep):
+    outcome, client = await _outcome(["not json", json.dumps({"ratings": [{"requirement_id": "R1"}]}), "{}"], sleep)
 
     assert len(client.requests) == 3
+    assert outcome == EvaluationOutcome(ratings=[], error=FAILED_MESSAGE, rate_limited=False)
 
 
 async def test_invalid_response_consumes_attempt_and_repeats_request(sleep):
@@ -374,12 +446,13 @@ async def test_length_between_base_limit_and_allowed_is_confirmed(sleep):
     assert result[0].evidence_confirmed is True
 
 
-async def test_rate_limit_after_all_retries_fails_with_rate_limited_error(sleep, sleeps):
+async def test_rate_limit_after_all_retries_returns_a_rate_limited_error(sleep, sleeps):
     responses = [LlmRateLimitError(3.0)] * 3
 
-    with pytest.raises(EvaluationRateLimitedError, match=r"^Rate limit reached\. Try again in 3 s\.$"):
-        await _run(responses, sleep, evaluation_llm_max_retries=2)
+    outcome, _ = await _outcome(responses, sleep, evaluation_llm_max_retries=2)
 
+    message = "Rate limit reached. Try again in 3 s."
+    assert outcome == EvaluationOutcome(ratings=[], error=message, rate_limited=True)
     assert sleeps == [3.0, 3.0]
 
 
@@ -390,23 +463,29 @@ async def test_rate_limit_after_all_retries_fails_with_rate_limited_error(sleep,
 async def test_rate_limit_message_is_shown_to_the_recruiter(sleep, hint, message):
     responses = [LlmRateLimitError(hint)] * 3
 
-    with pytest.raises(EvaluationRateLimitedError) as raised:
-        await _run(responses, sleep, evaluation_llm_max_retries=0, evaluation_llm_retry_wait_seconds=60)
+    outcome, _ = await _outcome(responses, sleep, evaluation_llm_max_retries=0, evaluation_llm_retry_wait_seconds=60)
 
-    assert str(raised.value) == message
+    assert (outcome.error, outcome.rate_limited) == (message, True)
 
 
-def test_rate_limited_error_is_an_evaluation_failed_error():
-    assert issubclass(EvaluationRateLimitedError, EvaluationFailedError)
+@pytest.mark.parametrize(
+    ("error", "rate_limited"),
+    [(LlmRateLimitError(3600), True), (LlmProviderError("boom"), False), (LlmTransientError("503"), False)],
+    ids=["rate_limit", "provider_error", "transient_error"],
+)
+async def test_only_a_rate_limit_sets_rate_limited(sleep, error, rate_limited):
+    outcome, _ = await _outcome([error], sleep, evaluation_llm_max_retries=0)
+
+    assert (outcome.ratings, outcome.rate_limited) == ([], rate_limited)
+    assert outcome.error is not None
 
 
 async def test_transient_error_after_all_retries_is_a_plain_provider_failure(sleep, sleeps):
     responses = [LlmTransientError("503")] * 3
 
-    with pytest.raises(EvaluationFailedError, match=r"^Provider error: 503$") as raised:
-        await _run(responses, sleep, evaluation_llm_max_retries=2)
+    outcome, _ = await _outcome(responses, sleep, evaluation_llm_max_retries=2)
 
-    assert not isinstance(raised.value, EvaluationRateLimitedError)
+    assert outcome == EvaluationOutcome(ratings=[], error="Provider error: 503", rate_limited=False)
     assert len(sleeps) == 2
 
 
@@ -417,14 +496,10 @@ async def test_rate_limit_wait_then_valid_response(sleep, sleeps):
     assert len(result) == 2
 
 
-@pytest.mark.parametrize("fail_at", [0, 1])
-async def test_provider_error_fails_with_message(sleep, fail_at):
-    responses: list[str | LlmError] = (
-        [LlmProviderError("boom")] if fail_at == 0 else [_response(GOOD_1, QUOTE_ABSENT), LlmProviderError("boom")]
-    )
+async def test_provider_error_on_the_first_request_returns_its_message(sleep):
+    outcome, _ = await _outcome([LlmProviderError("boom")], sleep)
 
-    with pytest.raises(EvaluationFailedError, match=r"^Provider error: boom$"):
-        await _run(responses, sleep)
+    assert outcome == EvaluationOutcome(ratings=[], error="Provider error: boom", rate_limited=False)
 
 
 async def test_uses_only_evaluation_profile_for_attempts_and_waits(sleep, sleeps):
@@ -436,8 +511,8 @@ async def test_uses_only_evaluation_profile_for_attempts_and_waits(sleep, sleeps
     )
     client = FakeLlmClient([LlmRateLimitError(None), "bad", "bad", "bad"])
 
-    with pytest.raises(EvaluationFailedError):
-        await evaluate_resume(client, REQUIREMENTS, RESUME, settings, sleep)
+    outcome = await evaluate_resume(client, REQUIREMENTS, RESUME, settings, sleep)
 
+    assert (outcome.error, outcome.rate_limited) == (FAILED_MESSAGE, False)
     assert len(client.requests) == 3
     assert sleeps == [4]

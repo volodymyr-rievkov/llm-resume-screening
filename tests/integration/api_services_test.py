@@ -6,7 +6,9 @@ import io
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 import httpx
 import pytest
@@ -24,7 +26,7 @@ from tests.integration.conftest import Clock
 from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
 from tests.shared.factories.files import compact_docx_bytes
 from tests.shared.fake_llm import FakeLlmClient
-from tests.shared.llm_responses import extraction_json, ratings_json
+from tests.shared.llm_responses import extraction_json, ratings_json, schema_ids
 
 WAIT_SECONDS = 10
 PROBE_SECONDS = 0.1  # how long a request that must stay blocked is watched
@@ -47,6 +49,11 @@ RATINGS_B = ratings_json(("R1", 1, "Some web basics", "вивчає основи
 
 RATINGS_B_ALL = ratings_json(
     ("R1", 1, "Some web basics", "вивчає основи вебу"), ("R2", 0, "No evidence", None), ("R3", 0, "No evidence", None)
+)
+RATINGS_A_ALL = ratings_json(
+    ("R1", 2, "Built Django projects", "Створив кілька проєктів на Django"),
+    ("R2", 2, "Python", "Python розробник"),
+    ("R3", 0, "No evidence", None),
 )
 
 
@@ -92,15 +99,12 @@ async def test_full_flow_from_vacancy_to_ranked_results_and_csv(api_settings: Se
         assert (await http.put(f"{base}/vacancy", json={"text": VACANCY})).status_code == 200
         extracted = (await http.post(f"{base}/requirements/extract")).json()
         assert [item["category"] for item in extracted["items"]] == ["critical", "must_have", "nice_to_have"]
-        assert extracted["approved"] is False
         critical_id, must_have_id, nice_id = (item["id"] for item in extracted["items"])
 
         edited = await http.patch(f"{base}/requirements/{must_have_id}", json={"text": "Python experience"})
         assert edited.json()["text"] == "Python experience"
         excluded = await http.patch(f"{base}/requirements/{nice_id}", json={"included": False})
         assert excluded.json()["included"] is False
-        assert (await http.post(f"{base}/requirements/approve")).status_code == 204
-        assert (await http.get(f"{base}/requirements")).json()["approved"] is True
 
         first = await _post_resume(http, base, "a.txt", RESUME_A)
         second = await _post_resume(http, base, "b.txt", RESUME_B)
@@ -140,15 +144,18 @@ async def test_full_flow_from_vacancy_to_ranked_results_and_csv(api_settings: Se
     assert RESUME_B in evaluation_client.requests[1].user
 
 
-async def _approve_and_evaluate(http: httpx.AsyncClient, runner: EvaluationRunner, base: str) -> None:
+async def _exclude_and_evaluate(http: httpx.AsyncClient, runner: EvaluationRunner, base: str) -> None:
     extracted = (await http.get(f"{base}/requirements")).json()["items"]
     await http.patch(f"{base}/requirements/{extracted[2]['id']}", json={"included": False})
-    assert (await http.post(f"{base}/requirements/approve")).status_code == 204
+    await _evaluate(http, runner, base)
+
+
+async def _evaluate(http: httpx.AsyncClient, runner: EvaluationRunner, base: str) -> None:
     assert (await http.post(f"{base}/evaluation")).status_code == 202
     await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
 
 
-async def test_reextraction_after_approval_resets_scores_and_vacancy_resave_is_noop(api_settings: Settings) -> None:
+async def test_reextraction_resets_scores_and_vacancy_resave_is_noop(api_settings: Settings) -> None:
     extraction_client = FakeLlmClient([EXTRACTION, EXTRACTION])
     evaluation_client = FakeLlmClient([RATINGS_A, RATINGS_B, RATINGS_A, RATINGS_B])
 
@@ -157,30 +164,31 @@ async def test_reextraction_after_approval_resets_scores_and_vacancy_resave_is_n
         await http.post(f"{base}/requirements/extract")
         await _post_resume(http, base, "a.txt", RESUME_A)
         await _post_resume(http, base, "b.txt", RESUME_B)
-        await _approve_and_evaluate(http, runner, base)
+        await _exclude_and_evaluate(http, runner, base)
         assert len((await http.get(f"{base}/results")).json()["evaluated"]) == 2
+        stored = (await http.get(f"{base}/requirements")).json()
 
         same = await http.put(f"{base}/vacancy", json={"text": VACANCY, "replace": True})
         assert same.json()["changed"] is False
         assert (await http.get(f"{base}")).json()["resume_count"] == 2
-        assert (await http.get(f"{base}/requirements")).json()["approved"] is True
-        assert _code(await http.post(f"{base}/requirements/extract")) == (409, "requirements_approved")
+        assert (await http.get(f"{base}/requirements")).json() == stored
+        assert _code(await http.post(f"{base}/requirements/extract")) == (409, "requirements_exist")
         assert len(extraction_client.requests) == 1
 
         again = await http.post(f"{base}/requirements/extract", json={"replace": True})
-        assert (again.status_code, again.json()["approved"]) == (200, False)
+        assert again.status_code == 200
         results = (await http.get(f"{base}/results")).json()
         assert results["evaluated"] == []
         assert [c["filename"] for c in results["not_evaluated"]] == ["a.txt", "b.txt"]
         listed = (await http.get(f"{base}/resumes")).json()
         assert {resume["status"] for resume in listed} == {"pending"}
 
-        await _approve_and_evaluate(http, runner, base)
+        await _exclude_and_evaluate(http, runner, base)
         ranked = (await http.get(f"{base}/results")).json()
         assert [(c["rank"], c["filename"]) for c in ranked["evaluated"]] == [(1, "a.txt"), (2, "b.txt")]
 
 
-async def test_reextraction_with_zero_items_keeps_requirements_approval_and_ratings(api_settings: Settings) -> None:
+async def test_reextraction_with_zero_items_keeps_requirements_and_ratings(api_settings: Settings) -> None:
     attempts = 1 + api_settings.extraction_llm_validation_retries
     extraction_client = FakeLlmClient([EXTRACTION, *[extraction_json()] * attempts])
 
@@ -188,7 +196,7 @@ async def test_reextraction_with_zero_items_keeps_requirements_approval_and_rati
         base = await _new_session(http)
         await http.post(f"{base}/requirements/extract")
         await _post_resume(http, base, "a.txt", RESUME_A)
-        await _approve_and_evaluate(http, runner, base)
+        await _exclude_and_evaluate(http, runner, base)
         requirements = (await http.get(f"{base}/requirements")).json()
         results = (await http.get(f"{base}/results")).json()
 
@@ -197,7 +205,6 @@ async def test_reextraction_with_zero_items_keeps_requirements_approval_and_rati
         assert _code(again) == (502, "llm_failed")
         assert again.json()["detail"]["message"] == EXTRACTION_FAILED_MESSAGE
         assert (await http.get(f"{base}/requirements")).json() == requirements
-        assert requirements["approved"] is True
         assert (await http.get(f"{base}/results")).json() == results
         assert len(results["evaluated"]) == 1
 
@@ -229,7 +236,7 @@ async def test_results_and_csv_show_the_model_each_candidate_was_rated_with(api_
         base = await _new_session(http)
         await http.post(f"{base}/requirements/extract")
         await _post_resume(http, base, "a.txt", RESUME_A)
-        await _approve_and_evaluate(http, runner, base)
+        await _exclude_and_evaluate(http, runner, base)
         first_model = evaluation_client.model
         evaluation_client.model = "switched-model"
         await _post_resume(http, base, "b.txt", RESUME_B)
@@ -280,6 +287,26 @@ async def test_extraction_llm_errors_reach_the_client_with_mapped_status(
     assert response.json()["detail"]["message"] == str(error)
 
 
+async def test_rate_limit_during_a_repair_still_stores_the_extracted_requirements(api_settings: Settings) -> None:
+    extraction = extraction_json(
+        (Category.CRITICAL.value, "Django knowledge", DJANGO_QUOTE),
+        (Category.MUST_HAVE.value, "Kubernetes", "нема такої цитати"),
+    )
+    extraction_client = FakeLlmClient([extraction, LlmRateLimitError(3600)])
+
+    async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http)
+        response = await http.post(f"{base}/requirements/extract")
+        stored = (await http.get(f"{base}/requirements")).json()["items"]
+
+    assert response.status_code == 200
+    assert [(item["text"], item["quote_confirmed"]) for item in stored] == [
+        ("Django knowledge", True),
+        ("Kubernetes", False),
+    ]
+    assert len(extraction_client.requests) == 2
+
+
 async def test_unusable_extraction_is_502_llm_failed(api_settings: Settings) -> None:
     settings = api_settings.model_copy(update={"extraction_llm_validation_retries": 0})
 
@@ -309,9 +336,11 @@ async def test_vacancy_extract_upload_and_session_management(api_settings: Setti
         other = await http.put(f"{base}/vacancy", json={"text": VACANCY + " Ще.", "replace": True})
         assert (other.status_code, other.json()["changed"]) == (200, True)
 
-        uploaded = await http.post("/api/extract", files={"file": ("cv.txt", RESUME_A.encode(), "text/plain")})
+        uploaded = await http.post("/api/files/text", files={"file": ("cv.txt", RESUME_A.encode(), "text/plain")})
         assert uploaded.json()["text"] == RESUME_A
-        unsupported = await http.post("/api/extract", files={"file": ("cv.exe", b"data", "application/octet-stream")})
+        unsupported = await http.post(
+            "/api/files/text", files={"file": ("cv.exe", b"data", "application/octet-stream")}
+        )
         assert _code(unsupported) == (415, "unsupported_format")
 
         assert (await http.delete(base)).status_code == 204
@@ -322,11 +351,22 @@ async def test_vacancy_extract_upload_and_session_management(api_settings: Setti
         assert _code(await http.get(expiring)) == (404, "session_not_found")
 
 
-async def test_requirement_editing_rules_and_locking(api_settings: Settings) -> None:
+async def test_vacancy_replacement_keeps_the_resumes(api_settings: Settings) -> None:
     async with _serve(api_settings, FakeLlmClient([]), FakeLlmClient([])) as (http, _runner):
         base = await _new_session(http)
-        assert _code(await http.post(f"{base}/requirements/approve")) == (409, "no_included_requirements")
-        assert _code(await http.post(f"{base}/evaluation")) == (409, "requirements_not_approved")
+        uploaded = (await _post_resume(http, base, "a.txt", RESUME_A)).json()["resume"]
+
+        await http.put(f"{base}/vacancy", json={"text": VACANCY + " Ще.", "replace": True})
+
+        assert (await http.get(f"{base}/resumes")).json() == [uploaded]
+        again = await _post_resume(http, base, "a-again.txt", RESUME_A)
+        assert (again.status_code, again.json()["resume"]) == (200, uploaded)
+
+
+async def test_requirement_editing_rules(api_settings: Settings) -> None:
+    async with _serve(api_settings, FakeLlmClient([]), FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http)
+        assert _code(await http.post(f"{base}/evaluation")) == (409, "no_included_requirements")
 
         added = await http.post(f"{base}/requirements", json={"category": "critical", "text": "  Django  "})
         assert (added.status_code, added.json()["text"], added.json()["source"]) == (201, "Django", "manual")
@@ -344,20 +384,18 @@ async def test_requirement_editing_rules_and_locking(api_settings: Settings) -> 
             "requirement_not_found",
         )
         assert (await http.delete(f"{base}/requirements/{requirement_id}")).status_code == 204
-        assert (await http.post(f"{base}/requirements/approve")).status_code == 204
 
-        assert _code(await http.delete(f"{base}/requirements/{requirement_id}")) == (409, "requirements_locked")
-        assert _code(await http.post(f"{base}/requirements/extract")) == (409, "requirements_approved")
+        assert _code(await http.delete(f"{base}/requirements/{requirement_id}")) == (404, "requirement_not_found")
+        assert _code(await http.post(f"{base}/requirements/extract")) == (409, "requirements_exist")
 
 
-async def test_resume_rules_text_delete_and_failed_retry_flow(api_settings: Settings) -> None:
+async def test_resume_rules_text_delete_and_failed_resume_flow(api_settings: Settings) -> None:
     settings = api_settings.model_copy(update={"max_resumes_per_session": 2})
-    evaluation_client = FakeLlmClient([LlmProviderError("down"), RATINGS_B_ALL])
+    evaluation_client = FakeLlmClient([LlmProviderError("down"), RATINGS_B_ALL, RATINGS_A_ALL])
 
     async with _serve(settings, FakeLlmClient([EXTRACTION]), evaluation_client) as (http, runner):
         base = await _new_session(http)
         await http.post(f"{base}/requirements/extract")
-        await http.post(f"{base}/requirements/approve")
 
         assert _code(await _post_resume(http, base, "short.txt", "tiny")) == (422, "text_too_short")
         assert _code(await _post_resume(http, base, "long.txt", "x" * 20000)) == (422, "text_too_long")
@@ -366,7 +404,6 @@ async def test_resume_rules_text_delete_and_failed_retry_flow(api_settings: Sett
         assert _code(await _post_resume(http, base, "c.txt", RESUME_A + " other")) == (409, "resume_limit_reached")
         assert (await http.get(f"{base}/resumes/{first['id']}/text")).json() == {"text": RESUME_A}
         assert _code(await http.get(f"{base}/resumes/999/text")) == (404, "resume_not_found")
-        assert _code(await http.post(f"{base}/resumes/{first['id']}/retry")) == (409, "invalid_state")
 
         await http.post(f"{base}/evaluation")
         await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
@@ -378,6 +415,12 @@ async def test_resume_rules_text_delete_and_failed_retry_flow(api_settings: Sett
         )[-1]
         assert pending_row[1:3] == ["a.txt", "failed"]
         assert pending_row[-1] == "Provider error: down"
+
+        assert (await http.post(f"{base}/evaluation")).status_code == 202
+        await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+        resumes = (await http.get(f"{base}/resumes")).json()
+        assert [(r["status"], r["error"]) for r in resumes] == [("done", None), ("done", None)]
+        assert len(evaluation_client.requests) == 3
 
         assert _code(await http.delete(f"{base}/resumes/999")) == (404, "resume_not_found")
         assert (await http.delete(f"{base}/resumes/{second['id']}")).status_code == 204
@@ -429,7 +472,7 @@ async def _still_waiting(task: asyncio.Task[httpx.Response]) -> bool:
     return not done
 
 
-async def test_approve_during_a_running_extraction_waits_and_approves_the_new_requirements(
+async def test_requirement_added_during_a_running_extraction_waits_for_it(
     api_settings: Settings,
 ) -> None:
     extraction_client = _GatedClient([EXTRACTION, EXTRACTION])
@@ -440,19 +483,19 @@ async def test_approve_during_a_running_extraction_waits_and_approves_the_new_re
         first = (await http.post(f"{base}/requirements/extract")).json()
         extraction_client.release.clear()
         extraction_client.started.clear()
-        second = asyncio.create_task(http.post(f"{base}/requirements/extract"))
+        second = asyncio.create_task(http.post(f"{base}/requirements/extract", json={"replace": True}))
         await asyncio.wait_for(extraction_client.started.wait(), WAIT_SECONDS)
-        approve = asyncio.create_task(http.post(f"{base}/requirements/approve"))
+        body = {"category": "must_have", "text": "Kubernetes"}
+        adding = asyncio.create_task(http.post(f"{base}/requirements", json=body))
 
-        assert await _still_waiting(approve)
+        assert await _still_waiting(adding)
         extraction_client.release.set()
-        extracted, approved = await asyncio.wait_for(asyncio.gather(second, approve), WAIT_SECONDS)
+        extracted, added = await asyncio.wait_for(asyncio.gather(second, adding), WAIT_SECONDS)
 
-        assert (extracted.status_code, approved.status_code) == (200, 204)
+        assert (extracted.status_code, added.status_code) == (200, 201)
         listed = (await http.get(f"{base}/requirements")).json()
-        assert listed["approved"] is True
         new_ids = [item["id"] for item in extracted.json()["items"]]
-        assert [item["id"] for item in listed["items"]] == new_ids
+        assert [item["id"] for item in listed["items"]] == [*new_ids, added.json()["id"]]
         assert set(new_ids).isdisjoint(item["id"] for item in first["items"])
         assert (await http.get(f"{base}/results")).status_code == 200
 
@@ -516,54 +559,78 @@ async def test_simultaneous_uploads_never_exceed_the_resume_limit(
         assert len((await http.get(f"{base}/resumes")).json()) == 1
 
 
-async def test_double_retry_of_a_failed_resume_succeeds_once_and_evaluates_once(
+async def test_one_evaluation_start_finishes_the_resumes_left_by_a_rate_limit(api_settings: Settings) -> None:
+    settings = api_settings.model_copy(update={"evaluation_llm_max_retries": 0})
+    evaluation_client = FakeLlmClient([LlmRateLimitError(12.0), RATINGS_A_ALL, RATINGS_B_ALL])
+
+    async with _serve(settings, FakeLlmClient([EXTRACTION]), evaluation_client) as (http, runner):
+        base = await _new_session(http)
+        await http.post(f"{base}/requirements/extract")
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await _post_resume(http, base, "b.txt", RESUME_B)
+        await http.post(f"{base}/evaluation")
+        await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+        stopped = [r["status"] for r in (await http.get(f"{base}/resumes")).json()]
+
+        assert (await http.post(f"{base}/evaluation")).status_code == 202
+        await asyncio.wait_for(runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+        finished = [r["status"] for r in (await http.get(f"{base}/resumes")).json()]
+
+    assert (stopped, finished) == (["failed", "pending"], ["done", "done"])
+    assert len(evaluation_client.requests) == 3
+
+
+async def test_simultaneous_evaluation_starts_evaluate_each_failed_resume_once(
     api_settings: Settings, mocker: MockerFixture
 ) -> None:
-    evaluation_client = FakeLlmClient([LlmProviderError("down"), RATINGS_B_ALL])
+    failures = [LlmProviderError("down"), LlmProviderError("down")]
+    evaluation_client = FakeLlmClient([*failures, RATINGS_A_ALL, RATINGS_B_ALL])
 
     async with _serve_app(api_settings, FakeLlmClient([EXTRACTION]), evaluation_client) as (http, app):
         base = await _new_session(http)
+        session_id = base.rsplit("/", 1)[1]
         await http.post(f"{base}/requirements/extract")
-        await http.post(f"{base}/requirements/approve")
-        resume_id = (await _post_resume(http, base, "b.txt", RESUME_B)).json()["resume"]["id"]
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await _post_resume(http, base, "b.txt", RESUME_B)
         await http.post(f"{base}/evaluation")
-        await asyncio.wait_for(app.state.runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
-        gate = _gate_first_call(mocker, app.state.repository, "get_resume")
-        first = asyncio.create_task(http.post(f"{base}/resumes/{resume_id}/retry"))
+        await asyncio.wait_for(app.state.runner.wait(session_id), WAIT_SECONDS)
+        gate = _gate_first_call(mocker, app.state.repository, "requeue_failed")
+        first = asyncio.create_task(http.post(f"{base}/evaluation"))
         await asyncio.wait_for(gate.reached.wait(), WAIT_SECONDS)
-        second = asyncio.create_task(http.post(f"{base}/resumes/{resume_id}/retry"))
+        second = asyncio.create_task(http.post(f"{base}/evaluation"))
 
         assert await _still_waiting(second)
         gate.release.set()
-        retried, rejected = await asyncio.wait_for(asyncio.gather(first, second), WAIT_SECONDS)
-        await asyncio.wait_for(app.state.runner.wait(base.rsplit("/", 1)[1]), WAIT_SECONDS)
+        responses = await asyncio.wait_for(asyncio.gather(first, second), WAIT_SECONDS)
+        while app.state.runner.is_running(session_id):
+            await asyncio.wait_for(app.state.runner.wait(session_id), WAIT_SECONDS)
 
-        assert (retried.status_code, _code(rejected)) == (200, (409, "invalid_state"))
-        assert (await http.get(f"{base}/resumes")).json()[0]["status"] == "done"
-        assert len(evaluation_client.requests) == 2  # the failed run and one retry
+        assert [response.status_code for response in responses] == [202, 202]
+        assert [r["status"] for r in (await http.get(f"{base}/resumes")).json()] == ["done", "done"]
+        assert len(evaluation_client.requests) == 4  # two failed runs and one per resume after them
 
 
-async def test_exclusion_racing_approval_never_leaves_an_approved_session_without_requirements(
+async def test_exclusion_racing_an_evaluation_start_waits_and_stops_the_evaluation(
     api_settings: Settings, mocker: MockerFixture
 ) -> None:
-    async with _serve_app(api_settings, FakeLlmClient([]), FakeLlmClient([])) as (http, app):
+    async with _serve_app(api_settings, FakeLlmClient([]), _StallingClient([])) as (http, app):
         base = await _new_session(http)
-        requirement_id = (
-            await http.post(f"{base}/requirements", json={"category": "critical", "text": "Django"})
-        ).json()["id"]
+        body = {"category": "critical", "text": "Django"}
+        requirement_id = (await http.post(f"{base}/requirements", json=body)).json()["id"]
+        await _post_resume(http, base, "a.txt", RESUME_A)
         gate = _gate_first_call(mocker, app.state.repository, "list_requirements")
-        approve = asyncio.create_task(http.post(f"{base}/requirements/approve"))
+        start = asyncio.create_task(http.post(f"{base}/evaluation"))
         await asyncio.wait_for(gate.reached.wait(), WAIT_SECONDS)
         exclude = asyncio.create_task(http.patch(f"{base}/requirements/{requirement_id}", json={"included": False}))
 
         assert await _still_waiting(exclude)
         gate.release.set()
-        approved, excluded = await asyncio.wait_for(asyncio.gather(approve, exclude), WAIT_SECONDS)
+        started, excluded = await asyncio.wait_for(asyncio.gather(start, exclude), WAIT_SECONDS)
 
-        assert (approved.status_code, _code(excluded)) == (204, (409, "requirements_locked"))
-        listed = (await http.get(f"{base}/requirements")).json()
-        assert listed["approved"] is True
-        assert [item["included"] for item in listed["items"]] == [True]
+        assert (started.status_code, excluded.status_code) == (202, 200)
+        status = (await http.get(f"{base}/evaluation")).json()
+        assert (status["running"], status["pending"], status["processing"]) == (False, 1, 0)
+        assert _code(await http.post(f"{base}/evaluation")) == (409, "no_included_requirements")
 
 
 async def test_delete_of_a_resume_claimed_after_the_check_is_refused(
@@ -604,6 +671,221 @@ async def test_extract_rejects_a_docx_that_unpacks_over_the_limit(api_settings: 
     assert len(data) < settings.max_file_bytes
 
     async with _serve(settings, FakeLlmClient([]), FakeLlmClient([])) as (http, _runner):
-        response = await http.post("/api/extract", files={"file": ("cv.docx", data)})
+        response = await http.post("/api/files/text", files={"file": ("cv.docx", data)})
 
     assert _code(response) == (413, "file_too_large")
+
+
+# ---- edits after an evaluation (SPEC sections 8.2 and 8.5) ----
+
+
+class _StallingClient(FakeLlmClient):
+    """Answers the scripted calls; every later call sets `stalled` and never returns."""
+
+    def __init__(self, responses: list[str | LlmError]) -> None:
+        super().__init__(responses)
+        self.stalled = asyncio.Event()
+        self._left = len(responses)
+
+    async def complete_json(self, request: LlmRequest) -> str:
+        if self._left:
+            self._left -= 1
+            return await super().complete_json(request)
+        self.requests.append(request)
+        self.stalled.set()
+        await asyncio.Event().wait()
+        raise AssertionError  # unreachable: the wait ends only by cancellation
+
+
+@dataclass
+class _Evaluated:
+    """A session with two evaluated resumes: `a.txt` ranked first, `b.txt` second."""
+
+    http: httpx.AsyncClient
+    app: FastAPI
+    base: str
+    client: FakeLlmClient
+    requirement_ids: list[int]
+
+    async def results(self) -> dict[str, Any]:
+        response = await self.http.get(f"{self.base}/results")
+        assert response.status_code == 200
+        results: dict[str, Any] = response.json()
+        return results
+
+    async def ranked(self) -> dict[str, dict[str, Any]]:
+        return {c["filename"]: c for c in (await self.results())["evaluated"]}
+
+    async def patch(self, index: int, **changes: Any) -> None:
+        url = f"{self.base}/requirements/{self.requirement_ids[index]}"
+        assert (await self.http.patch(url, json=changes)).status_code == 200
+
+    async def evaluate(self) -> None:
+        await _evaluate(self.http, self.app.state.runner, self.base)
+
+
+@asynccontextmanager
+async def _evaluated(settings: Settings, *later: str) -> AsyncIterator[_Evaluated]:
+    """Requirements are Django (critical), Python (must have), Docker (nice to have)."""
+    client = FakeLlmClient([RATINGS_A_ALL, RATINGS_B_ALL, *later])
+    async with _serve_app(settings, FakeLlmClient([EXTRACTION, EXTRACTION]), client) as (http, app):
+        base = await _new_session(http)
+        items = (await http.post(f"{base}/requirements/extract")).json()["items"]
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await _post_resume(http, base, "b.txt", RESUME_B)
+        context = _Evaluated(http, app, base, client, [item["id"] for item in items])
+        await context.evaluate()
+        assert [c["filename"] for c in (await context.results())["evaluated"]] == ["a.txt", "b.txt"]
+        yield context
+
+
+def _scores(ranked: dict[str, dict[str, Any]]) -> dict[str, float]:
+    return {name: candidate["score"] for name, candidate in ranked.items()}
+
+
+def _rated(ranked: dict[str, dict[str, Any]]) -> dict[str, list[int]]:
+    return {name: sorted(r["requirement_id"] for r in c["ratings"]) for name, c in ranked.items()}
+
+
+async def test_excluding_a_requirement_recalculates_without_the_llm(api_settings: Settings) -> None:
+    async with _evaluated(api_settings) as session:
+        before = _scores(await session.ranked())
+
+        await session.patch(2, included=False)
+
+        after = await session.ranked()
+        assert len(session.client.requests) == 2
+        assert all(after[name]["score"] > score for name, score in before.items())
+        assert _rated(after) == dict.fromkeys(("a.txt", "b.txt"), session.requirement_ids[:2])
+
+
+async def test_changing_a_category_gives_a_new_score_and_group_without_the_llm(api_settings: Settings) -> None:
+    async with _evaluated(api_settings) as session:
+        before = await session.ranked()
+        assert before["b.txt"]["group"] == "critical_partly_met"
+
+        await session.patch(1, category="critical")
+
+        after = await session.ranked()
+        assert len(session.client.requests) == 2
+        assert after["b.txt"]["group"] == "critical_not_found"
+        assert after["b.txt"]["score"] != before["b.txt"]["score"]
+
+
+async def _assert_only_requirement_is_requested(session: _Evaluated, text: str) -> None:
+    """Both resumes wait; one more evaluation asks for `text` alone and ranks them with every rating."""
+    results = await session.results()
+    assert results["evaluated"] == []
+    assert [(c["filename"], c["status"]) for c in results["not_evaluated"]] == [
+        ("a.txt", "pending"),
+        ("b.txt", "pending"),
+    ]
+
+    await session.evaluate()
+
+    added = session.client.requests[2:]
+    assert len(added) == 2
+    for request, resume in zip(added, (RESUME_A, RESUME_B), strict=True):
+        assert resume in request.user
+        assert schema_ids(request.schema, "ratings") == ["R1"]
+        assert text in request.user
+        assert "Django knowledge" not in request.user
+        assert "Docker" not in request.user
+    items = (await session.http.get(f"{session.base}/requirements")).json()["items"]
+    every_id = [item["id"] for item in items]
+    assert _rated(await session.ranked()) == {"a.txt": every_id, "b.txt": every_id}
+
+
+NEW_RATING = ratings_json(("R1", 0, "No evidence", None))
+
+
+async def test_added_requirement_is_the_only_one_requested(api_settings: Settings) -> None:
+    async with _evaluated(api_settings, NEW_RATING, NEW_RATING) as session:
+        body = {"category": "must_have", "text": "Kubernetes"}
+        assert (await session.http.post(f"{session.base}/requirements", json=body)).status_code == 201
+
+        await _assert_only_requirement_is_requested(session, "Kubernetes")
+
+
+async def test_changed_text_is_the_only_one_requested(api_settings: Settings) -> None:
+    async with _evaluated(api_settings, NEW_RATING, NEW_RATING) as session:
+        # the middle requirement, so the changed text is not the first of the sent ones
+        await session.patch(1, text="Kubernetes")
+
+        await _assert_only_requirement_is_requested(session, "Kubernetes")
+
+
+async def test_excluding_everything_ranks_nobody_until_included_again(api_settings: Settings) -> None:
+    async with _evaluated(api_settings) as session:
+        before = await session.results()
+        for index in range(3):
+            await session.patch(index, included=False)
+
+        results = await session.results()
+        assert results["evaluated"] == []
+        assert [c["status"] for c in results["not_evaluated"]] == ["pending", "pending"]
+        assert (await session.http.get(f"{session.base}/results.csv")).status_code == 200
+        assert _code(await session.http.post(f"{session.base}/evaluation")) == (409, "no_included_requirements")
+
+        for index in range(3):
+            await session.patch(index, included=True)
+
+        assert await session.results() == before
+        assert len(session.client.requests) == 2
+
+
+async def test_edit_during_an_evaluation_stops_it_and_keeps_the_stored_ratings(api_settings: Settings) -> None:
+    client = _StallingClient([RATINGS_A_ALL])
+
+    async with _serve(api_settings, FakeLlmClient([EXTRACTION]), client) as (http, _runner):
+        base = await _new_session(http)
+        items = (await http.post(f"{base}/requirements/extract")).json()["items"]
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await _post_resume(http, base, "b.txt", RESUME_B)
+        assert (await http.post(f"{base}/evaluation")).status_code == 202
+        await asyncio.wait_for(client.stalled.wait(), WAIT_SECONDS)
+
+        url = f"{base}/requirements/{items[1]['id']}"
+        edited = await asyncio.wait_for(http.patch(url, json={"category": "critical"}), WAIT_SECONDS)
+
+        assert edited.status_code == 200
+        status = (await http.get(f"{base}/evaluation")).json()
+        assert status == {"running": False, "pending": 1, "processing": 0, "done": 1, "failed": 0}
+        results = (await http.get(f"{base}/results")).json()
+        assert [(c["filename"], len(c["ratings"])) for c in results["evaluated"]] == [("a.txt", 3)]
+        assert [(c["filename"], c["status"]) for c in results["not_evaluated"]] == [("b.txt", "pending")]
+
+
+async def test_deleted_resume_leaves_the_results_and_the_ranks_close_up(api_settings: Settings) -> None:
+    async with _evaluated(api_settings) as session:
+        first = (await session.ranked())["a.txt"]["resume_id"]
+
+        assert (await session.http.delete(f"{session.base}/resumes/{first}")).status_code == 204
+
+        results = await session.results()
+        assert [(c["rank"], c["filename"]) for c in results["evaluated"]] == [(1, "b.txt")]
+        assert results["not_evaluated"] == []
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    [
+        pytest.param("POST", "/requirements/extract", {"replace": True}, id="reextraction"),
+        pytest.param("PUT", "/vacancy", {"text": f"{VACANCY} Ще.", "replace": True}, id="new_vacancy"),
+    ],
+)
+async def test_replacement_keeps_the_resumes_without_ratings(
+    api_settings: Settings, method: str, suffix: str, body: dict[str, Any]
+) -> None:
+    async with _evaluated(api_settings) as session:
+        response = await session.http.request(method, f"{session.base}{suffix}", json=body)
+
+        assert response.status_code == 200
+        results = await session.results()
+        assert results["evaluated"] == []
+        assert [(c["filename"], c["status"]) for c in results["not_evaluated"]] == [
+            ("a.txt", "pending"),
+            ("b.txt", "pending"),
+        ]
+        session_id = session.base.rsplit("/", 1)[1]
+        assert await session.app.state.repository.list_ratings(session_id) == []

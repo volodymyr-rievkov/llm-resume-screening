@@ -76,7 +76,6 @@ async def test_leaving_the_lifespan_during_evaluation_leaves_the_resume_pending(
         repository: Repository = app.state.repository
         session = await repository.create_session()
         await repository.add_requirement(session.id, NewRequirementFactory.build(included=True))
-        await repository.set_requirements_approved(session.id, approved=True)
         resume = await repository.add_resume(session.id, NewResumeFactory.build(status=ResumeStatus.PENDING))
 
         app.state.runner.start(session.id)

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category
 from llm_resume_screening.domain.rules import allowed_chars
-from llm_resume_screening.llm.client import LlmProviderClient, LlmRequest
+from llm_resume_screening.llm.client import LlmError, LlmProviderClient, LlmRequest
 from llm_resume_screening.llm.prompts import (
     ExtractionProblem,
     RepairPromptItem,
@@ -105,7 +105,7 @@ async def _repair_once(
     settings: Settings,
     sleep: Sleep,
 ) -> dict[str, _Candidate]:
-    """One repair request; return the re-classified candidates keyed by id (empty if the response is invalid)."""
+    """One repair request; return the usable fixes keyed by id (empty if the response is invalid)."""
     prompt_items = [RepairPromptItem(c.llm_id, c.category, c.text, c.quote, c.problems) for c in broken]
     request = LlmRequest(
         system=build_extraction_system(settings),
@@ -121,7 +121,7 @@ async def _repair_once(
     by_id = {c.llm_id: c for c in broken}
     fixed: dict[str, _Candidate] = {}
     for fix in response.fixes:
-        if fix.requirement_id in by_id and fix.requirement_id not in fixed:
+        if fix.requirement_id in by_id and fix.requirement_id not in fixed and fix.text.strip():
             original = by_id[fix.requirement_id]
             fixed[fix.requirement_id] = _candidate(
                 (original.llm_id, original.category), fix.text, fix.quote, vacancy_text, settings
@@ -152,7 +152,10 @@ async def extract_requirements(
     candidates, used = await _extract_once(client, vacancy_text, settings, attempts, sleep)
     while used < attempts and (broken := [c for c in candidates if c.problems]):
         used += 1
-        fixed = await _repair_once(client, broken, vacancy_text, settings, sleep)
+        try:
+            fixed = await _repair_once(client, broken, vacancy_text, settings, sleep)
+        except LlmError:  # the valid extraction is not lost to a failed follow-up
+            break
         candidates = [fixed.get(c.llm_id, c) for c in candidates]
     requirements = _finalize(candidates)
     if not requirements:

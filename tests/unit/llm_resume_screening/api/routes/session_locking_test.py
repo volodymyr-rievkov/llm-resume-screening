@@ -69,15 +69,6 @@ CASES = [
     ),
     pytest.param(
         "POST",
-        "/requirements/approve",
-        None,
-        {},
-        _service(requirements_service, "approve_requirements"),
-        None,
-        id="approve_requirements",
-    ),
-    pytest.param(
-        "POST",
         "/resumes",
         {"filename": "cv.txt", "text": "resume"},
         {},
@@ -90,18 +81,9 @@ CASES = [
     ),
     pytest.param(
         "POST",
-        "/resumes/5/retry",
-        None,
-        {},
-        _service(resumes_service, "retry_resume"),
-        ResumeFactory.build(),
-        id="retry_resume",
-    ),
-    pytest.param(
-        "POST",
         "/evaluation",
         None,
-        {"requirements_approved": True},
+        {},
         lambda _repo, runner, _m: runner.start,
         None,
         id="start_evaluation",
@@ -114,6 +96,7 @@ async def test_route_does_its_work_while_holding_the_session_lock(  # noqa: PLR0
     http, mocker: MockerFixture, repo, runner, locks, use_session, method, suffix, body, session_kwargs, work, result
 ):
     session = use_session(**session_kwargs)
+    repo.list_requirements.return_value = [RequirementFactory.build(included=True)]
     target = work(repo, runner, mocker)
 
     def record(*_args: Any, **_kwargs: Any) -> Any:
@@ -130,13 +113,20 @@ async def test_route_does_its_work_while_holding_the_session_lock(  # noqa: PLR0
     assert locks.events == ["enter", "work", "exit"]
 
 
-async def test_start_evaluation_checks_approval_on_the_fresh_session(http, runner, locks, use_session):
-    session = use_session(requirements_approved=True)
-    locks.fresh = session.model_copy(update={"requirements_approved": False})
+async def test_start_evaluation_checks_the_requirements_inside_the_lock(http, repo, runner, locks, use_session):
+    session = use_session()
+
+    def read(_session_id: str) -> list[Any]:
+        locks.events.append("read")
+        return []
+
+    repo.list_requirements.side_effect = read
 
     response = await http.post(f"/api/sessions/{session.id}/evaluation")
 
-    assert (response.status_code, response.json()["detail"]["code"]) == (409, "requirements_not_approved")
+    assert (response.status_code, response.json()["detail"]["code"]) == (409, "no_included_requirements")
+    assert locks.events == ["enter", "read", "exit"]
+    repo.requeue_failed.assert_not_called()
     runner.start.assert_not_called()
 
 
