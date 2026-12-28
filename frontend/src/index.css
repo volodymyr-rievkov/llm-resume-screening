@@ -1,0 +1,103 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Light theme only: the `dark:` classes of components/ui match nothing. */
+@custom-variant dark (&:is(.dark *));
+
+/* Design tokens: specs/resume-screening-prototype/ui.md section 11.3. */
+@theme {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+
+  --color-bg: #f8f4fd;
+  --color-surface: #ffffff;
+  --color-ink: #24123f;
+  --color-muted: #655380;
+  --color-faint: #8f7fa8;
+  --color-line: #e8def5;
+  --color-line-strong: #cdbbe6;
+  --color-accent: #6a2bd9;
+  --color-accent-dark: #5320b0;
+  --color-accent-soft: #efe5ff;
+  --background-image-grad: linear-gradient(100deg, #5b2bd9, #c4307a);
+  --color-ring-from: #5b2bd9;
+  --color-ring-to: #d6438a;
+  --color-cat-critical: #5b2bd9;
+  --color-cat-must: #a03fc0;
+  --color-cat-nice: #e38dbd;
+  --color-good: #1c7c46;
+  --color-good-soft: #e7f4ec;
+  --color-warn: #8f5a00;
+  --color-warn-mark: #c98a12;
+  --color-warn-soft: #fdf3dd;
+  --color-bad: #b3372b;
+  --color-bad-soft: #fbebe9;
+}
+
+/* shadcn/ui variables, mapped to the tokens above. */
+@theme inline {
+  --font-heading: var(--font-sans);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  color-scheme: light;
+  --background: var(--color-bg);
+  --foreground: var(--color-ink);
+  --card: var(--color-surface);
+  --card-foreground: var(--color-ink);
+  --popover: var(--color-surface);
+  --popover-foreground: var(--color-ink);
+  --primary: var(--color-accent);
+  --primary-foreground: var(--color-surface);
+  --secondary: var(--color-accent-soft);
+  --secondary-foreground: var(--color-accent-dark);
+  --muted-foreground: var(--color-muted);
+  --destructive: var(--color-bad);
+  --border: var(--color-line);
+  --input: var(--color-line-strong);
+  --ring: var(--color-accent);
+  --radius: 0.625rem;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}

@@ -18,6 +18,7 @@ You implement exactly one session of a plan. The prompt names the plan and the s
 - Keep your context small. With a tokensave index (`.tokensave/`), load its tools through ToolSearch and use
   `tokensave_search`, `tokensave_callers` and `tokensave_body` for lookups. For a file over about 200 lines start with
   `tokensave_read` mode "map", then read only the ranges you need, tests included. Use Read for the part you are about to edit.
-- Finish with `uv run pre-commit run --all-files`, `uv run pytest -m unit`, `uv run pytest -m integration`, commit per the
-  plan, and return the plan's "Session report" as your final message.
+- Finish with `uv run pre-commit run --all-files`, `uv run pytest -m unit`, `uv run pytest -m integration` (and, for a
+  change under `frontend/`, `npm run check` and `npm run build` there), commit per the plan, and return the plan's
+  "Session report" as your final message.
 - The commit's `Co-Authored-By` line names your own model (the implementer), never the orchestrator's.

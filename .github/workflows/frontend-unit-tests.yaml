@@ -1,0 +1,49 @@
+name: Frontend unit tests
+on:
+  pull_request:
+    branches: [ "master" ]
+
+permissions:
+  contents: read
+
+jobs:
+  # Not "unit-tests": that is the required check of the Python tests.
+  frontend-unit-tests:
+    if: ${{ !github.event.repository.is_template }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      COVERAGE_THRESHOLD: 100
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: "frontend/.nvmrc"
+          cache: npm
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests and check coverage
+        run: >-
+          npm run test --
+          --coverage.thresholds.statements=${COVERAGE_THRESHOLD}
+          --coverage.thresholds.branches=${COVERAGE_THRESHOLD}
+          --coverage.thresholds.functions=${COVERAGE_THRESHOLD}
+          --coverage.thresholds.lines=${COVERAGE_THRESHOLD}
+
+      - name: Upload the coverage report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/
+          if-no-files-found: ignore
+          retention-days: 3
