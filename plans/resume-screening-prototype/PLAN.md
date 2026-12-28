@@ -7,8 +7,8 @@ name, signature, text and rule; this plan only orders the work. If the SPEC is w
 ## How to execute
 
 - One block = one branch `feat/resume-screening-prototype-<block>`, created from `master` after the previous block
-  is merged. Blocks run in order: `core` → `llm` → `backend` → `backend-fixes`. The
-  `ui` block (Streamlit) was dropped; a React UI will get its own spec and plan.
+  is merged. Blocks run in order: `core` → `llm` → `backend` → `backend-fixes` →
+  `ui`.
 - One session = one commit. Follow CLAUDE.md: tests first and seen red, `mocker.patch.object`, factories via
   `XFactory.build(...)`, fixtures in the nearest `conftest.py`, no real network, clock or sleep in unit tests.
 - Unit tests mirror `src/` under `tests/unit/` (e.g. `src/llm_resume_screening/domain/scoring.py` →
@@ -44,4 +44,4 @@ that block's file. Read this file first, then the block file of the session.
 | `llm` | [`llm.md`](llm.md) | LLM client, schemas, prompts and the two validation loops. Branch `feat/resume-screening-prototype-llm`. |
 | `backend` | [`backend.md`](backend.md) | Storage, services, runner and HTTP API. Branch `feat/resume-screening-prototype-backend`. |
 | `backend-fixes` | [`backend-fixes.md`](backend-fixes.md) | Code review fixes, editable requirements without approval, evaluation of missing ratings only. Branch `feat/resume-screening-prototype-backend-fixes`. |
-| `ui` | [`ui.md`](ui.md) | Dropped. Streamlit frontend, sample script, README. Branch `feat/resume-screening-prototype-ui`. |
+| `ui` | [`ui.md`](ui.md) | React frontend with the backend changes it needs, end-to-end tests, commands and README. Branch `feat/resume-screening-prototype-ui`. |

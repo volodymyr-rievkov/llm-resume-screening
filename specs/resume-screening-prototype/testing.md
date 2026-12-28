@@ -17,14 +17,13 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
   `structured_docx_bytes()` (content controls, nested table, merged cells, text box) and `encrypted_pdf_bytes(...)`.
 - No real network, clock or sleep in unit tests: `now` and `sleep` are injected; `OpenAiCompatibleClient` unit tests
   patch the SDK with `mocker.patch.object`; its integration test uses `httpx2.MockTransport`.
-- Streamlit views: unit-tested with `streamlit.testing.v1.AppTest`, `ApiClient` methods patched with
-  `mocker.patch.object`.
+- Frontend tests (Vitest, MSW, Playwright): 11.10.
 - Integration tests (one real pair each, in `tests/integration/`):
   `repository_sqlite_test.py` (Repository ↔ SQLite file in `tmp_path`),
   `extraction_parsers_test.py` (extract_text ↔ pypdf/python-docx on factory bytes),
   `settings_env_file_test.py` (Settings/get_settings ↔ a real `.env` file in `tmp_path`),
   `settings_env_example_test.py` (Settings ↔ the repo's `.env.example`: its keys equal the upper-cased field names of
-  `Settings` (plus `UiSettings` from block `ui`), and loading it gives every field default, both `<T>_LLM_API_KEY` empty),
+  `Settings`, and loading it gives every field default, both `<T>_LLM_API_KEY` empty),
   `extraction_cleaning_test.py` (extract_text ↔ clean_text on factory PDF/DOCX/TXT bytes),
   `cleaning_quotes_test.py` (clean_text ↔ quote_exists on noisy raw text),
   `rules_scoring_test.py` (scoring ↔ the real `CATEGORY_WEIGHTS`: score, group, counts, ranking),
@@ -43,6 +42,5 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
   the hourly cleanup loop, driven by an injected `sleep` and clock, deletes an expired session and keeps a fresh
   one; leaving the lifespan while a resume is being evaluated leaves it PENDING in the database),
   `api_services_test.py` (routes ↔ services through `httpx.AsyncClient(transport=ASGITransport(app))`, real SQLite,
-  FakeLlmClient: full flow vacancy → extract → upload → evaluate → edit requirements → evaluate the missing ratings → results → CSV),
-  `ui_client_api_test.py` (ApiClient ↔ FastAPI app via `TestClient`).
+  FakeLlmClient: full flow vacancy → extract → upload → evaluate → edit requirements → evaluate the missing ratings → results → CSV).
 
