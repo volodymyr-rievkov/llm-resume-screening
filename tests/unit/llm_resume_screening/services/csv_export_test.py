@@ -16,6 +16,7 @@ from llm_resume_screening.services.results_service import (
 HEADER = [
     "rank",
     "resume",
+    "shortened",
     "status",
     "group",
     "score",
@@ -47,6 +48,7 @@ def _candidate(rank: int, ratings: list[RatingView], **kwargs) -> CandidateResul
     defaults = {
         "resume_id": rank,
         "filename": f"cv{rank}.pdf",
+        "shortened": False,
         "model": "m",
         "rank": rank,
         "group": Group.ALL_CRITICAL_MET,
@@ -75,16 +77,16 @@ def test_one_row_per_rating_in_rank_then_rating_order():
     rows = _parse(results_to_csv(Results(evaluated=[first, second], not_evaluated=[])))
 
     assert rows[0] == HEADER
-    assert [(r[0], r[1], r[6]) for r in rows[1:]] == [
+    assert [(r[0], r[1], r[7]) for r in rows[1:]] == [
         ("1", "cv1.pdf", "Python"),
         ("1", "cv1.pdf", "SQL"),
         ("2", "cv2.pdf", "Go"),
     ]
     assert rows[1] == [
-        "1", "cv1.pdf", "done", "all_critical_met", "87.5", "critical", "Python", "2", "knows it", "Python dev",
+        "1", "cv1.pdf", "no", "done", "all_critical_met", "87.5", "critical", "Python", "2", "knows it", "Python dev",
         "yes", "m", "",
     ]  # fmt: skip
-    assert rows[3][3:5] == ["critical_partly_met", "40.0"]
+    assert rows[3][4:6] == ["critical_partly_met", "40.0"]
 
 
 @pytest.mark.parametrize(("confirmed", "expected"), [(True, "yes"), (False, "no")])
@@ -93,7 +95,7 @@ def test_evidence_confirmed_is_yes_or_no(confirmed, expected):
 
     rows = _parse(results_to_csv(Results(evaluated=[candidate], not_evaluated=[])))
 
-    assert rows[1][10] == expected
+    assert rows[1][11] == expected
 
 
 def test_missing_quote_is_an_empty_cell():
@@ -101,20 +103,20 @@ def test_missing_quote_is_an_empty_cell():
 
     rows = _parse(results_to_csv(Results(evaluated=[candidate], not_evaluated=[])))
 
-    assert rows[1][9] == ""
+    assert rows[1][10] == ""
 
 
 def test_not_evaluated_rows_have_empty_columns_and_the_error():
     pending = [
-        PendingCandidate(resume_id=1, filename="a.pdf", status=ResumeStatus.PENDING, error=None),
-        PendingCandidate(resume_id=2, filename="b.pdf", status=ResumeStatus.FAILED, error="boom"),
+        PendingCandidate(resume_id=1, filename="a.pdf", shortened=False, status=ResumeStatus.PENDING, error=None),
+        PendingCandidate(resume_id=2, filename="b.pdf", shortened=True, status=ResumeStatus.FAILED, error="boom"),
     ]
 
     rows = _parse(results_to_csv(Results(evaluated=[], not_evaluated=pending)))
 
     assert rows[1:] == [
-        ["", "a.pdf", "pending", "", "", "", "", "", "", "", "", "", ""],
-        ["", "b.pdf", "failed", "", "", "", "", "", "", "", "", "", "boom"],
+        ["", "a.pdf", "no", "pending", "", "", "", "", "", "", "", "", "", ""],
+        ["", "b.pdf", "yes", "failed", "", "", "", "", "", "", "", "", "", "boom"],
     ]
 
 
@@ -126,7 +128,7 @@ def test_commas_quotes_newlines_and_cyrillic_round_trip():
 
     rows = _parse(results_to_csv(Results(evaluated=[candidate], not_evaluated=[])))
 
-    assert (rows[1][1], rows[1][6], rows[1][8], rows[1][9]) == ("резюме, 1.pdf", 'Мова, "англійська"', tricky, "a, b")
+    assert (rows[1][1], rows[1][7], rows[1][9], rows[1][10]) == ("резюме, 1.pdf", 'Мова, "англійська"', tricky, "a, b")
 
 
 def test_model_column_comes_from_each_candidate():
@@ -135,16 +137,16 @@ def test_model_column_comes_from_each_candidate():
 
     rows = _parse(results_to_csv(Results(evaluated=[first, second], not_evaluated=[])))
 
-    assert [row[11] for row in rows[1:]] == ["model-a", "model-b"]
+    assert [row[12] for row in rows[1:]] == ["model-a", "model-b"]
 
 
 FORMULA_PREFIXES = ["=", "+", "-", "@", "\t", "\r"]
 EVALUATED_TEXT_COLUMNS = [
     ("filename", 1),
-    ("requirement_text", 6),
-    ("explanation", 8),
-    ("quote", 9),
-    ("model", 11),
+    ("requirement_text", 7),
+    ("explanation", 9),
+    ("quote", 10),
+    ("model", 12),
 ]
 
 
@@ -165,11 +167,11 @@ def test_evaluated_text_cells_starting_with_a_formula_prefix_get_a_leading_apost
 @pytest.mark.parametrize("prefix", FORMULA_PREFIXES)
 def test_pending_filename_and_error_starting_with_a_formula_prefix_get_a_leading_apostrophe(prefix):
     value = f"{prefix}cmd"
-    pending = [PendingCandidate(resume_id=1, filename=value, status=ResumeStatus.FAILED, error=value)]
+    pending = [PendingCandidate(resume_id=1, filename=value, shortened=False, status=ResumeStatus.FAILED, error=value)]
 
     rows = _parse(results_to_csv(Results(evaluated=[], not_evaluated=pending)))
 
-    assert (rows[1][1], rows[1][12]) == (f"'{value}", f"'{value}")
+    assert (rows[1][1], rows[1][13]) == (f"'{value}", f"'{value}")
 
 
 def test_ordinary_text_and_numbers_are_unchanged():
@@ -177,4 +179,16 @@ def test_ordinary_text_and_numbers_are_unchanged():
 
     rows = _parse(results_to_csv(Results(evaluated=[candidate], not_evaluated=[])))
 
-    assert rows[1][4:10] == ["-0.5", "critical", "Python", "0", "a = b - c", "x@y"]
+    assert rows[1][5:11] == ["-0.5", "critical", "Python", "0", "a = b - c", "x@y"]
+
+
+@pytest.mark.parametrize(("shortened", "expected"), [(True, "yes"), (False, "no")])
+def test_shortened_is_yes_or_no_in_every_row(shortened, expected):
+    candidate = _candidate(1, [_view(), _view(requirement_id=2)], shortened=shortened)
+    pending = PendingCandidate(
+        resume_id=2, filename="b.pdf", shortened=shortened, status=ResumeStatus.PENDING, error=None
+    )
+
+    rows = _parse(results_to_csv(Results(evaluated=[candidate], not_evaluated=[pending])))
+
+    assert [row[2] for row in rows[1:]] == [expected] * 3

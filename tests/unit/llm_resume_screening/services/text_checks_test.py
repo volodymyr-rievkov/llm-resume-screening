@@ -26,7 +26,7 @@ def test_check_min_length_rejects_short_text_naming_the_subject(small_settings, 
     code, message = _code(text_checks.check_min_length, "a b", small_settings, subject)
 
     assert code == ErrorCode.TEXT_TOO_SHORT
-    assert message == f"The {subject} text is empty or too short (scanned file?)."
+    assert message == f"The {subject} text is empty or too short."
 
 
 def test_check_min_length_counts_meaningful_chars_at_the_boundary(small_settings):

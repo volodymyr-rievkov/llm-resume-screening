@@ -31,6 +31,7 @@ class SessionFactory(ModelFactory[Session]):
 
     created_at = FIXED_TIME
     last_activity_at = FIXED_TIME
+    vacancy_name = None
 
 
 class RequirementFactory(ModelFactory[Requirement]):
@@ -41,6 +42,7 @@ class ResumeFactory(ModelFactory[Resume]):
     __model__ = Resume
 
     created_at = FIXED_TIME
+    shortened = False
 
 
 class RatingFactory(ModelFactory[Rating]):
@@ -87,3 +89,4 @@ class NewResumeFactory(ModelFactory[NewResume]):
     status = ResumeStatus.PENDING
     error = None
     model = None
+    shortened = False

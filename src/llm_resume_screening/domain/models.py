@@ -39,6 +39,7 @@ class Session(FrozenModel):
     id: str
     created_at: datetime
     last_activity_at: datetime
+    vacancy_name: str | None  # set together with vacancy_text
     vacancy_text: str | None
 
 
@@ -64,6 +65,7 @@ class Resume(FrozenModel):
     status: ResumeStatus
     error: str | None
     model: str | None
+    shortened: bool
     created_at: datetime
 
 

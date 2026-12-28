@@ -1,5 +1,7 @@
 from typing import Any
 
+import pytest
+
 from llm_resume_screening.domain.models import Category, Rating, Requirement, Resume, ResumeStatus, Session
 from llm_resume_screening.domain.scoring import CategoryCount
 from llm_resume_screening.services import results_service as service
@@ -188,3 +190,16 @@ async def test_each_candidate_shows_the_model_stored_on_its_resume(repo):
     results = await _results(repo, resumes, reqs, ratings)
 
     assert {c.resume_id: c.model for c in results.evaluated} == {1: "model-a", 2: "model-b"}
+
+
+@pytest.mark.parametrize("shortened", [True, False])
+@pytest.mark.parametrize("status", [ResumeStatus.DONE, ResumeStatus.PENDING, ResumeStatus.FAILED])
+async def test_shortened_flag_is_reported_for_every_resume(repo, shortened, status):
+    resume = _resume(1, 1, status, shortened=shortened)
+
+    results = await _results(
+        repo, [resume], [_req(1, CRITICAL, 1)], [RatingFactory.build(resume_id=1, requirement_id=1)]
+    )
+
+    flags = [c.shortened for c in results.evaluated] + [c.shortened for c in results.not_evaluated]
+    assert flags == [shortened]

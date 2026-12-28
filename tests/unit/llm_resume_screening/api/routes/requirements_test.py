@@ -4,7 +4,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from llm_resume_screening.domain.models import Category, Requirement
-from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
+from llm_resume_screening.domain.rules import allowed_chars
 from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmTransientError
 from llm_resume_screening.services import requirements_service
 from llm_resume_screening.services.errors import AppError, ErrorCode
@@ -27,7 +27,7 @@ def _out(requirement: Requirement, *, text_too_long: bool = False) -> dict[str, 
     return {**requirement.model_dump(mode="json", exclude={"session_id"}), "text_too_long": text_too_long}
 
 
-async def test_get_lists_items_and_limits(http, repo, use_session):
+async def test_get_lists_items(http, repo, use_session):
     session = use_session()
     items = [_requirement(session, text="short"), _requirement(session, text="other")]
     repo.list_requirements.return_value = items
@@ -35,10 +35,7 @@ async def test_get_lists_items_and_limits(http, repo, use_session):
     response = await http.get(_url(session))
 
     assert response.status_code == 200
-    assert response.json() == {
-        "items": [_out(item) for item in items],
-        "limits": {category.value: limit for category, limit in CATEGORY_LIMITS.items()},
-    }
+    assert response.json() == {"items": [_out(item) for item in items]}
     repo.list_requirements.assert_awaited_once_with(session.id)
 
 
@@ -69,7 +66,7 @@ async def test_extract_runs_service_with_clients_and_replace(  # noqa: PLR0913, 
 
     assert response.status_code == 200
     assert response.json()["items"] == [_out(items[0])]
-    assert response.json().keys() == {"items", "limits"}
+    assert response.json().keys() == {"items"}
     run.assert_awaited_once_with(repo, extraction_client, runner, session, settings, replace=replace)
 
 

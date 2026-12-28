@@ -11,9 +11,10 @@ from llm_resume_screening.api.schemas import (
     ResumeIn,
     ResumeOut,
     VacancyIn,
+    VacancyNameIn,
 )
 from llm_resume_screening.domain.models import Category, ResumeStatus
-from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
+from llm_resume_screening.domain.rules import allowed_chars
 from tests.shared.factories.domain import RequirementFactory, ResumeFactory
 from tests.shared.factories.settings import SettingsFactory
 
@@ -25,6 +26,8 @@ CLEAN = "a\ufffdb"
     ("model", "field", "others"),
     [
         (VacancyIn, "text", {}),
+        (VacancyIn, "name", {"text": "t"}),
+        (VacancyNameIn, "name", {}),
         (RequirementIn, "text", {"category": Category.CRITICAL}),
         (RequirementPatch, "text", {}),
         (ResumeIn, "filename", {"text": "t"}),
@@ -61,8 +64,7 @@ def test_requirements_out_from_domain(count: int) -> None:
     out = RequirementsOut.from_domain(requirements, settings)
 
     assert out.items == [RequirementOut.from_domain(r, settings) for r in requirements]
-    assert out.model_dump().keys() == {"items", "limits"}
-    assert out.limits == dict(CATEGORY_LIMITS)
+    assert out.model_dump().keys() == {"items"}
 
 
 @pytest.mark.parametrize(("status", "error"), [(ResumeStatus.DONE, None), (ResumeStatus.FAILED, "boom")])
@@ -75,6 +77,16 @@ def test_resume_out_from_domain_counts_text_chars(status: ResumeStatus, error: s
         "id": resume.id,
         "filename": resume.filename,
         "char_count": len(resume.text),
+        "shortened": False,
         "status": status,
         "error": error,
     }
+
+
+def test_resume_in_is_not_shortened_by_default() -> None:
+    assert ResumeIn(filename="f", text="t").shortened is False
+
+
+@pytest.mark.parametrize("shortened", [True, False])
+def test_resume_out_reports_shortened(shortened: bool) -> None:
+    assert ResumeOut.from_domain(ResumeFactory.build(shortened=shortened)).shortened is shortened

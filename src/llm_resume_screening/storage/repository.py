@@ -48,6 +48,7 @@ class NewResume(FrozenModel):
     status: ResumeStatus
     error: str | None
     model: str | None
+    shortened: bool
 
 
 class ResultsInputs(FrozenModel):
@@ -69,6 +70,7 @@ def session_from_row(row: Row) -> Session:
         id=row["id"],
         created_at=datetime.fromisoformat(row["created_at"]),
         last_activity_at=datetime.fromisoformat(row["last_activity_at"]),
+        vacancy_name=row["vacancy_name"],
         vacancy_text=row["vacancy_text"],
     )
 
@@ -99,6 +101,7 @@ def resume_from_row(row: Row) -> Resume:
         status=ResumeStatus(row["status"]),
         error=row["error"],
         model=row["model"],
+        shortened=bool(row["shortened"]),
         created_at=datetime.fromisoformat(row["created_at"]),
     )
 
@@ -145,6 +148,7 @@ class Repository:
                 id=uuid.uuid4().hex,
                 created_at=now,
                 last_activity_at=now,
+                vacancy_name=None,
                 vacancy_text=None,
             )
             await self._execute(
@@ -172,11 +176,17 @@ class Repository:
         async with self._transaction():
             return await self._execute("DELETE FROM sessions WHERE last_activity_at < ?", (_iso(self._now() - ttl),))
 
-    async def set_vacancy(self, session_id: str, text: str) -> None:
+    async def set_vacancy(self, session_id: str, name: str, text: str) -> None:
         async with self._transaction():
-            await self._execute("UPDATE sessions SET vacancy_text = ? WHERE id = ?", (text, session_id))
+            await self._execute(
+                "UPDATE sessions SET vacancy_name = ?, vacancy_text = ? WHERE id = ?", (name, text, session_id)
+            )
             await self._execute("DELETE FROM requirements WHERE session_id = ?", (session_id,))
             await self._reset_resumes(session_id)
+
+    async def set_vacancy_name(self, session_id: str, name: str) -> None:
+        async with self._transaction():
+            await self._execute("UPDATE sessions SET vacancy_name = ? WHERE id = ?", (name, session_id))
 
     async def _reset_resumes(self, session_id: str) -> None:
         await self._execute(
@@ -277,8 +287,8 @@ class Repository:
         async with self._transaction():
             rows = await self._query(
                 "INSERT INTO resumes "
-                "(session_id, position, filename, text, text_hash, status, error, model, created_at) "
-                "SELECT ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM resumes WHERE session_id = ? "
+                "(session_id, position, filename, text, text_hash, status, error, model, shortened, created_at) "
+                "SELECT ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ? FROM resumes WHERE session_id = ? "
                 "RETURNING *",
                 (
                     session_id,
@@ -288,6 +298,7 @@ class Repository:
                     item.status.value,
                     item.error,
                     item.model,
+                    int(item.shortened),
                     _iso(self._now()),
                     session_id,
                 ),

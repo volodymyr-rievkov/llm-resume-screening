@@ -3,20 +3,26 @@
 from collections.abc import Sequence
 from typing import Annotated, Self
 
-from pydantic import AfterValidator, BaseModel
+from pydantic import AfterValidator, BaseModel, StringConstraints
 
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, Requirement, RequirementSource, Resume, ResumeStatus
-from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
+from llm_resume_screening.domain.rules import (
+    CATEGORY_LIMITS,
+    CATEGORY_WEIGHTS,
+    MAX_VACANCY_NAME_CHARS,
+    allowed_chars,
+)
 from llm_resume_screening.text.cleaning import replace_lone_surrogates
+from llm_resume_screening.text.extraction import SUPPORTED_EXTENSIONS
 
 SafeText = Annotated[str, AfterValidator(replace_lone_surrogates)]
+VacancyName = Annotated[SafeText, StringConstraints(strip_whitespace=True, max_length=MAX_VACANCY_NAME_CHARS)]
 
 
 class FileTextOut(BaseModel):
     text: str
     char_count: int
-    max_chars: int
 
 
 class SessionCreatedOut(BaseModel):
@@ -27,20 +33,64 @@ class SessionOut(BaseModel):
     session_id: str
     has_vacancy: bool
     resume_count: int
-    max_resumes: int
+
+
+class CategoryConfig(BaseModel):
+    limit: int
+    weight: float
+
+
+class ConfigOut(BaseModel):
+    file_extensions: list[str]
+    max_file_bytes: int
+    min_text_chars: int
+    max_text_chars: int
+    max_requirement_chars: int
+    max_vacancy_name_chars: int
+    max_resumes_per_session: int
+    session_ttl_seconds: float
+    categories: dict[Category, CategoryConfig]
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> Self:
+        return cls(
+            file_extensions=sorted(SUPPORTED_EXTENSIONS),
+            max_file_bytes=settings.max_file_bytes,
+            min_text_chars=settings.min_text_chars,
+            max_text_chars=settings.max_text_chars,
+            max_requirement_chars=settings.max_requirement_chars,
+            max_vacancy_name_chars=MAX_VACANCY_NAME_CHARS,
+            max_resumes_per_session=settings.max_resumes_per_session,
+            session_ttl_seconds=settings.session_ttl_hours * 3600,
+            categories={
+                category: CategoryConfig(limit=limit, weight=CATEGORY_WEIGHTS[category])
+                for category, limit in CATEGORY_LIMITS.items()
+            },
+        )
 
 
 class VacancyIn(BaseModel):
+    name: VacancyName = ""
     text: SafeText
     replace: bool = False
 
 
+class VacancyNameIn(BaseModel):
+    name: VacancyName
+
+
+class VacancyNameOut(BaseModel):
+    name: str
+
+
 class VacancyOut(BaseModel):
+    name: str
     char_count: int
     changed: bool
 
 
 class VacancyTextOut(BaseModel):
+    name: str
     text: str
 
 
@@ -63,14 +113,10 @@ class RequirementOut(BaseModel):
 
 class RequirementsOut(BaseModel):
     items: list[RequirementOut]
-    limits: dict[Category, int]
 
     @classmethod
     def from_domain(cls, requirements: Sequence[Requirement], settings: Settings) -> Self:
-        return cls(
-            items=[RequirementOut.from_domain(r, settings) for r in requirements],
-            limits=dict(CATEGORY_LIMITS),
-        )
+        return cls(items=[RequirementOut.from_domain(r, settings) for r in requirements])
 
 
 class ExtractRequest(BaseModel):
@@ -91,12 +137,14 @@ class RequirementPatch(BaseModel):
 class ResumeIn(BaseModel):
     filename: SafeText
     text: SafeText
+    shortened: bool = False
 
 
 class ResumeOut(BaseModel):
     id: int
     filename: str
     char_count: int
+    shortened: bool
     status: ResumeStatus
     error: str | None
 
@@ -106,6 +154,7 @@ class ResumeOut(BaseModel):
             id=resume.id,
             filename=resume.filename,
             char_count=len(resume.text),
+            shortened=resume.shortened,
             status=resume.status,
             error=resume.error,
         )

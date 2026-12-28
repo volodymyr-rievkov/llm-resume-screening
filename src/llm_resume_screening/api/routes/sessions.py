@@ -7,13 +7,11 @@ from fastapi import APIRouter, Depends, Response
 
 from llm_resume_screening.api.dependencies import (
     get_active_session,
-    get_app_settings,
     get_repository,
     get_runner,
     get_session_locks,
 )
 from llm_resume_screening.api.schemas import SessionCreatedOut, SessionOut
-from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
 from llm_resume_screening.services.session_locks import SessionLocks
@@ -31,13 +29,11 @@ async def create_session(repo: Annotated[Repository, Depends(get_repository)]) -
 async def get_session(
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
-    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> SessionOut:
     return SessionOut(
         session_id=session.id,
         has_vacancy=session.vacancy_text is not None,
         resume_count=await repo.count_resumes(session.id),
-        max_resumes=settings.max_resumes_per_session,
     )
 
 

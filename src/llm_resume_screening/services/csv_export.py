@@ -9,6 +9,7 @@ from llm_resume_screening.services.results_service import Results
 HEADER = [
     "rank",
     "resume",
+    "shortened",
     "status",
     "group",
     "score",
@@ -31,6 +32,10 @@ def _safe(text: str) -> str:
     return f"'{text}" if text.startswith(FORMULA_PREFIXES) else text
 
 
+def _yes_no(*, flag: bool) -> str:
+    return "yes" if flag else "no"
+
+
 def results_to_csv(results: Results) -> str:
     out = io.StringIO(newline="")
     writer = csv.writer(out, lineterminator="\r\n")
@@ -41,6 +46,7 @@ def results_to_csv(results: Results) -> str:
                 [
                     candidate.rank,
                     _safe(candidate.filename),
+                    _yes_no(flag=candidate.shortened),
                     ResumeStatus.DONE.value,
                     candidate.group.value,
                     candidate.score,
@@ -49,13 +55,14 @@ def results_to_csv(results: Results) -> str:
                     view.rating,
                     _safe(view.explanation),
                     _safe(view.quote or ""),
-                    "yes" if view.evidence_confirmed else "no",
+                    _yes_no(flag=view.evidence_confirmed),
                     _safe(candidate.model),
                     "",
                 ]
             )
     for pending in results.not_evaluated:
         row = [""] * len(HEADER)
-        row[1], row[2], row[12] = _safe(pending.filename), pending.status.value, _safe(pending.error or "")
+        row[1], row[2] = _safe(pending.filename), _yes_no(flag=pending.shortened)
+        row[3], row[13] = pending.status.value, _safe(pending.error or "")
         writer.writerow(row)
     return out.getvalue()

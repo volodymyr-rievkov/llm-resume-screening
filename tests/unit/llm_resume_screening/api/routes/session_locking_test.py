@@ -32,6 +32,15 @@ CASES = [
         id="put_vacancy",
     ),
     pytest.param(
+        "PATCH",
+        "/vacancy",
+        {"name": "Backend"},
+        {"vacancy_text": VACANCY_TEXT},
+        lambda repo, _r, _m: repo.set_vacancy_name,
+        None,
+        id="patch_vacancy",
+    ),
+    pytest.param(
         "POST",
         "/requirements/extract",
         None,
@@ -137,5 +146,5 @@ async def test_put_vacancy_compares_with_the_fresh_vacancy(http, repo, locks, us
 
     response = await http.put(f"/api/sessions/{session.id}/vacancy", json={"text": stored})
 
-    assert response.json() == {"char_count": len(stored), "changed": False}
+    assert response.json() == {"name": "", "char_count": len(stored), "changed": False}
     repo.set_vacancy.assert_not_called()

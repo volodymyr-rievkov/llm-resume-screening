@@ -48,10 +48,10 @@ async def test_connect_on_a_file_with_the_old_sessions_table(tmp_path: Path, clo
     old = sqlite3.connect(path)
     old.execute(
         "CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, last_activity_at TEXT NOT NULL, "
-        "vacancy_text TEXT, requirements_approved INTEGER NOT NULL DEFAULT 0)"
+        "vacancy_name TEXT, vacancy_text TEXT, requirements_approved INTEGER NOT NULL DEFAULT 0)"
     )
     stamp = clock.current.isoformat()
-    old.execute("INSERT INTO sessions VALUES ('old', ?, ?, 'vacancy', 1)", (stamp, stamp))
+    old.execute("INSERT INTO sessions VALUES ('old', ?, ?, '', 'vacancy', 1)", (stamp, stamp))
     old.commit()
     old.close()
 
@@ -130,11 +130,11 @@ async def test_set_vacancy_clears_requirements(repository: Repository) -> None:
     await repository.add_requirement(session.id, NewRequirementFactory.build())
     await repository.add_requirement(other.id, NewRequirementFactory.build())
 
-    await repository.set_vacancy(session.id, "New vacancy")
+    await repository.set_vacancy(session.id, "Title", "New vacancy")
 
     updated = await repository.get_session(session.id)
     assert updated is not None
-    assert updated.vacancy_text == "New vacancy"
+    assert (updated.vacancy_name, updated.vacancy_text) == ("Title", "New vacancy")
     assert await repository.list_requirements(session.id) == []
     assert len(await repository.list_requirements(other.id)) == 1
 
@@ -322,7 +322,7 @@ async def test_set_vacancy_keeps_and_resets_resumes_and_drops_requirements_and_r
     await repository.set_resume_status(other_resume.id, ResumeStatus.DONE)
     other_before = await repository.read_results_inputs(other_id)
 
-    await repository.set_vacancy(session_id, "New vacancy")
+    await repository.set_vacancy(session_id, "Title", "New vacancy")
 
     assert await repository.list_resumes(session_id) == [resume, failed]  # as uploaded: PENDING, no error or model
     assert await repository.list_requirements(session_id) == []
@@ -538,7 +538,7 @@ async def test_concurrent_set_vacancy_and_add_requirement_complete_and_stay_cons
 
     await asyncio.wait_for(
         asyncio.gather(
-            repository.set_vacancy(session.id, "new vacancy"),
+            repository.set_vacancy(session.id, "Title", "new vacancy"),
             repository.add_requirement(session.id, NewRequirementFactory.build()),
         ),
         timeout=5,
@@ -792,3 +792,41 @@ async def test_list_rated_requirement_ids_is_scoped_to_the_resume(repository: Re
 
     assert await repository.list_rated_requirement_ids(resume.id) == {requirements[0].id}
     assert await repository.list_rated_requirement_ids(second.id) == set()
+
+
+async def test_vacancy_name_and_shortened_flag_survive_a_reload(tmp_path: Path, clock: Clock) -> None:
+    path = tmp_path / "app.db"
+    conn = await connect(path)
+    repository = Repository(conn, clock)
+    session = await repository.create_session()
+    await repository.set_vacancy(session.id, "Title", "vacancy")
+    cut = await repository.add_resume(session.id, NewResumeFactory.build(shortened=True))
+    whole = await repository.add_resume(session.id, NewResumeFactory.build(shortened=False))
+    await conn.close()
+
+    conn = await connect(path)
+    try:
+        reloaded = Repository(conn, clock)
+        stored = await reloaded.get_session(session.id)
+        assert stored is not None
+        assert (stored.vacancy_name, stored.vacancy_text) == ("Title", "vacancy")
+        assert [r.shortened for r in await reloaded.list_resumes(session.id)] == [True, False]
+        assert await reloaded.list_resumes(session.id) == [cut, whole]
+    finally:
+        await conn.close()
+
+
+async def test_set_vacancy_name_keeps_requirements_and_ratings(repository: Repository) -> None:
+    session_id, resume, requirements = await _rated_resume(repository)
+    await repository.set_vacancy(session_id, "Old", "vacancy")
+    requirements = [await repository.add_requirement(session_id, NewRequirementFactory.build()) for _ in range(2)]
+    await repository.save_ratings(resume.id, _drafts(requirements, 2), "m")
+    before = await repository.read_results_inputs(session_id)
+
+    await repository.set_vacancy_name(session_id, "New")
+
+    session = await repository.get_session(session_id)
+    assert session is not None
+    assert (session.vacancy_name, session.vacancy_text) == ("New", "vacancy")
+    assert await repository.read_results_inputs(session_id) == before
+    assert len(before.ratings) == len(requirements)

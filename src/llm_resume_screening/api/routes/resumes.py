@@ -31,7 +31,9 @@ async def add_resume(  # noqa: PLR0913, PLR0917 - one dependency per collaborato
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> ResumeAddedOut:
     async with locks.hold(repo, session.id) as fresh:
-        result = await resumes_service.add_resume(repo, fresh, body.filename, body.text, settings)
+        result = await resumes_service.add_resume(
+            repo, fresh, body.filename, body.text, settings, shortened=body.shortened
+        )
     if result.duplicate:
         response.status_code = HTTPStatus.OK
     return ResumeAddedOut(resume=ResumeOut.from_domain(result.resume), duplicate=result.duplicate)

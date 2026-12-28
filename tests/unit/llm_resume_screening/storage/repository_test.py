@@ -48,6 +48,7 @@ async def test_create_session_inserts_new_session_with_now_and_commits(repositor
         id=session.id,
         created_at=FIXED_TIME,
         last_activity_at=FIXED_TIME,
+        vacancy_name=None,
         vacancy_text=None,
     )
     assert len(session.id) == 32
@@ -94,7 +95,7 @@ async def test_delete_expired_sessions_uses_cutoff_and_returns_count() -> None:
 async def test_set_vacancy_updates_session_deletes_requirements_and_resets_resumes_in_one_commit(
     repository: Repository, conn
 ) -> None:
-    await repository.set_vacancy("s1", "vacancy text")
+    await repository.set_vacancy("s1", "title", "vacancy text")
 
     statements = [call.args[0] for call in conn.execute.call_args_list]
     assert [sql.split()[0:3] for sql in statements] == [
@@ -102,7 +103,7 @@ async def test_set_vacancy_updates_session_deletes_requirements_and_resets_resum
         ["DELETE", "FROM", "requirements"],
         ["UPDATE", "resumes", "SET"],
     ]
-    assert conn.execute.call_args_list[0].args[1] == ("vacancy text", "s1")
+    assert conn.execute.call_args_list[0].args[1] == ("title", "vacancy text", "s1")
     assert conn.execute.call_args_list[2].args[1] == (ResumeStatus.PENDING.value, "s1")
     conn.commit.assert_awaited_once()
 
@@ -351,7 +352,8 @@ WRITE_CASES = [
     pytest.param(lambda r: r.touch_session("s"), id="touch_session"),
     pytest.param(lambda r: r.delete_session("s"), id="delete_session"),
     pytest.param(lambda r: r.delete_expired_sessions(timedelta(hours=1)), id="delete_expired_sessions"),
-    pytest.param(lambda r: r.set_vacancy("s", "text"), id="set_vacancy"),
+    pytest.param(lambda r: r.set_vacancy("s", "name", "text"), id="set_vacancy"),
+    pytest.param(lambda r: r.set_vacancy_name("s", "name"), id="set_vacancy_name"),
     pytest.param(lambda r: r.replace_requirements("s", [NewRequirementFactory.build()]), id="replace_requirements"),
     pytest.param(lambda r: r.add_requirement("s", NewRequirementFactory.build()), id="add_requirement"),
     pytest.param(lambda r: r.update_requirement(RequirementFactory.build()), id="update_requirement"),
@@ -454,3 +456,11 @@ async def test_second_method_starts_only_after_the_first_commits(conn, repositor
     await asyncio.wait_for(asyncio.gather(first, second), timeout=LOCK_WAIT)
 
     assert log == ["UPDATE", "COMMIT", "DELETE", "COMMIT"]
+
+
+async def test_set_vacancy_name_updates_only_the_name_in_one_commit(repository: Repository, conn) -> None:
+    await repository.set_vacancy_name("s1", "title")
+
+    conn.execute.assert_called_once()
+    assert conn.execute.call_args.args == ("UPDATE sessions SET vacancy_name = ? WHERE id = ?", ("title", "s1"))
+    conn.commit.assert_awaited_once()

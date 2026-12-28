@@ -19,6 +19,7 @@ def _out(resume: Resume) -> dict[str, Any]:
         "id": resume.id,
         "filename": resume.filename,
         "char_count": len(resume.text),
+        "shortened": resume.shortened,
         "status": resume.status.value,
         "error": resume.error,
     }
@@ -37,7 +38,7 @@ async def test_post_returns_201_for_new_and_200_for_duplicate(  # noqa: PLR0913,
     response = await http.post(_url(session), json={"filename": "cv.txt", "text": "raw text"})
 
     assert (response.status_code, response.json()) == (status, {"resume": _out(resume), "duplicate": duplicate})
-    add.assert_awaited_once_with(repo, session, "cv.txt", "raw text", settings)
+    add.assert_awaited_once_with(repo, session, "cv.txt", "raw text", settings, shortened=False)
 
 
 async def test_post_passes_service_error_through(http, mocker: MockerFixture, use_session):
@@ -131,4 +132,17 @@ async def test_post_replaces_lone_surrogates(  # noqa: PLR0913, PLR0917 - fixtur
     response = await http.post(_url(session), content=body, headers={"content-type": "application/json"})
 
     assert response.status_code == 201
-    add.assert_awaited_once_with(repo, session, filename, text, settings)
+    add.assert_awaited_once_with(repo, session, filename, text, settings, shortened=False)
+
+
+async def test_post_forwards_the_shortened_flag(http, mocker: MockerFixture, repo, settings, use_session):
+    session = use_session()
+    resume = ResumeFactory.build(shortened=True)
+    add = mocker.patch.object(
+        resumes_service, "add_resume", return_value=AddResumeResult(resume=resume, duplicate=False)
+    )
+
+    response = await http.post(_url(session), json={"filename": "cv.txt", "text": "raw", "shortened": True})
+
+    assert response.json()["resume"]["shortened"] is True
+    add.assert_awaited_once_with(repo, session, "cv.txt", "raw", settings, shortened=True)

@@ -97,6 +97,8 @@ async def test_full_flow_from_vacancy_to_ranked_results_and_csv(api_settings: Se
         base = f"/api/sessions/{session_id}"
 
         assert (await http.put(f"{base}/vacancy", json={"text": VACANCY})).status_code == 200
+        assert (await http.patch(f"{base}/vacancy", json={"name": " Backend "})).json() == {"name": "Backend"}
+        assert (await http.get(f"{base}/vacancy")).json() == {"name": "Backend", "text": VACANCY}
         extracted = (await http.post(f"{base}/requirements/extract")).json()
         assert [item["category"] for item in extracted["items"]] == ["critical", "must_have", "nice_to_have"]
         critical_id, must_have_id, nice_id = (item["id"] for item in extracted["items"])
@@ -130,7 +132,7 @@ async def test_full_flow_from_vacancy_to_ranked_results_and_csv(api_settings: Se
         csv_response = await http.get(f"{base}/results.csv")
         assert csv_response.headers["content-disposition"] == 'attachment; filename="results.csv"'
         rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
-        assert [(row[0], row[1], row[5], row[7]) for row in rows[1:]] == [
+        assert [(row[0], row[1], row[6], row[8]) for row in rows[1:]] == [
             ("1", "a.txt", "critical", "2"),
             ("1", "a.txt", "must_have", "2"),
             ("2", "b.txt", "critical", "1"),
@@ -251,7 +253,7 @@ async def test_results_and_csv_show_the_model_each_candidate_was_rated_with(api_
         "b.txt": "switched-model",
     }
     rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
-    assert {(row[1], row[11]) for row in rows[1:]} == {("a.txt", first_model), ("b.txt", "switched-model")}
+    assert {(row[1], row[12]) for row in rows[1:]} == {("a.txt", first_model), ("b.txt", "switched-model")}
 
 
 async def _new_session(http: httpx.AsyncClient, vacancy: str | None = VACANCY) -> str:
@@ -324,10 +326,11 @@ async def test_vacancy_extract_upload_and_session_management(api_settings: Setti
         assert _code(await _post_resume(http, base, "a.txt", RESUME_A)) == (409, "no_vacancy")
 
         assert (await http.put(f"{base}/vacancy", json={"text": VACANCY})).json() == {
+            "name": "",
             "char_count": len(VACANCY),
             "changed": True,
         }
-        assert (await http.get(f"{base}/vacancy")).json() == {"text": VACANCY}
+        assert (await http.get(f"{base}/vacancy")).json() == {"name": "", "text": VACANCY}
         unchanged = await http.put(f"{base}/vacancy", json={"text": VACANCY})
         assert (unchanged.status_code, unchanged.json()["changed"]) == (200, False)
         assert _code(await http.put(f"{base}/vacancy", json={"text": VACANCY + " Ще."})) == (409, "vacancy_exists")
@@ -413,7 +416,7 @@ async def test_resume_rules_text_delete_and_failed_resume_flow(api_settings: Set
         pending_row = list(
             csv.reader(io.StringIO((await http.get(f"{base}/results.csv")).content.decode("utf-8-sig")))
         )[-1]
-        assert pending_row[1:3] == ["a.txt", "failed"]
+        assert pending_row[1:4] == ["a.txt", "no", "failed"]
         assert pending_row[-1] == "Provider error: down"
 
         assert (await http.post(f"{base}/evaluation")).status_code == 202
@@ -518,7 +521,7 @@ async def test_vacancy_replaced_during_an_extraction_leaves_no_requirements_of_t
 
         assert (extracted.status_code, replaced.status_code, replaced.json()["changed"]) == (200, 200, True)
         assert (await http.get(f"{base}/requirements")).json()["items"] == []
-        assert (await http.get(f"{base}/vacancy")).json() == {"text": new_vacancy}
+        assert (await http.get(f"{base}/vacancy")).json() == {"name": "", "text": new_vacancy}
 
 
 async def test_simultaneous_uploads_of_the_same_text_give_one_created_and_one_duplicate(
@@ -662,7 +665,7 @@ async def test_vacancy_with_a_lone_surrogate_is_stored_with_a_replacement_char(a
         )
 
         assert response.status_code == 200
-        assert (await http.get(f"{base}/vacancy")).json() == {"text": f"{VACANCY} \ufffd"}
+        assert (await http.get(f"{base}/vacancy")).json() == {"name": "", "text": f"{VACANCY} \ufffd"}
 
 
 async def test_extract_rejects_a_docx_that_unpacks_over_the_limit(api_settings: Settings) -> None:

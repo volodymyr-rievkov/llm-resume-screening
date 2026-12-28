@@ -11,7 +11,7 @@ from llm_resume_screening.api.dependencies import (
     get_runner,
     get_session_locks,
 )
-from llm_resume_screening.api.schemas import VacancyIn, VacancyOut, VacancyTextOut
+from llm_resume_screening.api.schemas import VacancyIn, VacancyNameIn, VacancyNameOut, VacancyOut, VacancyTextOut
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Session
 from llm_resume_screening.services.errors import AppError, ErrorCode
@@ -37,17 +37,32 @@ async def put_vacancy(  # noqa: PLR0913, PLR0917 - one dependency per collaborat
     check_length(text, settings, "vacancy")
     async with locks.hold(repo, session.id) as fresh:
         if text == fresh.vacancy_text:
-            return VacancyOut(char_count=len(text), changed=False)
+            await repo.set_vacancy_name(fresh.id, body.name)
+            return VacancyOut(name=body.name, char_count=len(text), changed=False)
         if fresh.vacancy_text is not None:
             if not body.replace:
                 raise AppError(ErrorCode.VACANCY_EXISTS)
             await runner.cancel(fresh.id)
-        await repo.set_vacancy(fresh.id, text)
-    return VacancyOut(char_count=len(text), changed=True)
+        await repo.set_vacancy(fresh.id, body.name, text)
+    return VacancyOut(name=body.name, char_count=len(text), changed=True)
+
+
+@router.patch("")
+async def patch_vacancy(
+    body: VacancyNameIn,
+    session: Annotated[Session, Depends(get_active_session)],
+    repo: Annotated[Repository, Depends(get_repository)],
+    locks: Annotated[SessionLocks, Depends(get_session_locks)],
+) -> VacancyNameOut:
+    async with locks.hold(repo, session.id) as fresh:
+        if fresh.vacancy_text is None:
+            raise AppError(ErrorCode.NO_VACANCY)
+        await repo.set_vacancy_name(fresh.id, body.name)
+    return VacancyNameOut(name=body.name)
 
 
 @router.get("")
 async def get_vacancy(session: Annotated[Session, Depends(get_active_session)]) -> VacancyTextOut:
     if session.vacancy_text is None:
         raise AppError(ErrorCode.NO_VACANCY)
-    return VacancyTextOut(text=session.vacancy_text)
+    return VacancyTextOut(name=session.vacancy_name or "", text=session.vacancy_text)
