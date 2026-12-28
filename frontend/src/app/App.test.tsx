@@ -1,9 +1,17 @@
 import { screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { renderApp } from "@/test/render";
+import { serveSession } from "@/test/session-backend";
 
-it("shows the placeholder page", () => {
-  renderApp("/");
+it.each(["/nowhere", "/s", "/s/session-1/nowhere"])(
+  "leads the unknown address %s to the stored session",
+  async (path) => {
+    localStorage.setItem("resume-screening.session", "session-1");
+    serveSession();
 
-  expect(screen.getByRole("heading", { level: 1, name: "Resume screening" })).toBeInTheDocument();
-});
+    const { currentPath } = renderApp(path);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Start with the vacancy" })).toBeInTheDocument();
+    expect(currentPath()).toBe("/s/session-1/vacancy");
+  },
+);

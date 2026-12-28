@@ -1,0 +1,92 @@
+import { screen, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import { describe, expect, it } from "vitest";
+import { buildConfig, buildSession } from "@/test/factories";
+import { renderApp } from "@/test/render";
+import { server } from "@/test/server";
+import { serveSession } from "@/test/session-backend";
+import { readStoredSession } from "./stored-session";
+
+const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
+const steps = () => within(screen.getByRole("navigation", { name: "Steps" }));
+
+describe("SessionLayout", () => {
+  it("shows a spinner, then the header and the step, and stores the id", async () => {
+    serveSession();
+
+    renderApp("/s/session-1/vacancy");
+
+    expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
+    await heading("Start with the vacancy");
+    expect(screen.queryByRole("status", { name: "Loading" })).not.toBeInTheDocument();
+    expect(screen.getByRole("banner")).toHaveTextContent("Resume screening");
+    expect(screen.getByRole("button", { name: "Start over" })).toBeEnabled();
+    expect(readStoredSession()).toBe("session-1");
+  });
+
+  it("opens the vacancy step by default", async () => {
+    serveSession();
+
+    const { currentPath } = renderApp("/s/session-1");
+
+    await heading("Start with the vacancy");
+    expect(currentPath()).toBe("/s/session-1/vacancy");
+  });
+
+  it("links the reachable steps and marks the current one", async () => {
+    serveSession({ session: buildSession({ requirement_count: 2 }) });
+    const { user, currentPath } = renderApp("/s/session-1/requirements");
+    await heading("Review the requirements");
+
+    expect(steps().getByRole("link", { name: /Requirements/ })).toHaveAttribute("aria-current", "step");
+    expect(steps().getByRole("link", { name: /Vacancy/ })).not.toHaveAttribute("aria-current");
+    expect(steps().getByRole("button", { name: /Results/ })).toBeDisabled();
+
+    await user.click(steps().getByRole("link", { name: /Resumes/ }));
+
+    await heading("Add resumes");
+    expect(currentPath()).toBe("/s/session-1/resumes");
+    expect(steps().getByRole("link", { name: /Resumes/ })).toHaveAttribute("aria-current", "step");
+  });
+
+  it("opens the results of a session with resumes", async () => {
+    serveSession({ session: buildSession({ requirement_count: 2, resume_count: 1 }) });
+    const { user } = renderApp("/s/session-1/vacancy");
+    await heading("Start with the vacancy");
+
+    await user.click(steps().getByRole("link", { name: /Results/ }));
+
+    await heading("Results");
+  });
+
+  it.each([
+    ["requirements", buildSession()],
+    ["resumes", buildSession()],
+    ["results", buildSession({ requirement_count: 2 })],
+    ["results", buildSession({ requirement_count: 2, resume_count: 1, extracting: true })],
+  ])("redirects the unreachable step %s to the vacancy", async (step, session) => {
+    serveSession({ session });
+
+    const { currentPath } = renderApp(`/s/session-1/${step}`);
+
+    await heading("Start with the vacancy");
+    expect(currentPath()).toBe("/s/session-1/vacancy");
+  });
+
+  it.each([
+    ["the config", "/api/config", buildConfig()],
+    ["the session", "/api/sessions/session-1", buildSession()],
+  ])("offers to try again when %s cannot be loaded", async (_name, path, body) => {
+    serveSession();
+    server.use(http.get(path, () => new HttpResponse("Bad gateway", { status: 502 })));
+    const { user } = renderApp("/s/session-1/vacancy");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The server gave an unexpected answer.");
+    expect(readStoredSession()).toBe(path === "/api/config" ? "session-1" : null);
+
+    server.use(http.get(path, () => HttpResponse.json(body)));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await heading("Start with the vacancy");
+  });
+});

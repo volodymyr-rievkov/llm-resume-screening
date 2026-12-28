@@ -12,10 +12,31 @@ export function onSessionResponse(callback: () => void): () => void {
   return () => sessionListeners.delete(callback);
 }
 
+const notFoundListeners = new Set<(sessionId: string) => void>();
+
+/** Calls back with the id of a session the server no longer has; returns a function that stops it. */
+export function onSessionNotFound(callback: (sessionId: string) => void): () => void {
+  notFoundListeners.add(callback);
+  return () => notFoundListeners.delete(callback);
+}
+
+async function isSessionGone(response: Response): Promise<boolean> {
+  const body: unknown = await response
+    .clone()
+    .json()
+    .catch(() => undefined);
+  return toApiError(response.status, body).code === "session_not_found";
+}
+
 client.use({
-  onResponse({ schemaPath, response }) {
-    if (!schemaPath.includes("/sessions/{session_id}") || response.status === 404) return;
-    for (const callback of sessionListeners) callback();
+  async onResponse({ schemaPath, params, response }) {
+    if (!schemaPath.includes("/sessions/{session_id}")) return;
+    if (response.status !== 404) {
+      for (const callback of sessionListeners) callback();
+    } else if (await isSessionGone(response)) {
+      const { session_id } = params.path as { session_id: string };
+      for (const callback of notFoundListeners) callback(session_id);
+    }
   },
 });
 

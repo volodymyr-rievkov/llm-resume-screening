@@ -2,7 +2,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildConfig, buildFileText, buildSession } from "@/test/factories";
 import { server } from "@/test/server";
-import { client, fileUpload, onSessionResponse, request } from "./client";
+import { client, fileUpload, onSessionNotFound, onSessionResponse, request } from "./client";
 
 const session = () => client.GET("/api/sessions/{session_id}", { params: { path: { session_id: "session-1" } } });
 const answer = (status: number) =>
@@ -78,6 +78,52 @@ describe("onSessionResponse", () => {
     const callback = vi.fn();
     onSessionResponse(callback)();
     server.use(answer(200));
+
+    await session();
+
+    expect(callback).not.toHaveBeenCalled();
+  });
+});
+
+describe("onSessionNotFound", () => {
+  let stop = () => {};
+
+  afterEach(() => stop());
+
+  const gone = (code: string) =>
+    http.get("/api/sessions/session-1", () =>
+      HttpResponse.json({ detail: { code, message: "Some message." } }, { status: 404 }),
+    );
+
+  it("calls back with the id of a session that is not found", async () => {
+    const callback = vi.fn();
+    stop = onSessionNotFound(callback);
+    server.use(gone("session_not_found"));
+
+    await expect(request(session())).rejects.toMatchObject({ code: "session_not_found" });
+
+    expect(callback).toHaveBeenCalledExactlyOnceWith("session-1");
+  });
+
+  it.each([
+    ["another missing thing", gone("requirement_not_found")],
+    ["an answer that is not JSON", http.get("/api/sessions/session-1", () => new HttpResponse("no", { status: 404 }))],
+    ["a successful answer", answer(200)],
+    ["a conflict", answer(409)],
+  ])("does not call back for %s", async (_case, handler) => {
+    const callback = vi.fn();
+    stop = onSessionNotFound(callback);
+    server.use(handler);
+
+    await session();
+
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  it("stops calling back after it is stopped", async () => {
+    const callback = vi.fn();
+    onSessionNotFound(callback)();
+    server.use(gone("session_not_found"));
 
     await session();
 
