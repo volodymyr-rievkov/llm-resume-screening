@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { useState } from "react";
 import { useQuoteLocations, useResults } from "@/api/queries";
 import type { Candidate, QuoteLocation } from "@/api/types";
+import { RetryNotice } from "@/components/LoadError";
 import { ScoreRing } from "@/components/ScoreRing";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -45,7 +46,8 @@ interface CandidatePanelProps {
 
 /** The side panel of a resume; see specs/resume-screening-prototype/ui.md section 11.9. */
 export function CandidatePanel({ sessionId, resume, initialTab, onClose }: CandidatePanelProps) {
-  const candidate = useResults(sessionId).data?.evaluated.find((one) => one.resume_id === resume.id);
+  const results = useResults(sessionId);
+  const candidate = results.data?.evaluated.find((one) => one.resume_id === resume.id);
   const [chosen, setChosen] = useState(initialTab);
   const tab: PanelTab = candidate ? chosen : "text";
   const places = useQuoteLocations(sessionId, resume.id, !!candidate).data;
@@ -85,6 +87,11 @@ export function CandidatePanel({ sessionId, resume, initialTab, onClose }: Candi
             </TabsContent>
           )}
           <TabsContent value="text" className={BODY}>
+            {!candidate && results.error && (
+              <div className="mb-4">
+                <RetryNotice error={results.error} onRetry={() => results.refetch()} />
+              </div>
+            )}
             <ResumeTextTab sessionId={sessionId} resume={resume} mark={mark} markRef={reveal} />
           </TabsContent>
         </Tabs>

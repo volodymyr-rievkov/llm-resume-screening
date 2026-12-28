@@ -239,7 +239,7 @@ describe("a resume over the limit", () => {
 
     expect(await toastOf("1 added, 1 too long")).toBeInTheDocument();
     expect(names(calls)).toEqual(["a.txt"]);
-    expect(within(row("b.txt")).getByText("1 characters over")).toBeInTheDocument();
+    expect(within(row("b.txt")).getByText("1 character over")).toBeInTheDocument();
   });
 
   it("is shortened and sent", async () => {

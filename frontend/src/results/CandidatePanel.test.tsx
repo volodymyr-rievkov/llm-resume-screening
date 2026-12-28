@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
+import { queryKeys } from "@/api/queries";
 import type { Candidate, Resume } from "@/api/types";
 import { advance, useFakeClock } from "@/test/clock";
 import {
@@ -587,6 +588,32 @@ describe("candidate panel from the resumes", () => {
     expect(asked).toEqual([1]);
     await user.click(tab("Evaluation"));
     expect(rating("Python")).toBeInTheDocument();
+  });
+
+  it("says that the results did not load, beside the text, and gets the evaluation on a retry", async () => {
+    let fails = true;
+    const { user, queryClient } = await openRows();
+    server.use(
+      http.get("/api/sessions/session-1/results", () =>
+        fails
+          ? HttpResponse.json({ detail: { code: "broken", message: "The results are broken." } }, { status: 500 })
+          : HttpResponse.json(buildResults({ evaluated: [jane] })),
+      ),
+    );
+    // As if they had never loaded.
+    await queryClient.resetQueries({ queryKey: queryKeys.results("session-1") });
+    await user.click(resumeName());
+
+    expect(await inPanel().findByText("The results are broken.")).toBeInTheDocument();
+    expect(await inPanel().findByTestId("resume-text")).toBeInTheDocument();
+    expect(inPanel().getAllByRole("tab")).toHaveLength(1);
+
+    fails = false;
+    await user.click(inPanel().getByRole("button", { name: "Try again" }));
+
+    expect(await inPanel().findByRole("tab", { name: "Evaluation" })).toBeInTheDocument();
+    expect(tab("Resume text")).toHaveAttribute("aria-selected", "true");
+    expect(inPanel().queryByText("The results are broken.")).not.toBeInTheDocument();
   });
 
   it("has only the text for a resume without a result", async () => {

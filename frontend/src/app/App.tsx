@@ -21,7 +21,7 @@ export function App() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <Toaster theme="light" position="top-right" offset={{ top: 74, right: 20 }} />
+      <Toaster theme="light" position="bottom-left" offset={20} />
     </>
   );
 }

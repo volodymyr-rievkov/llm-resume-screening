@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildConfig, buildSession } from "@/test/factories";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
@@ -52,6 +52,22 @@ describe("SessionLayout", () => {
     await heading("Add resumes");
     expect(currentPath()).toBe("/s/session-1/resumes");
     expect(steps().getByRole("link", { name: /Resumes/ })).toHaveAttribute("aria-current", "step");
+  });
+
+  it("opens every step at its top, and leaves the position alone while it is open", async () => {
+    serveSession({ session: buildSession({ requirement_count: 2 }) });
+    const { user, queryClient } = renderApp("/s/session-1/requirements");
+    await heading("Review the requirements");
+    const scrollTo = vi.spyOn(window, "scrollTo");
+
+    await user.click(steps().getByRole("link", { name: /Resumes/ }));
+    await heading("Add resumes");
+
+    expect(scrollTo.mock.calls).toEqual([[0, 0]]);
+
+    await queryClient.refetchQueries();
+
+    expect(scrollTo).toHaveBeenCalledTimes(1);
   });
 
   it("opens the results of a session with resumes", async () => {

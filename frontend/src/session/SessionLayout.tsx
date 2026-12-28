@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Navigate, Outlet, useMatch, useParams } from "react-router";
 import { useConfig, useSession } from "@/api/queries";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
@@ -28,6 +28,11 @@ function SessionShell({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     if (loaded) storeSession(sessionId);
   }, [loaded, sessionId]);
+
+  // A step does not take over how far the last one was scrolled.
+  useLayoutEffect(() => {
+    if (step) window.scrollTo(0, 0);
+  }, [step]);
 
   const content = () => {
     if (config.data && session.data) {

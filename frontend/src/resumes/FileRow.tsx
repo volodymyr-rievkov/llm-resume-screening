@@ -4,7 +4,7 @@ import type { Resume, ResumeStatus } from "@/api/types";
 import { NEUTRAL_BUTTON } from "@/components/button-styles";
 import { Tag } from "@/components/Tag";
 import { Button } from "@/components/ui/button";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, plural } from "@/lib/format";
 import type { LocalFile } from "@/session/drafts";
 import type { TooLongFile } from "./useUpload";
 
@@ -74,7 +74,7 @@ export function LocalRow({ file, onShorten, onDismiss }: LocalRowProps) {
   if (file.state === "too_long") {
     return (
       <Row name={file.name}>
-        <Tag tone="warn">{formatNumber(file.over)} characters over</Tag>
+        <Tag tone="warn">{plural(file.over, "character")} over</Tag>
         <Button variant="outline" size="sm" className={NEUTRAL_BUTTON} onClick={() => onShorten(file)}>
           Shorten
         </Button>
