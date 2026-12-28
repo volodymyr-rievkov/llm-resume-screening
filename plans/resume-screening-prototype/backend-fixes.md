@@ -39,8 +39,8 @@ Rules for every session of this block:
   - integration, extraction ↔ cleaning: UTF-16 bytes → the clean text equals the original text.
 - Replaces: the `double` case of `test_normalize_for_match`: `″` now gives `''`, not `"`.
 - Commit: `fix(text): match quotes after nfkc and decode utf-16 text files`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 2: DOCX reading
 - Goal: SPEC §5.1 (`.docx`: every `w:p` in document order).
@@ -63,8 +63,8 @@ Rules for every session of this block:
   tables come last). If a unit test patches `Document` with a mock that has no real body, build real bytes with
   `docx_bytes` instead; assertions stay the same.
 - Commit: `fix(text): read all docx paragraphs once and in document order`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 3: Restricted PDFs and the `/files/text` route
 - Goal: SPEC §5.1 (encrypted PDF with an empty user password), §2.1 (`pypdf[crypto]`), §10 (`POST /files/text`,
@@ -91,8 +91,8 @@ Rules for every session of this block:
     `POST /api/extract` → 404.
 - Replaces: `test_pdf_encrypted_is_unreadable` (now: only when the empty password does not open it).
 - Commit: `fix(files): open restricted pdfs and serve file text from its own route`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 4: Extraction keeps usable requirements
 - Goal: SPEC §8.1 (an `LlmError` during a repair ends the repairs; a fix with an empty text is ignored).
@@ -114,8 +114,8 @@ Rules for every session of this block:
 - Replaces: any case of `test_provider_error_propagates`, `test_rate_limit_error_propagates_unchanged_with_its_message`
   and `test_provider_failures_propagate` that raises during a repair (cases on the extraction request stay).
 - Commit: `fix(requirements): keep extracted requirements when a repair fails`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 5: Evaluation returns usable ratings
 - Goal: SPEC §8.4 (`EvaluationOutcome`, usable `last_item`, no exceptions), and the parts of §8.5 that consume it.
@@ -146,8 +146,8 @@ Rules for every session of this block:
   `test_provider_error_fails_evaluation_without_waiting`, …): assert the outcome's `error`, `ratings` and
   `rate_limited` instead. Those where an empty explanation follows a usable item now succeed.
 - Commit: `fix(evaluation): keep usable ratings when a resume cannot be fully rated`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 6: Repository: resume status follows the stored ratings
 - Goal: SPEC §9.2 (resumes reset, `COALESCE` model, ratings upsert, ratings of a changed text deleted, status refresh,
@@ -181,8 +181,8 @@ Rules for every session of this block:
   `test_save_ratings_replaces_existing_in_one_commit`, `test_save_ratings_replaces_existing_ratings` (now: per
   requirement), and any API test that expects resumes to disappear with a new vacancy.
 - Commit: `feature(storage): keep resumes on vacancy change and derive status from ratings`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 7: Evaluate only missing ratings, no retry route
 - Goal: SPEC §8.5 (requirements without a stored rating only; evaluation start queues failed resumes), §8.3 and §10
@@ -216,8 +216,8 @@ Rules for every session of this block:
   `test_double_retry_of_a_failed_resume_succeeds_once_and_evaluates_once`,
   `test_resume_retried_while_the_last_worker_is_exiting_is_evaluated`.
 - Commit: `feature(evaluation): request only missing ratings and retry failed resumes on start`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 8: Requirements without approval
 - Goal: SPEC §8.2, §8.5 (evaluation start), §4.1 (`Session`), §9.1 (schema), §10 (routes, errors, schemas), §13.
@@ -262,8 +262,8 @@ Rules for every session of this block:
 - Acceptance criteria: no `approv`, `locked` or `retry_resume` left in `src` or `tests` (search case-insensitively;
   the old-schema database test is the one exception).
 - Commit: `feature(requirements): allow edits at any time and drop the approval step`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 9: Review of the block: repeated DOCX text, model stored with the ratings
 - Goal: SPEC §5.1 (`.docx`, skipped runs), §8.5 (the worker loop), §9.2 (`save_ratings`, `set_resume_status`).
@@ -295,5 +295,5 @@ Rules for every session of this block:
   (`test_set_resume_status_without_error_and_model_passes_none_for_both`,
   `test_set_resume_status_writes_the_error_and_keeps_the_model_when_none` and the runner's status assertions).
 - Commit: `fix(evaluation): store the model with the ratings and skip repeated docx text`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
