@@ -1,33 +1,7 @@
-import { type DragEvent, useState } from "react";
 import type { Config } from "@/api/types";
+import { useFileDrop } from "@/lib/use-file-drop";
 import { EditorFooter } from "./EditorFooter";
 import type { VacancyForm } from "./useVacancyForm";
-
-const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
-
-/** The whole editor takes one dropped file; dragged text is left to the fields. */
-function useFileDrop(onFile: (file: File | undefined) => void) {
-  const [over, setOver] = useState(false);
-  return {
-    over,
-    handlers: {
-      onDragOver: (event: DragEvent) => {
-        if (!hasFiles(event)) return;
-        event.preventDefault();
-        setOver(true);
-      },
-      onDragLeave: (event: DragEvent) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
-      },
-      onDrop: (event: DragEvent) => {
-        if (!hasFiles(event)) return;
-        event.preventDefault();
-        setOver(false);
-        onFile(event.dataTransfer.files[0]);
-      },
-    },
-  };
-}
 
 interface VacancyEditorProps {
   form: VacancyForm;
@@ -37,7 +11,8 @@ interface VacancyEditorProps {
 }
 
 export function VacancyEditor({ form, config, readOnly, onFile }: VacancyEditorProps) {
-  const { over, handlers } = useFileDrop(onFile);
+  // The whole editor takes one file.
+  const { over, handlers } = useFileDrop((files) => onFile(files[0]));
   const colours = over
     ? "border-dashed border-accent bg-accent-soft"
     : "border-line bg-surface focus-within:border-accent";

@@ -1,7 +1,5 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
 import type { ApiError } from "@/api/errors";
-import { mutationKeys, queryKeys, useEvaluationStatus } from "@/api/queries";
+import { useEvaluationStatus } from "@/api/queries";
 import type { EvaluationStatus } from "@/api/types";
 import { type ConfirmOptions, useConfirm } from "@/components/ConfirmProvider";
 import { formatNumber } from "@/lib/format";
@@ -45,28 +43,10 @@ async function loadStatus(evaluation: ReturnType<typeof useEvaluationStatus>) {
   return data;
 }
 
-/** An evaluation that ends adds ratings, which the requirements and the results tell about. */
-function useRefreshAfterEvaluation(sessionId: string, running: boolean | undefined) {
-  const queryClient = useQueryClient();
-  const wasRunning = useRef(running);
-
-  useEffect(() => {
-    if (wasRunning.current && running === false) {
-      // A change on its way brings the list itself; the stored one may still be the old one.
-      if (!queryClient.isMutating({ mutationKey: mutationKeys.requirements(sessionId) })) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.requirements(sessionId) });
-      }
-      queryClient.invalidateQueries({ queryKey: queryKeys.results(sessionId) });
-    }
-    wasRunning.current = running;
-  }, [running, sessionId, queryClient]);
-}
-
 /** The one path of every change of the requirements: `run` resolves to whether it was applied. */
 export function useRequirementChange(sessionId: string) {
   const evaluation = useEvaluationStatus(sessionId);
   const confirm = useConfirm();
-  useRefreshAfterEvaluation(sessionId, evaluation.data?.running);
 
   const run = async ({ needsRating, apply }: RequirementChange) => {
     const status = await loadStatus(evaluation);

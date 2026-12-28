@@ -3,8 +3,10 @@ import type * as Api from "@/api/types";
 import {
   buildConfig,
   buildEvaluationStatus,
+  buildFileText,
   buildRequirements,
   buildResults,
+  buildResume,
   buildSession,
   buildVacancyText,
 } from "./factories";
@@ -142,6 +144,102 @@ export function serveRequirements({ requirements = buildRequirements(), ...backe
       change(`PATCH requirements/${params.id}`, await request.json()),
     ),
     http.delete(`${base}/requirements/:id`, ({ params }) => change(`DELETE requirements/${params.id}`, null)),
+  );
+  return { ...served, state, calls };
+}
+
+export interface ResumesBackend extends SessionBackend {
+  resumes?: Api.Resume[];
+}
+
+type Answer = () => Response | Promise<Response>;
+
+const refusal = (code: string, message: string) => HttpResponse.json({ detail: { code, message } }, { status: 409 });
+
+/**
+ * A session with resumes. `state.texts` are the answers of the next file readings (else each file has its own
+ * text), `state.add` replaces the answers of the next additions and `state.failure` refuses every other change.
+ * `calls` holds the method, the path inside the session and the body of every change and file reading.
+ */
+export function serveResumes({ resumes = [], ...backend }: ResumesBackend = {}) {
+  const session =
+    backend.session ?? buildSession({ has_vacancy: true, requirement_count: 1, resume_count: resumes.length });
+  const served = serveSession({ ...backend, session });
+  const state: {
+    session: Api.Session;
+    resumes: Api.Resume[];
+    evaluation: Api.EvaluationStatus;
+    texts: Answer[];
+    add: Answer[];
+    failure?: Answer;
+    reads: { evaluation: number; resumes: number; results: number };
+  } = {
+    session,
+    resumes,
+    evaluation: served.evaluation,
+    texts: [],
+    add: [],
+    reads: { evaluation: 0, resumes: 0, results: 0 },
+  };
+  const calls: [string, unknown][] = [];
+  const stored = new Map<string, Api.Resume>();
+  const base = `/api/sessions/${session.session_id}`;
+  let files = 0;
+  const setResumes = (next: Api.Resume[]) => {
+    state.resumes = next;
+    state.session = { ...state.session, resume_count: next.length };
+  };
+  const add = ({ filename, text, shortened }: { filename: string; text: string; shortened: boolean }) => {
+    const twin = stored.get(text);
+    if (twin) return HttpResponse.json({ resume: twin, duplicate: true });
+    const limit = served.config.max_resumes_per_session;
+    if (state.resumes.length >= limit) {
+      return refusal("resume_limit_reached", `At most ${limit} resumes per session.`);
+    }
+    const id = 100 + stored.size;
+    const resume = buildResume({ id, filename, shortened, char_count: text.length });
+    stored.set(text, resume);
+    setResumes([...state.resumes, resume]);
+    return HttpResponse.json({ resume, duplicate: false }, { status: 201 });
+  };
+  server.use(
+    http.get(base, () => HttpResponse.json(state.session)),
+    http.get(`${base}/results`, () => {
+      state.reads.results += 1;
+      return HttpResponse.json(served.results);
+    }),
+    http.get(`${base}/evaluation`, () => {
+      state.reads.evaluation += 1;
+      return HttpResponse.json(state.evaluation);
+    }),
+    http.get(`${base}/resumes`, () => {
+      state.reads.resumes += 1;
+      return HttpResponse.json(state.resumes);
+    }),
+    http.post("/api/files/text", () => {
+      calls.push(["POST files/text", null]);
+      files += 1;
+      const answer = state.texts.shift();
+      return answer ? answer() : HttpResponse.json(buildFileText({ text: `Resume ${files}` }));
+    }),
+    http.post(`${base}/resumes`, async ({ request }) => {
+      const body = (await request.json()) as Parameters<typeof add>[0];
+      calls.push(["POST resumes", body]);
+      const answer = state.add.shift();
+      return answer ? answer() : add(body);
+    }),
+    http.delete(`${base}/resumes/:id`, ({ params }) => {
+      calls.push([`DELETE resumes/${params.id}`, null]);
+      if (state.failure) return state.failure();
+      setResumes(state.resumes.filter((resume) => resume.id !== Number(params.id)));
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.post(`${base}/evaluation`, async ({ request }) => {
+      calls.push(["POST evaluation", await request.json()]);
+      if (state.failure) return state.failure();
+      state.evaluation = buildEvaluationStatus({ running: true, pending: state.resumes.length });
+      return new HttpResponse(null, { status: 202 });
+    }),
   );
   return { ...served, state, calls };
 }

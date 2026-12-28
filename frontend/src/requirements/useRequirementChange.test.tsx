@@ -1,7 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { advance, useFakeClock } from "@/test/clock";
 import { focusInDialog, holdEnter } from "@/test/dialogs";
 import { captureDownloads } from "@/test/downloads";
 import { buildCandidate, buildEvaluationStatus, buildRequirements, buildResults } from "@/test/factories";
@@ -219,17 +218,6 @@ describe("useRequirementChange", () => {
     expect(reads).not.toContain("requirements");
     await waitFor(() => expect(reads.includes("")).toBe(countChanges));
     if (countChanges) expect(card(kafka.text)).toBeInTheDocument();
-  });
-
-  it("loads the ratings again when a running evaluation ends", async () => {
-    useFakeClock();
-    const { state } = await openRequirements({ evaluation: running });
-    const before = state.reads;
-    state.evaluation = evaluated;
-
-    await advance(1_000);
-
-    await waitFor(() => expect(state.reads).toBe(before + 1));
   });
 });
 

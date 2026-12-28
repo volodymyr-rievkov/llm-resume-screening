@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { buildVacancyDraft } from "@/test/factories";
-import { DraftsProvider, useEndDrafts, useVacancyDraft } from "./drafts";
+import { DraftsProvider, isStopped, useEndDrafts, useUploadStore, useVacancyDraft } from "./drafts";
 import { readVacancyDraft, writeVacancyDraft } from "./vacancy-draft-storage";
 
 function renderDrafts({ strict = false } = {}) {
@@ -135,5 +135,44 @@ describe("DraftsProvider", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect(() => renderHook(useVacancyDraft)).toThrow("needs a DraftsProvider");
+  });
+});
+
+describe("the upload queue", () => {
+  function renderStore({ strict = false } = {}) {
+    const props = { expired: false };
+    const view = renderHook(() => ({ ...useUploadStore(), end: useEndDrafts() }), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <DraftsProvider sessionId="session-1" expired={props.expired}>
+          {children}
+        </DraftsProvider>
+      ),
+      reactStrictMode: strict,
+    });
+    const expire = () => {
+      props.expired = true;
+      view.rerender();
+    };
+    return { ...view, expire };
+  }
+
+  it.each([false, true])("runs while the session is open (strict: %s)", (strict) => {
+    const { result } = renderStore({ strict });
+
+    expect(result.current.files).toEqual([]);
+    expect(isStopped(result.current.queue)).toBe(false);
+  });
+
+  it.each([
+    ["the drafts are ended", (view: ReturnType<typeof renderStore>) => act(() => view.result.current.end())],
+    ["the session expires", (view: ReturnType<typeof renderStore>) => view.expire()],
+    ["the session is left", (view: ReturnType<typeof renderStore>) => view.unmount()],
+  ])("stops when %s", (_case, leave) => {
+    const view = renderStore();
+    const { queue } = view.result.current;
+
+    leave(view);
+
+    expect(isStopped(queue)).toBe(true);
   });
 });

@@ -4,6 +4,7 @@ import { useConfig, useSession } from "@/api/queries";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { LoadError } from "@/components/LoadError";
 import { Spinner } from "@/components/Spinner";
+import { useEvaluationWatcher } from "@/results/useEvaluation";
 import { DraftsProvider } from "./drafts";
 import { ExpiredDialog } from "./ExpiredDialog";
 import { Header } from "./Header";
@@ -21,6 +22,8 @@ function SessionShell({ sessionId }: { sessionId: string }) {
   const loaded = session.data !== undefined;
   const ttlSeconds = config.data?.session_ttl_seconds;
   const expired = useExpiry(sessionId, loaded && ttlSeconds ? ttlSeconds * 1_000 : undefined, leaving);
+
+  useEvaluationWatcher(sessionId);
 
   useEffect(() => {
     if (loaded) storeSession(sessionId);

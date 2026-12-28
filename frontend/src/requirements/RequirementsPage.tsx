@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import { useRequirements, useVacancy } from "@/api/queries";
 import type { Category, Requirement } from "@/api/types";
 import { NEUTRAL_BUTTON } from "@/components/button-styles";
+import { RetryNotice } from "@/components/LoadError";
 import { Notice } from "@/components/Notice";
 import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
@@ -162,18 +163,7 @@ function Requirements({ sessionId }: { sessionId: string }) {
   const requirements = useRequirements(sessionId);
   if (requirements.data) return <Board sessionId={sessionId} items={requirements.data.items} />;
   if (!requirements.error || requirements.isFetching) return <Spinner />;
-  return (
-    <Notice
-      tone="bad"
-      action={
-        <Button variant="outline" className={NEUTRAL_BUTTON} onClick={() => requirements.refetch()}>
-          Try again
-        </Button>
-      }
-    >
-      {requirements.error.message}
-    </Notice>
-  );
+  return <RetryNotice error={requirements.error} onRetry={() => requirements.refetch()} />;
 }
 
 /** The second step; see specs/resume-screening-prototype/ui.md section 11.6. */
