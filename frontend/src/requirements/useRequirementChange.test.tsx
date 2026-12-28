@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { advance, useFakeClock } from "@/test/clock";
+import { focusInDialog, holdEnter } from "@/test/dialogs";
 import { captureDownloads } from "@/test/downloads";
 import { buildCandidate, buildEvaluationStatus, buildRequirements, buildResults } from "@/test/factories";
 import { holdAnswer } from "@/test/held";
@@ -229,5 +230,57 @@ describe("useRequirementChange", () => {
     await advance(1_000);
 
     await waitFor(() => expect(state.reads).toBe(before + 1));
+  });
+});
+
+describe("Enter in the questions of a change", () => {
+  it("applies a change that needs a new evaluation", async () => {
+    const { user, calls } = await openRequirements({ evaluation: evaluated, results });
+
+    await add(user, "Must have");
+    await focusInDialog(RATING_TITLE);
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(question()).not.toBeInTheDocument();
+  });
+
+  it("keeps a running evaluation and does not apply the change", async () => {
+    const { user, calls } = await openRequirements({ evaluation: running });
+
+    await add(user, "Must have");
+    await focusInDialog(/^Evaluation is running/);
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(question()).not.toBeInTheDocument());
+    expect(calls).toEqual([]);
+  });
+
+  it("keeps a running evaluation also when a delete was confirmed with Enter", async () => {
+    const { user, calls } = await openRequirements({ evaluation: running });
+
+    await user.click(cardButton(sql.text, "Delete"));
+    await focusInDialog("Delete this requirement?");
+    await user.keyboard("{Enter}");
+    await focusInDialog(/^Evaluation is running/);
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(question()).not.toBeInTheDocument());
+    expect(calls).toEqual([]);
+  });
+
+  it("leaves the question open when Enter is held on Add", async () => {
+    const { user, calls } = await openRequirements({
+      evaluation: evaluated,
+      results: buildResults({ evaluated: [] }),
+    });
+    await user.click(within(column("Must have")).getByRole("button", { name: "+ Add requirement" }));
+    await user.type(screen.getByRole("textbox", { name: "Requirement text" }), "Kafka");
+    screen.getByRole("button", { name: "Add" }).focus();
+
+    await holdEnter();
+
+    expect(screen.getByRole("alertdialog", { name: RATING_TITLE })).toBeInTheDocument();
+    expect(calls).toEqual([]);
   });
 });

@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { type KeyboardEvent, useState } from "react";
 import { NEUTRAL_BUTTON } from "@/components/button-styles";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { formatNumber } from "@/lib/format";
+import { ignoreHeldEnter } from "@/lib/ignore-held-enter";
 
 interface RequirementDialogProps {
   title: string;
@@ -26,9 +27,19 @@ export function RequirementDialog(props: RequirementDialogProps) {
     if (cleaned && cleaned !== initial.trim()) onSubmit(cleaned);
   };
 
+  const submitOnEnter = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" || event.shiftKey || event.repeat || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    submit();
+  };
+
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent showCloseButton={false} className="gap-2 rounded-2xl p-6 sm:max-w-[480px]">
+      <DialogContent
+        showCloseButton={false}
+        className="gap-2 rounded-2xl p-6 sm:max-w-[480px]"
+        onKeyDown={ignoreHeldEnter}
+      >
         <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
         {description && <DialogDescription className="text-[15px]">{description}</DialogDescription>}
         <Textarea
@@ -37,6 +48,7 @@ export function RequirementDialog(props: RequirementDialogProps) {
           maxLength={maxLength}
           value={text}
           onChange={(event) => setText(event.target.value)}
+          onKeyDown={submitOnEnter}
         />
         <span className="text-[13px] text-muted tabular-nums">Up to {formatNumber(maxLength)} characters</span>
         <div className="mt-3.5 flex justify-end gap-2">

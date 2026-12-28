@@ -22,11 +22,12 @@ export function useStartOver(sessionId: string, leaving: RefObject<boolean>) {
     if (leaving.current) return;
     const running = session.data?.extracting || evaluation.data?.running;
     const confirmed = await confirm({
-      title: "Start over?",
+      title: "Start a new screening?",
       body: running ? `${BODY} The running work will stop.` : BODY,
-      confirmLabel: "Delete and start over",
+      confirmLabel: "Delete and start new",
       destructive: true,
       offerCsv: true,
+      confirmOnEnter: false,
     });
     if (!confirmed) return;
     leaving.current = true;

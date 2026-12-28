@@ -20,6 +20,7 @@ function stopQuestion({ done, pending, processing, failed }: EvaluationStatus): 
     body: "Keep evaluating to get results for the current requirements first; this change is not applied. Or stop now and edit: finished ratings stay and no more tokens are spent.",
     confirmLabel: "Stop and edit",
     cancelLabel: "Keep evaluating",
+    confirmOnEnter: false,
   };
 }
 

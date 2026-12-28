@@ -5,6 +5,7 @@ import { HttpResponse, http } from "msw";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "@/app/query-client";
+import { focusInDialog, holdEnter } from "@/test/dialogs";
 import { captureDownloads } from "@/test/downloads";
 import { buildResults, buildSession, buildVacancyText } from "@/test/factories";
 import { server } from "@/test/server";
@@ -22,6 +23,25 @@ function Asker({ asked }: { asked: ConfirmOptions }) {
         Ask
       </button>
       <p>Answer: {answer}</p>
+    </>
+  );
+}
+
+/** Two questions, the second asked as soon as the first is answered. */
+function Chain({ first, second }: { first: boolean; second: boolean }) {
+  const confirm = useConfirm();
+  const [answers, setAnswers] = useState<boolean[]>([]);
+  const run = async () => {
+    const one = await confirm({ ...options, confirmOnEnter: first });
+    const two = await confirm({ ...options, title: "And now?", confirmOnEnter: second });
+    setAnswers([one, two]);
+  };
+  return (
+    <>
+      <button type="button" onClick={run}>
+        Ask
+      </button>
+      <p>Answers: {answers.join()}</p>
     </>
   );
 }
@@ -81,6 +101,131 @@ describe("useConfirm", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect(() => render(<Asker asked={options} />)).toThrow("useConfirm needs a ConfirmProvider.");
+  });
+});
+
+/** Testing Library's `act()` would render between the answer and the next question. */
+async function withoutAct(run: () => Promise<void>) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  try {
+    await run();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
+function serveResults() {
+  const vacancy = buildVacancyText({ name: "QA lead" });
+  serveSession({ session: buildSession({ has_vacancy: true }), results: buildResults(), vacancy });
+}
+
+describe("Enter in a question", () => {
+  it.each([
+    ["by default", {}, "true"],
+    ["for a destructive question", { destructive: true }, "true"],
+    ["not with confirmOnEnter false", { confirmOnEnter: false }, "false"],
+  ])("confirms %s", async (_case, extra, answer) => {
+    const user = await ask({ ...options, ...extra });
+    await focusInDialog();
+
+    await user.keyboard("{Enter}");
+
+    await closed();
+    expect(screen.getByText(`Answer: ${answer}`)).toBeInTheDocument();
+  });
+
+  it.each([
+    [true, "true"],
+    [false, "false"],
+  ])("never starts on the download, confirmOnEnter %s", async (confirmOnEnter, answer) => {
+    const files = captureDownloads();
+    serveResults();
+    const user = await ask({ ...options, offerCsv: true, confirmOnEnter });
+    await screen.findByRole("button", { name: "Download CSV" });
+    await focusInDialog();
+    await user.keyboard("{Escape}");
+    await closed();
+
+    // The results are loaded now, so the download is there from the start.
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(screen.getByRole("button", { name: "Download CSV" })).toBeInTheDocument();
+    await focusInDialog();
+    await user.keyboard("{Enter}");
+
+    await closed();
+    expect(screen.getByText(`Answer: ${answer}`)).toBeInTheDocument();
+    expect(files).toEqual([]);
+  });
+
+  it.each([true, false])("leaves Escape cancelling, confirmOnEnter %s", async (confirmOnEnter) => {
+    const user = await ask({ ...options, confirmOnEnter });
+    await focusInDialog();
+
+    await user.keyboard("{Escape}");
+
+    await closed();
+    expect(screen.getByText("Answer: false")).toBeInTheDocument();
+  });
+
+  it.each([true, false])("answers nothing while Enter is held, confirmOnEnter %s", async (confirmOnEnter) => {
+    const user = await ask({ ...options, confirmOnEnter });
+    await focusInDialog();
+    await user.keyboard("{Escape}");
+    await closed();
+
+    // The first press asks; its repeats land in the dialog.
+    screen.getByRole("button", { name: "Ask" }).focus();
+    await holdEnter();
+
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByText("Answer: false")).toBeInTheDocument();
+  });
+
+  it.each([
+    [true, false, "true,false"],
+    [false, true, "false,true"],
+  ])("starts a following question anew, confirmOnEnter %s then %s", async (first, second, answers) => {
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <ConfirmProvider sessionId="session-1">
+          <Chain first={first} second={second} />
+        </ConfirmProvider>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    await focusInDialog();
+    await user.keyboard("{Enter}");
+
+    await screen.findByRole("alertdialog", { name: "And now?" });
+    await focusInDialog();
+    await user.keyboard("{Enter}");
+
+    await closed();
+    expect(screen.getByText(`Answers: ${answers}`)).toBeInTheDocument();
+  });
+});
+
+describe("a question asked as soon as another is answered", () => {
+  it("starts on its own button, not where the focus was left", async () => {
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <ConfirmProvider sessionId="session-1">
+          <Chain first={true} second={false} />
+        </ConfirmProvider>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    await focusInDialog();
+
+    // As a browser does it: the next question is asked before the answered one is off the screen.
+    await withoutAct(async () => {
+      screen.getByRole("button", { name: "Delete" }).click();
+      await screen.findByRole("alertdialog", { name: "And now?" });
+    });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
   });
 });
 

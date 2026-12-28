@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { focusInDialog, holdEnter } from "@/test/dialogs";
 import { buildRequirements } from "@/test/factories";
 import {
   card,
@@ -109,6 +110,28 @@ describe("editing a requirement", () => {
 });
 
 describe("deleting a requirement", () => {
+  it("deletes it on Enter", async () => {
+    const { user, state, calls } = await openRequirements();
+    state.answer = buildRequirements({ items: [python, docker, cloud] });
+
+    await user.click(cardButton(sql.text, "Delete"));
+    await focusInDialog();
+    await user.keyboard("{Enter}");
+
+    expect(await screen.findByText("Requirement deleted")).toBeInTheDocument();
+    expect(calls).toEqual([[`DELETE requirements/${sql.id}`, null]]);
+  });
+
+  it("is only asked about when Enter is held on the card", async () => {
+    const { calls } = await openRequirements();
+    cardButton(sql.text, "Delete").focus();
+
+    await holdEnter();
+
+    expect(screen.getByRole("alertdialog", { name: "Delete this requirement?" })).toBeInTheDocument();
+    expect(calls).toEqual([]);
+  });
+
   it("asks with the text and deletes it", async () => {
     const { user, state, calls } = await openRequirements();
     state.answer = buildRequirements({ items: [python, docker, cloud] });

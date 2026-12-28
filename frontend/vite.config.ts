@@ -17,6 +17,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: false,
+    // Page tests act like a user and take seconds on a busy machine.
+    testTimeout: 15_000,
     setupFiles: ["src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     coverage: {

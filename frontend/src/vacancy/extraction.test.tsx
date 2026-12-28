@@ -3,6 +3,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeVacancyDraft } from "@/session/vacancy-draft-storage";
 import { advance, useFakeClock } from "@/test/clock";
+import { focusInDialog } from "@/test/dialogs";
 import {
   buildEvaluationStatus,
   buildRequirement,
@@ -122,6 +123,19 @@ describe("extraction", () => {
     expect(calls).toEqual([]);
   });
 
+  it("replaces the requirements on Enter", async () => {
+    const { user, calls, currentPath } = await openVacancy({ session: withRequirements });
+    await waitFor(() => expect(textArea()).not.toHaveValue(""));
+    type(draft.text);
+
+    await user.click(button("Re-extract requirements"));
+    await focusInDialog("Replace all requirements?");
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(currentPath()).toBe("/s/session-1/requirements"));
+    expect(calls).toEqual(requests(draft.text, "Backend developer"));
+  });
+
   it("says that the evaluation will stop and offers the results, then replaces", async () => {
     const { user, calls, currentPath, queryClient } = await openVacancy({
       session: withRequirements,
@@ -211,8 +225,8 @@ describe("extraction", () => {
       ),
     );
 
-    await user.click(button("Start over"));
-    await user.click(button("Delete and start over"));
+    await user.click(button("New screening"));
+    await user.click(button("Delete and start new"));
 
     await waitFor(() => expect(currentPath()).toBe("/s/session-2/vacancy"));
     expect(await screen.findByRole("textbox", { name: "Vacancy text" })).toHaveValue("");
@@ -299,8 +313,8 @@ describe("its own extraction", () => {
     await advance(1_000);
 
     await closed();
-    await user.click(button("Start over"));
-    expect(await screen.findByRole("alertdialog", { name: "Start over?" })).toHaveAccessibleDescription(
+    await user.click(button("New screening"));
+    expect(await screen.findByRole("alertdialog", { name: "Start a new screening?" })).toHaveAccessibleDescription(
       expect.stringContaining(RUNNING),
     );
   });

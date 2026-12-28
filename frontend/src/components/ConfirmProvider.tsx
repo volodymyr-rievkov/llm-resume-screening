@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { NEUTRAL_BUTTON } from "@/components/button-styles";
 import {
   AlertDialog,
@@ -8,6 +8,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { ignoreHeldEnter } from "@/lib/ignore-held-enter";
 import { useResultsDownload } from "@/results/results-file";
 
 export interface ConfirmOptions {
@@ -17,11 +18,14 @@ export interface ConfirmOptions {
   cancelLabel?: string;
   destructive?: boolean;
   offerCsv?: boolean;
+  /** `false`: the focus starts on the cancel button, so one Enter changes nothing. */
+  confirmOnEnter?: boolean;
 }
 
 type Confirm = (options: ConfirmOptions) => Promise<boolean>;
 
 interface Question {
+  id: number;
   options: ConfirmOptions;
   resolve: (confirmed: boolean) => void;
 }
@@ -54,7 +58,13 @@ interface ConfirmProviderProps {
 
 export function ConfirmProvider({ sessionId, hidden = false, children }: ConfirmProviderProps) {
   const [question, setQuestion] = useState<Question | null>(null);
-  const confirm = useCallback<Confirm>((options) => new Promise((resolve) => setQuestion({ options, resolve })), []);
+  const asked = useRef(0);
+  const confirm = useCallback<Confirm>((options) => {
+    const id = ++asked.current;
+    return new Promise((resolve) => setQuestion({ id, options, resolve }));
+  }, []);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null);
   const answer = (confirmed: boolean) => {
     question?.resolve(confirmed);
     setQuestion(null);
@@ -64,16 +74,21 @@ export function ConfirmProvider({ sessionId, hidden = false, children }: Confirm
     <ConfirmContext value={confirm}>
       {children}
       {question && !hidden && (
-        <AlertDialog open onOpenChange={() => answer(false)}>
-          <AlertDialogContent className="gap-2 rounded-2xl p-6 data-[size=default]:max-w-[min(480px,92vw)] data-[size=default]:sm:max-w-[480px]">
+        <AlertDialog key={question.id} open onOpenChange={() => answer(false)}>
+          <AlertDialogContent
+            className="gap-2 rounded-2xl p-6 data-[size=default]:max-w-[min(480px,92vw)] data-[size=default]:sm:max-w-[480px]"
+            initialFocus={question.options.confirmOnEnter === false ? cancelButton : confirmButton}
+            onKeyDown={ignoreHeldEnter}
+          >
             <AlertDialogTitle className="text-lg font-semibold">{question.options.title}</AlertDialogTitle>
             <AlertDialogDescription className="text-[15px]">{question.options.body}</AlertDialogDescription>
             <div className="mt-3.5 flex flex-wrap justify-end gap-2">
               {question.options.offerCsv && <CsvOffer sessionId={sessionId} />}
-              <AlertDialogCancel className={NEUTRAL_BUTTON}>
+              <AlertDialogCancel ref={cancelButton} className={NEUTRAL_BUTTON}>
                 {question.options.cancelLabel ?? "Cancel"}
               </AlertDialogCancel>
               <Button
+                ref={confirmButton}
                 variant={question.options.destructive ? "destructive" : "default"}
                 className={question.options.destructive ? "bg-bad text-surface hover:bg-bad/90" : undefined}
                 onClick={() => answer(true)}

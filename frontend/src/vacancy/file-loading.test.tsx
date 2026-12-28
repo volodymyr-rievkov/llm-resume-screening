@@ -1,6 +1,7 @@
 import { createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
 import { HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
+import { focusInDialog } from "@/test/dialogs";
 import { buildConfig, buildFileText, buildRequirements, buildSession } from "@/test/factories";
 import { serveFileText } from "@/test/file-backend";
 import { holdAnswer } from "@/test/held";
@@ -162,6 +163,18 @@ describe("loading a vacancy file", () => {
 
     await waitFor(() => expect(textArea()).toHaveValue(answer.text));
     expect(screen.getByText("Loaded from vacancy.txt")).toBeInTheDocument();
+  });
+
+  it("replaces another text on Enter", async () => {
+    const { user } = await openVacancy();
+    type("My own text");
+    drop(fileOf("vacancy.txt"));
+    await replaceDialog();
+    await focusInDialog();
+
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(textArea()).toHaveValue(answer.text));
   });
 
   it("changes nothing when the replacement is declined", async () => {

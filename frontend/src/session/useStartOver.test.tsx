@@ -3,6 +3,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { client } from "@/api/client";
 import { advance, useFakeClock } from "@/test/clock";
+import { focusInDialog } from "@/test/dialogs";
 import {
   buildEvaluationStatus,
   buildResults,
@@ -20,9 +21,9 @@ import { readVacancyDraft, writeVacancyDraft } from "./vacancy-draft-storage";
 const BODY = "The vacancy, requirements, resumes and scores will be deleted. This cannot be undone.";
 const RUNNING = " The running work will stop.";
 
-const dialog = () => screen.findByRole("alertdialog", { name: "Start over?" });
-const startOver = () => screen.getByRole("button", { name: "Start over" });
-const confirmButton = () => screen.getByRole("button", { name: "Delete and start over" });
+const dialog = () => screen.findByRole("alertdialog", { name: "Start a new screening?" });
+const startOver = () => screen.getByRole("button", { name: "New screening" });
+const confirmButton = () => screen.getByRole("button", { name: "Delete and start new" });
 
 async function openSession(backend: SessionBackend = {}) {
   serveSession(backend);
@@ -67,6 +68,21 @@ describe("start over", () => {
     await user.click(startOver());
     expect(await dialog()).toHaveAccessibleDescription(BODY);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(calls).toEqual([]);
+    expect(currentPath()).toBe("/s/session-1/vacancy");
+  });
+
+  it("deletes nothing on Enter", async () => {
+    const { user, currentPath } = await openSession({ results: buildResults() });
+    const calls = serveReplacement();
+    await user.click(startOver());
+    await dialog();
+    await screen.findByRole("button", { name: "Download CSV" });
+    await focusInDialog();
+
+    await user.keyboard("{Enter}");
 
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(calls).toEqual([]);
@@ -204,6 +220,6 @@ describe("start over", () => {
     await lateAnswer();
 
     expect(await screen.findByRole("alertdialog", { name: "The session has expired" })).toBeInTheDocument();
-    expect(screen.queryByRole("alertdialog", { name: "Start over?" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog", { name: "Start a new screening?" })).not.toBeInTheDocument();
   });
 });

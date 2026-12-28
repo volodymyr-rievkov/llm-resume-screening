@@ -5,12 +5,17 @@ import { buildConfig, buildSession } from "@/test/factories";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { serveSession } from "@/test/session-backend";
+import page from "../../index.html?raw";
 import { readStoredSession } from "./stored-session";
 
 const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
 const steps = () => within(screen.getByRole("navigation", { name: "Steps" }));
 
 describe("SessionLayout", () => {
+  it("has the name of the application as the page title", () => {
+    expect(page).toContain("<title>LLM-Assisted Resume Screening</title>");
+  });
+
   it("shows a spinner, then the header and the step, and stores the id", async () => {
     serveSession();
 
@@ -19,8 +24,8 @@ describe("SessionLayout", () => {
     expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
     await heading("Start with the vacancy");
     expect(screen.queryByRole("status", { name: "Loading" })).not.toBeInTheDocument();
-    expect(screen.getByRole("banner")).toHaveTextContent("Resume screening");
-    expect(screen.getByRole("button", { name: "Start over" })).toBeEnabled();
+    expect(screen.getByRole("banner")).toHaveTextContent("LLM-Assisted Resume Screening");
+    expect(screen.getByRole("button", { name: "New screening" })).toBeEnabled();
     expect(readStoredSession()).toBe("session-1");
   });
 
