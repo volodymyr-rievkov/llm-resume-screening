@@ -318,6 +318,7 @@ returning them failed with a 500. Used by `clean_text` and by the API request te
 2. `\r\n` and `\r` → `\n`.
 3. Remove control characters (Unicode category `Cc`) except `\n` and `\t`; remove zero-width chars
    `\u200b \u200c \u200d \ufeff`; replace soft hyphen `\u00ad` with nothing.
+   Then NFKC once more: a letter and its accent may have been separated by a removed character.
 4. `\t` and runs of horizontal whitespace (`[^\S\n]+`) → one space.
 5. Strip spaces at the start and end of each line.
 6. Three or more consecutive `\n` → `\n\n`.

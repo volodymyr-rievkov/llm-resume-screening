@@ -34,7 +34,7 @@ def test_different_case_or_empty_quote_is_not_found(quote: str) -> None:
 NOISY = (
     "\ufeff  \U0001f600 Jane\u200b Doe\r\n\r\n\r\n\r\nBuilt\t\t\ufb01nancial\u00a0\u00a0 systems \r\n"
     "Said \u201chello\u201d \u2014 6\u20117 years of hands\u2013on work\x07\r"
-    "Project \u2116 5: Python\u2026 (C++) [40 m\u00b2]\r\nLed the infra\u00adstructure team  "
+    "Project \u2116 5: Python\u2026 (C++) [40 m\u00b2]\r\nLed the infra\u00adstructure team  \nCafe\u200b\u0301 owner"
 )
 
 
@@ -47,6 +47,7 @@ NOISY = (
         "\u2116 5: Python...",
         "(C++) [40 m2]",
         "infrastructure team",
+        "Caf\u00e9 owner",
         "Doe\n\nBuilt",
         "Java",
         "jane doe",
