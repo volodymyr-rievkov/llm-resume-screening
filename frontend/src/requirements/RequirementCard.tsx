@@ -1,3 +1,5 @@
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { InfoIcon, PencilIcon, XIcon } from "lucide-react";
 import { type ComponentProps, useId } from "react";
 import type { Requirement } from "@/api/types";
@@ -70,7 +72,16 @@ function CardDetails({ id, card }: { id: string; card: Requirement }) {
   );
 }
 
-export function RequirementCard({ card, actions }: { card: Requirement; actions: CardActions }) {
+interface RequirementCardProps {
+  card: Requirement;
+  actions: CardActions;
+  /** What makes the card draggable; a plain card has neither. */
+  root?: ComponentProps<"article">;
+  /** The text is what takes the focus and the keys of a drag. */
+  handle?: ComponentProps<"div">;
+}
+
+export function RequirementCard({ card, actions, root, handle }: RequirementCardProps) {
   const textId = useId();
   const detailsId = useId();
   const look = card.included
@@ -78,10 +89,18 @@ export function RequirementCard({ card, actions }: { card: Requirement; actions:
     : "border-dashed border-line-strong";
 
   return (
-    <article aria-labelledby={textId} className={`rounded-[14px] border py-2 pr-2 pl-3.5 transition ${look}`}>
-      <p id={textId} className={`pt-1 wrap-anywhere ${card.included ? "" : "text-faint"}`}>
+    <article
+      {...root}
+      aria-labelledby={textId}
+      className={`rounded-[14px] border py-2 pr-2 pl-3.5 transition ${look} ${root?.className ?? ""}`}
+    >
+      <div
+        {...handle}
+        id={textId}
+        className={`rounded-sm pt-1 wrap-anywhere ${handle ? "touch-none" : ""} ${card.included ? "" : "text-faint"}`}
+      >
         {card.text}
-      </p>
+      </div>
       <div className="mt-0.5 flex flex-wrap items-center justify-end gap-0.5">
         <span className="mr-auto flex flex-wrap gap-1">
           {quoteNotFound(card) && <Tag tone="warn">Quote not found</Tag>}
@@ -102,5 +121,36 @@ export function RequirementCard({ card, actions }: { card: Requirement; actions:
       </div>
       {actions.open && <CardDetails id={detailsId} card={card} />}
     </article>
+  );
+}
+
+interface SortableCardProps {
+  card: Requirement;
+  actions: CardActions;
+  /** The card is being dragged: this is the place it would take. */
+  dragged: boolean;
+  /** The card has just been dropped. */
+  landed: boolean;
+}
+
+export function SortableCard({ card, actions, dragged, landed }: SortableCardProps) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } = useSortable({
+    id: card.id,
+    attributes: { roleDescription: "draggable requirement" },
+  });
+  const state = `${dragged ? "opacity-35" : ""} ${landed ? "animate-land motion-reduce:animate-none" : ""}`;
+
+  return (
+    <RequirementCard
+      card={card}
+      actions={actions}
+      root={{
+        ...listeners,
+        ref: setNodeRef,
+        style: { transform: CSS.Translate.toString(transform), transition },
+        className: `cursor-grab motion-reduce:transition-none! ${state}`,
+      }}
+      handle={{ ...attributes, ref: setActivatorNodeRef }}
+    />
   );
 }

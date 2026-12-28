@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { ApiError } from "@/api/errors";
-import { queryKeys, useEvaluationStatus } from "@/api/queries";
+import { mutationKeys, queryKeys, useEvaluationStatus } from "@/api/queries";
 import type { EvaluationStatus } from "@/api/types";
 import { type ConfirmOptions, useConfirm } from "@/components/ConfirmProvider";
 import { formatNumber } from "@/lib/format";
@@ -10,7 +10,7 @@ import { showError } from "@/lib/show-error";
 export interface RequirementChange {
   /** The change adds something that the evaluated candidates may have no rating for. */
   needsRating: boolean;
-  apply: () => void;
+  apply: () => void | Promise<void>;
 }
 
 function stopQuestion({ done, pending, processing, failed }: EvaluationStatus): ConfirmOptions {
@@ -51,7 +51,10 @@ function useRefreshAfterEvaluation(sessionId: string, running: boolean | undefin
 
   useEffect(() => {
     if (wasRunning.current && running === false) {
-      queryClient.invalidateQueries({ queryKey: queryKeys.requirements(sessionId) });
+      // A change on its way brings the list itself; the stored one may still be the old one.
+      if (!queryClient.isMutating({ mutationKey: mutationKeys.requirements(sessionId) })) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.requirements(sessionId) });
+      }
       queryClient.invalidateQueries({ queryKey: queryKeys.results(sessionId) });
     }
     wasRunning.current = running;
@@ -69,7 +72,7 @@ export function useRequirementChange(sessionId: string) {
     if (!status) return false;
     const question = questionFor(status, needsRating);
     if (question && !(await confirm(question))) return false;
-    apply();
+    await apply();
     return true;
   };
 

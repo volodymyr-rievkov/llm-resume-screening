@@ -1,3 +1,5 @@
+import { useDroppable } from "@dnd-kit/core";
+import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { type ReactNode, useId } from "react";
 import type { Category, CategoryConfig, Requirement } from "@/api/types";
 
@@ -27,12 +29,45 @@ interface ColumnProps {
   category: Category;
   config: CategoryConfig;
   cards: Requirement[];
+  /** The dragged card is in this column. */
+  target: boolean;
   renderCard: (card: Requirement) => ReactNode;
   onAdd: () => void;
 }
 
+type ListProps = Pick<ColumnProps, "category" | "cards" | "target" | "renderCard"> & { limit: number };
+
+/** The place cards are dropped to, also when it is empty. */
+function CardList({ category, cards, limit, target, renderCard }: ListProps) {
+  const { setNodeRef } = useDroppable({ id: category });
+  const look = target ? "bg-accent-soft outline-1 outline-offset-3 outline-accent outline-dashed" : "";
+
+  return (
+    <SortableContext items={cards.map((card) => card.id)} strategy={verticalListSortingStrategy}>
+      <ul ref={setNodeRef} className={`flex min-h-[90px] flex-col gap-2 rounded-[14px] p-0.5 ${look}`}>
+        {cards.length === 0 && (
+          <li className="rounded-[14px] border border-dashed border-line-strong p-3.5 text-sm text-faint">
+            Drop a requirement here
+          </li>
+        )}
+        {cards.flatMap((card, index) => [
+          index === limit && (
+            <li
+              key="line"
+              className="mx-0.5 my-1 flex items-center gap-2.5 text-xs text-muted before:h-px before:flex-1 before:bg-line-strong after:h-px after:flex-1 after:bg-line-strong"
+            >
+              Not evaluated
+            </li>
+          ),
+          <li key={card.id}>{renderCard(card)}</li>,
+        ])}
+      </ul>
+    </SortableContext>
+  );
+}
+
 /** The cards of a category, with the line after its limit. */
-export function Column({ category, config: { limit, weight }, cards, renderCard, onAdd }: ColumnProps) {
+export function Column({ category, config: { limit, weight }, cards, target, renderCard, onAdd }: ColumnProps) {
   const headingId = useId();
   const { title, accent, explain } = COLUMNS[category];
 
@@ -49,19 +84,7 @@ export function Column({ category, config: { limit, weight }, cards, renderCard,
         </div>
         <p className="mt-0.5 min-h-[39px] text-[13px] text-muted">{explain(weight)}</p>
       </div>
-      <ul className="flex min-h-[90px] flex-col gap-2 p-0.5">
-        {cards.flatMap((card, index) => [
-          index === limit && (
-            <li
-              key="line"
-              className="mx-0.5 my-1 flex items-center gap-2.5 text-xs text-muted before:h-px before:flex-1 before:bg-line-strong after:h-px after:flex-1 after:bg-line-strong"
-            >
-              Not evaluated
-            </li>
-          ),
-          <li key={card.id}>{renderCard(card)}</li>,
-        ])}
-      </ul>
+      <CardList category={category} cards={cards} limit={limit} target={target} renderCard={renderCard} />
       <button
         type="button"
         className="mt-2 w-full rounded-[14px] border border-dashed border-line-strong p-2 text-muted hover:border-accent hover:text-accent-dark"

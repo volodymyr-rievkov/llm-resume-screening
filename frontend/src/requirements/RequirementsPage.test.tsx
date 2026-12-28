@@ -49,7 +49,8 @@ describe("RequirementsPage", () => {
     expect(cardTexts("Nice to have")).toEqual([docker.text, cloud.text]);
     expect(screen.queryByText("Quote not found")).not.toBeInTheDocument();
     expect(screen.queryByText("Too long")).not.toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText(NOTHING_CRITICAL)).not.toBeInTheDocument();
+    expect(screen.queryByText(EDITED)).not.toBeInTheDocument();
   });
 
   it("draws the line after the limit and dims the cards below it", async () => {
@@ -127,7 +128,7 @@ describe("RequirementsPage", () => {
   it("says that nothing is critical", async () => {
     await openRequirements({ requirements: buildRequirements({ items: [docker] }) });
 
-    expect(screen.getByRole("status")).toHaveTextContent(NOTHING_CRITICAL);
+    expect(screen.getByText(NOTHING_CRITICAL).closest('[role="status"]')).toBeInTheDocument();
   });
 
   it("says that the vacancy text was edited and opens the vacancy", async () => {
@@ -135,7 +136,7 @@ describe("RequirementsPage", () => {
     writeVacancyDraft("session-1", buildVacancyDraft({ text: `${vacancy.text} More.` }));
     const { user, currentPath } = await openRequirements({ vacancy });
 
-    expect(await screen.findByRole("status")).toHaveTextContent(EDITED);
+    expect((await screen.findByText(EDITED)).closest('[role="status"]')).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Open vacancy" }));
 
     expect(currentPath()).toBe("/s/session-1/vacancy");

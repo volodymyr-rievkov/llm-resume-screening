@@ -38,7 +38,8 @@ export async function openRequirements(backend: RequirementsBackend = {}) {
 export const column = (name: string) => screen.getByRole("region", { name });
 export const card = (text: string) => screen.getByRole("article", { name: text });
 export const cardButton = (text: string, name: string) => within(card(text)).getByRole("button", { name });
-export const cardTexts = (name: string) =>
-  within(column(name))
-    .queryAllByRole("article")
+/** `hidden`: also while a dialog hides the page from assistive tech. */
+export const cardTexts = (name: string, { hidden = false } = {}) =>
+  within(screen.getByRole("region", { name, hidden }))
+    .queryAllByRole("article", { hidden })
     .map((item) => document.getElementById(item.getAttribute("aria-labelledby") as string)?.textContent);

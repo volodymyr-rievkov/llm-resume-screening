@@ -88,6 +88,19 @@ export interface RequirementsBackend extends SessionBackend {
   requirements?: Api.Requirements;
 }
 
+/** The list as the server stores a new order. */
+function reorder({ items }: Api.Requirements, order: Api.RequirementsOrder, config: Api.Config): Api.Requirements {
+  return {
+    items: (Object.keys(order) as Api.Category[]).flatMap((category) =>
+      order[category].map((id, index) => ({
+        ...(items.find((item) => item.id === id) as Api.Requirement),
+        category,
+        included: index < (config.categories[category] as Api.CategoryConfig).limit,
+      })),
+    ),
+  };
+}
+
 /**
  * A session with requirements. A test sets `state.answer` to what the list becomes with the next changes and
  * `state.failure` to refuse them; `calls` holds the method, the path inside the session and the body of every change.
@@ -120,9 +133,11 @@ export function serveRequirements({ requirements = buildRequirements(), ...backe
       return HttpResponse.json(state.requirements);
     }),
     http.post(`${base}/requirements`, async ({ request }) => change("POST requirements", await request.json())),
-    http.put(`${base}/requirements/order`, async ({ request }) =>
-      change("PUT requirements/order", await request.json()),
-    ),
+    http.put(`${base}/requirements/order`, async ({ request }) => {
+      const body = (await request.json()) as Api.RequirementsOrder;
+      if (!state.failure) state.requirements = reorder(state.requirements, body, served.config);
+      return change("PUT requirements/order", body);
+    }),
     http.patch(`${base}/requirements/:id`, async ({ request, params }) =>
       change(`PATCH requirements/${params.id}`, await request.json()),
     ),

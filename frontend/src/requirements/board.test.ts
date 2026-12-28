@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Category, Requirement } from "@/api/types";
 import { buildCategoryConfig, buildRequirement } from "@/test/factories";
-import { type Board, CATEGORIES, moveCard, newlyIncluded, pushedOut, toBoard, toOrder, withIncluded } from "./board";
+import {
+  type Board,
+  CATEGORIES,
+  columnOf,
+  moveCard,
+  newlyIncluded,
+  pushedOut,
+  toBoard,
+  toItems,
+  toOrder,
+  withIncluded,
+} from "./board";
 
 const card = (id: number, category: Category, included = true) => buildRequirement({ id, category, included });
 const categories = {
@@ -22,6 +33,22 @@ describe("toBoard", () => {
 
   it("has every column for an empty list", () => {
     expect(toBoard([])).toEqual({ critical: [], must_have: [], nice_to_have: [] });
+  });
+});
+
+describe("toItems", () => {
+  it("lists the cards column by column", () => {
+    expect(ids(toItems(board()))).toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe("columnOf", () => {
+  it.each([
+    ["a column", "nice_to_have", "nice_to_have"],
+    ["a card", 4, "must_have"],
+    ["a card below the line", 3, "critical"],
+  ] as const)("finds the column of %s", (_case, id, column) => {
+    expect(columnOf(board(), id)).toBe(column);
   });
 });
 

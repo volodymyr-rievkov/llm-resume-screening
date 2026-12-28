@@ -1,3 +1,4 @@
+import { DndContext, DragOverlay } from "@dnd-kit/core";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useRequirements, useVacancy } from "@/api/queries";
@@ -8,10 +9,11 @@ import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { useVacancyDraft } from "@/session/drafts";
 import { useLoaded } from "@/session/useLoaded";
-import { CATEGORIES, categoryConfig, toBoard } from "./board";
+import { CATEGORIES, categoryConfig, toItems } from "./board";
 import { Column, columnTitle } from "./Column";
-import { RequirementCard } from "./RequirementCard";
+import { type CardActions, RequirementCard, SortableCard } from "./RequirementCard";
 import { RequirementDialog } from "./RequirementDialog";
+import { useBoardDrag } from "./useBoardDrag";
 import { useRequirementActions } from "./useRequirementActions";
 
 /** What the dialog is open for: a new requirement of a category, or an existing one. */
@@ -69,47 +71,88 @@ function Editor({ editing, items, actions, onClose }: EditorProps) {
   );
 }
 
-function Board({ sessionId, items }: { sessionId: string; items: Requirement[] }) {
-  const { config } = useLoaded();
-  const actions = useRequirementActions(sessionId);
+/** Which card shows its details and what the dialog is open for. */
+function useCards(items: Requirement[], actions: ReturnType<typeof useRequirementActions>) {
   const [openId, setOpenId] = useState<number | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const board = toBoard(items);
+  const cardActions = (card: Requirement): CardActions => ({
+    open: openId === card.id,
+    only: items.length === 1,
+    onToggle: () => setOpenId(openId === card.id ? null : card.id),
+    onEdit: () => setEditing({ card }),
+    onDelete: () => actions.remove(items, card),
+  });
+  return { cardActions, editing, setEditing };
+}
+
+interface ColumnsProps {
+  items: Requirement[];
+  move: ReturnType<typeof useRequirementActions>["move"];
+  cardActions: (card: Requirement) => CardActions;
+  onAdd: (category: Category) => void;
+}
+
+/** The three columns, between which the cards are dragged. */
+function Columns({ items, move, cardActions, onAdd }: ColumnsProps) {
+  const { config } = useLoaded();
+  const { board, activeId, landedId, boardRef, context } = useBoardDrag(items, move);
+  const active = toItems(board).find((card) => card.id === activeId);
 
   const renderCard = (card: Requirement) => (
-    <RequirementCard
+    <SortableCard
       card={card}
-      actions={{
-        open: openId === card.id,
-        only: items.length === 1,
-        onToggle: () => setOpenId(openId === card.id ? null : card.id),
-        onEdit: () => setEditing({ card }),
-        onDelete: () => actions.remove(items, card),
-      }}
+      actions={cardActions(card)}
+      dragged={card.id === activeId}
+      landed={card.id === landedId}
     />
   );
 
   return (
-    <>
-      <EditedVacancyNotice sessionId={sessionId} />
+    <DndContext {...context}>
       {board.critical.length === 0 && (
         <Notice>
           Nothing is critical yet, so candidates will be ranked by score only. Drag a requirement to Critical if
           candidates cannot do without it.
         </Notice>
       )}
-      <div className="grid grid-cols-1 items-start gap-[18px] md:grid-cols-3">
+      <div ref={boardRef} className="grid grid-cols-1 items-start gap-[18px] md:grid-cols-3">
         {CATEGORIES.map((category) => (
           <Column
             key={category}
             category={category}
             config={categoryConfig(config.categories, category)}
             cards={board[category]}
+            target={active?.category === category}
             renderCard={renderCard}
-            onAdd={() => setEditing({ category })}
+            onAdd={() => onAdd(category)}
           />
         ))}
       </div>
+      {/* No flight to the new place: the card lands there itself, see SortableCard. */}
+      <DragOverlay dropAnimation={null}>
+        {active && (
+          <div inert className="cursor-grabbing rounded-[14px] bg-surface shadow-lg">
+            <RequirementCard card={active} actions={cardActions(active)} />
+          </div>
+        )}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
+function Board({ sessionId, items }: { sessionId: string; items: Requirement[] }) {
+  const actions = useRequirementActions(sessionId);
+  const { cardActions, editing, setEditing } = useCards(items, actions);
+
+  return (
+    <>
+      <EditedVacancyNotice sessionId={sessionId} />
+      <Columns
+        items={items}
+        move={actions.move}
+        cardActions={cardActions}
+        onAdd={(category) => setEditing({ category })}
+      />
       {editing && <Editor editing={editing} items={items} actions={actions} onClose={() => setEditing(null)} />}
     </>
   );
