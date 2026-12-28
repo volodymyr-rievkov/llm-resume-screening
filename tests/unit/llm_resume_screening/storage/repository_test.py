@@ -159,6 +159,20 @@ async def test_replace_requirements_with_no_items_resets_resumes() -> None:
     conn.commit.assert_awaited_once()
 
 
+async def test_clear_ratings_deletes_the_ratings_and_resets_the_resumes_in_one_commit() -> None:
+    conn = make_connection()
+    repository = Repository(conn, lambda: FIXED_TIME)
+
+    await repository.clear_ratings("s1")
+
+    delete, reset = [call.args for call in conn.execute.call_args_list]
+    assert delete[0].split()[0:3] == ["DELETE", "FROM", "ratings"]
+    assert reset[0].split()[0:3] == ["UPDATE", "resumes", "SET"]
+    assert "model = NULL" in reset[0]
+    assert (delete[1], reset[1]) == (("s1",), (ResumeStatus.PENDING.value, "s1"))
+    conn.commit.assert_awaited_once()
+
+
 async def test_get_requirement_returns_requirement_or_none() -> None:
     requirement = RequirementFactory.build()
     found = Repository(make_connection([row_of(requirement)]), lambda: FIXED_TIME)
@@ -396,6 +410,7 @@ WRITE_CASES = [
     pytest.param(lambda r: r.claim_next_pending("s"), id="claim_next_pending"),
     pytest.param(lambda r: r.reset_processing(), id="reset_processing"),
     pytest.param(lambda r: r.requeue_failed("s"), id="requeue_failed"),
+    pytest.param(lambda r: r.clear_ratings("s"), id="clear_ratings"),
     pytest.param(lambda r: r.save_ratings(1, RatingDraftFactory.batch(1), "m"), id="save_ratings"),
 ]
 LOCK_WAIT = 1  # seconds; a broken lock fails a test instead of hanging it

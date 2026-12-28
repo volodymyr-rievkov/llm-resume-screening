@@ -23,6 +23,7 @@ from llm_resume_screening.llm.openai_client import OpenAiCompatibleClient
 from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.services.errors import AppError
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
+from llm_resume_screening.services.extraction_registry import ExtractionRegistry
 from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.storage.database import connect
 from llm_resume_screening.storage.repository import Repository
@@ -84,6 +85,7 @@ def create_app(
     app.state.settings = settings
     app.state.clock = now
     app.state.session_locks = SessionLocks()
+    app.state.extraction_registry = ExtractionRegistry()
     app.add_exception_handler(AppError, app_error_handler)  # type: ignore[arg-type]
     for extraction_type in EXTRACTION_ERROR_TYPES:
         app.add_exception_handler(extraction_type, extraction_error_handler)  # type: ignore[arg-type]

@@ -9,6 +9,7 @@ from llm_resume_screening.api.dependencies import (
     get_active_session,
     get_app_settings,
     get_extraction_client,
+    get_extraction_registry,
     get_repository,
     get_runner,
     get_session_locks,
@@ -24,6 +25,7 @@ from llm_resume_screening.domain.models import Session
 from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.services import requirements_service
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
+from llm_resume_screening.services.extraction_registry import ExtractionRegistry
 from llm_resume_screening.services.requirements_service import RequirementsOrder
 from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.storage.repository import Repository
@@ -46,12 +48,17 @@ async def extract_requirements(  # noqa: PLR0913, PLR0917 - one dependency per c
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
+    registry: Annotated[ExtractionRegistry, Depends(get_extraction_registry)],
     body: ExtractRequest | None = None,
 ) -> RequirementsOut:
     replace = body.replace if body else False
-    async with locks.hold(repo, session.id) as fresh:
-        await requirements_service.run_extraction(repo, client, runner, fresh, settings, replace=replace)
-        return await _current(repo, fresh.id, settings)
+
+    async def extract() -> RequirementsOut:
+        async with locks.hold(repo, session.id) as fresh:
+            await requirements_service.run_extraction(repo, client, runner, fresh, settings, replace=replace)
+            return await _current(repo, fresh.id, settings)
+
+    return await registry.run(session.id, extract())
 
 
 @router.get("")

@@ -41,6 +41,22 @@ class _GrowingClient(FakeLlmClient):
         return await super().complete_json(request)
 
 
+class _SecondCallStalls(FakeLlmClient):
+    """The second call sets `stalled` and never returns; the others are scripted."""
+
+    def __init__(self, responses: list[str | LlmError]) -> None:
+        super().__init__(responses)
+        self.stalled = asyncio.Event()
+        self._calls = 0
+
+    async def complete_json(self, request: LlmRequest) -> str:
+        self._calls += 1
+        if self._calls == 2:
+            self.stalled.set()
+            await asyncio.Event().wait()
+        return await super().complete_json(request)
+
+
 async def _session_with_resumes(repository: Repository, count: int) -> str:
     session = await repository.create_session()
     for _ in range(2):
@@ -332,3 +348,29 @@ async def test_a_cancel_during_the_done_write_keeps_the_model_with_the_ratings(
     assert (resume.status, resume.model) == (ResumeStatus.DONE, client.model)
     assert len(await repository.list_ratings(session_id)) == 2
     assert len(client.requests) == 1
+
+
+async def test_restart_during_a_running_evaluation_rates_every_requirement_of_every_resume_again(
+    repository: Repository, settings: Settings, sleep: Sleep
+) -> None:
+    session_id = await _session_with_resumes(repository, 2)
+    again = ratings_json(("R1", 0, "Rated again", None), ("R2", 0, "Rated again", None))
+    client = _SecondCallStalls([GOOD, again, again])
+    runner = _runner(repository, client, settings, sleep)
+    runner.start(session_id)
+    await asyncio.wait_for(client.stalled.wait(), timeout=WAIT_SECONDS)
+    assert len(await repository.list_ratings(session_id)) == 2
+
+    await runner.cancel(session_id)
+    await repository.clear_ratings(session_id)
+    assert await repository.list_ratings(session_id) == []
+    await repository.requeue_failed(session_id)
+    runner.start(session_id)
+    await asyncio.wait_for(runner.wait(session_id), timeout=WAIT_SECONDS)
+
+    assert [r.status for r in await _resumes(repository, session_id)] == [ResumeStatus.DONE] * 2
+    ratings = await repository.list_ratings(session_id)
+    requirements = await repository.list_requirements(session_id)
+    resumes = await _resumes(repository, session_id)
+    assert {(r.resume_id, r.requirement_id) for r in ratings} == {(c.id, q.id) for c in resumes for q in requirements}
+    assert {r.explanation for r in ratings} == {"Rated again"}

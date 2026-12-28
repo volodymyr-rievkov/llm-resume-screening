@@ -27,6 +27,7 @@ STATUSES = {
     "resume_processing": 409,
     "requirements_changed": 409,
     "last_requirement": 409,
+    "extraction_running": 409,
     "resume_limit_reached": 409,
     "file_too_large": 413,
     "unsupported_format": 415,

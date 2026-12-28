@@ -89,3 +89,44 @@ async def test_status_without_resumes_is_all_zero(http, repo, runner, use_sessio
         "done": 0,
         "failed": 0,
     }
+
+
+@pytest.mark.usefixtures("included")
+async def test_restart_cancels_and_clears_before_queueing_and_starting(http, repo, runner, locks, use_session):
+    session = use_session()
+    runner.cancel.side_effect = lambda _id: locks.events.append("cancel")
+    repo.clear_ratings.side_effect = lambda _id: locks.events.append("clear")
+    repo.requeue_failed.side_effect = lambda _id: locks.events.append("requeue")
+    runner.start.side_effect = lambda _id: locks.events.append("start")
+
+    response = await http.post(_url(session), json={"restart": True})
+
+    assert response.status_code == 202
+    assert locks.events == ["enter", "cancel", "clear", "requeue", "start", "exit"]
+    runner.cancel.assert_awaited_once_with(session.id)
+    repo.clear_ratings.assert_awaited_once_with(session.id)
+
+
+@pytest.mark.parametrize("body", [None, {}, {"restart": False}], ids=["no_body", "empty", "false"])
+@pytest.mark.usefixtures("included")
+async def test_without_restart_the_ratings_stay(http, repo, runner, use_session, body):
+    session = use_session()
+
+    response = await http.post(_url(session), json=body)
+
+    assert response.status_code == 202
+    runner.cancel.assert_not_called()
+    repo.clear_ratings.assert_not_called()
+    runner.start.assert_called_once_with(session.id)
+
+
+async def test_restart_without_an_included_requirement_clears_nothing(http, repo, runner, use_session):
+    session = use_session()
+    repo.list_requirements.return_value = []
+
+    response = await http.post(_url(session), json={"restart": True})
+
+    assert (response.status_code, response.json()["detail"]["code"]) == (409, "no_included_requirements")
+    runner.cancel.assert_not_called()
+    repo.clear_ratings.assert_not_called()
+    runner.start.assert_not_called()

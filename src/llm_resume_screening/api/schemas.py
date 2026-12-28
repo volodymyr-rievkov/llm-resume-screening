@@ -33,7 +33,9 @@ class SessionCreatedOut(BaseModel):
 class SessionOut(BaseModel):
     session_id: str
     has_vacancy: bool
+    requirement_count: int
     resume_count: int
+    extracting: bool
 
 
 class CategoryConfig(BaseModel):
@@ -173,6 +175,10 @@ class ResumeAddedOut(BaseModel):
 
 class ResumeTextOut(BaseModel):
     text: str
+
+
+class EvaluationStart(BaseModel):
+    restart: bool = False
 
 
 class EvaluationStatusOut(BaseModel):

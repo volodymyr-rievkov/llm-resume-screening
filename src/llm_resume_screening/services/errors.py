@@ -16,6 +16,7 @@ class ErrorCode(StrEnum):
     RESUME_PROCESSING = "resume_processing"
     REQUIREMENTS_CHANGED = "requirements_changed"
     LAST_REQUIREMENT = "last_requirement"
+    EXTRACTION_RUNNING = "extraction_running"
     RESUME_LIMIT_REACHED = "resume_limit_reached"
     FILE_TOO_LARGE = "file_too_large"
     UNSUPPORTED_FORMAT = "unsupported_format"
@@ -38,6 +39,7 @@ DEFAULT_MESSAGES: Final[Mapping[ErrorCode, str]] = {
     ErrorCode.RESUME_PROCESSING: "The resume is being evaluated.",
     ErrorCode.REQUIREMENTS_CHANGED: "The requirements were changed elsewhere. Reload the page.",
     ErrorCode.LAST_REQUIREMENT: "At least one requirement is needed.",
+    ErrorCode.EXTRACTION_RUNNING: "The requirements are already being extracted.",
 }
 
 

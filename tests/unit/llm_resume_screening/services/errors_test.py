@@ -17,6 +17,7 @@ WIRE_CODES = [
     "resume_processing",
     "requirements_changed",
     "last_requirement",
+    "extraction_running",
     "resume_limit_reached",
     "file_too_large",
     "unsupported_format",
@@ -38,6 +39,7 @@ FIXED_MESSAGES = {
     "resume_processing": "The resume is being evaluated.",
     "requirements_changed": "The requirements were changed elsewhere. Reload the page.",
     "last_requirement": "At least one requirement is needed.",
+    "extraction_running": "The requirements are already being extracted.",
 }
 
 

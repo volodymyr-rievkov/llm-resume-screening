@@ -387,6 +387,13 @@ class Repository:
                 (ResumeStatus.PENDING.value, session_id, ResumeStatus.FAILED.value),
             )
 
+    async def clear_ratings(self, session_id: str) -> None:
+        async with self._transaction():
+            await self._execute(
+                "DELETE FROM ratings WHERE resume_id IN (SELECT id FROM resumes WHERE session_id = ?)", (session_id,)
+            )
+            await self._reset_resumes(session_id)
+
     async def list_rated_requirement_ids(self, resume_id: int) -> set[int]:
         async with self._transaction():
             rows = await self._query("SELECT requirement_id FROM ratings WHERE resume_id = ?", (resume_id,))

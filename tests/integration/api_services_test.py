@@ -25,7 +25,7 @@ from llm_resume_screening.services.resume_evaluator import RATINGS_SCHEMA_NAME
 from tests.integration.conftest import Clock
 from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
 from tests.shared.factories.files import compact_docx_bytes
-from tests.shared.fake_llm import FakeLlmClient
+from tests.shared.fake_llm import FakeLlmClient, GatedLlmClient
 from tests.shared.llm_responses import extraction_json, ratings_json, schema_ids
 
 WAIT_SECONDS = 10
@@ -438,20 +438,6 @@ async def test_resume_rules_text_delete_and_failed_resume_flow(api_settings: Set
 # ---- concurrent changes of one session (SPEC section 8.8) ----
 
 
-class _GatedClient(FakeLlmClient):
-    """Holds every call until `release` is set, so a request can be kept inside its LLM call."""
-
-    def __init__(self, responses: list[str | LlmError]) -> None:
-        super().__init__(responses)
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
-
-    async def complete_json(self, request: LlmRequest) -> str:
-        self.started.set()
-        await asyncio.wait_for(self.release.wait(), WAIT_SECONDS)
-        return await super().complete_json(request)
-
-
 class _Gate:
     def __init__(self) -> None:
         self.reached = asyncio.Event()
@@ -483,7 +469,7 @@ async def _still_waiting(task: asyncio.Task[httpx.Response]) -> bool:
 async def test_requirement_added_during_a_running_extraction_waits_for_it(
     api_settings: Settings,
 ) -> None:
-    extraction_client = _GatedClient([EXTRACTION, EXTRACTION])
+    extraction_client = GatedLlmClient([EXTRACTION, EXTRACTION])
 
     async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
         base = await _new_session(http)
@@ -511,7 +497,7 @@ async def test_requirement_added_during_a_running_extraction_waits_for_it(
 async def test_vacancy_replaced_during_an_extraction_leaves_no_requirements_of_the_old_vacancy(
     api_settings: Settings,
 ) -> None:
-    extraction_client = _GatedClient([EXTRACTION])
+    extraction_client = GatedLlmClient([EXTRACTION])
 
     async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
         base = await _new_session(http)
@@ -900,3 +886,48 @@ async def test_replacement_keeps_the_resumes_without_ratings(
         ]
         session_id = session.base.rsplit("/", 1)[1]
         assert await session.app.state.repository.list_ratings(session_id) == []
+
+
+async def test_delete_during_an_extraction_answers_at_once_and_leaves_nothing(api_settings: Settings) -> None:
+    client = GatedLlmClient([EXTRACTION])
+
+    async with _serve_app(api_settings, client, FakeLlmClient([])) as (http, app):
+        base = await _new_session(http)
+        session_id = base.rsplit("/", 1)[1]
+        extraction = asyncio.create_task(http.post(f"{base}/requirements/extract"))
+        await asyncio.wait_for(client.started.wait(), WAIT_SECONDS)
+        assert (await http.get(base)).json()["extracting"] is True
+
+        deleted = await asyncio.wait_for(http.delete(base), WAIT_SECONDS)
+
+        assert deleted.status_code == 204
+        assert _code(await asyncio.wait_for(extraction, WAIT_SECONDS)) == (404, "session_not_found")
+        assert await app.state.repository.get_session(session_id) is None
+        assert await app.state.repository.list_requirements(session_id) == []
+
+
+async def test_delete_during_an_evaluation_stops_it(api_settings: Settings) -> None:
+    client = _StallingClient([])
+
+    async with _serve(api_settings, FakeLlmClient([EXTRACTION]), client) as (http, runner):
+        base = await _new_session(http)
+        await http.post(f"{base}/requirements/extract")
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await http.post(f"{base}/evaluation")
+        await asyncio.wait_for(client.stalled.wait(), WAIT_SECONDS)
+
+        deleted = await asyncio.wait_for(http.delete(base), WAIT_SECONDS)
+
+        assert deleted.status_code == 204
+        assert not runner.is_running(base.rsplit("/", 1)[1])
+        assert _code(await http.get(base)) == (404, "session_not_found")
+
+
+async def test_restart_evaluates_every_resume_from_scratch(api_settings: Settings) -> None:
+    async with _evaluated(api_settings, RATINGS_A_ALL, RATINGS_B_ALL) as context:
+        started = await context.http.post(f"{context.base}/evaluation", json={"restart": True})
+        await context.app.state.runner.wait(context.base.rsplit("/", 1)[1])
+
+        assert started.status_code == 202
+        assert len(context.client.requests) == 4
+        assert [len(c["ratings"]) for c in (await context.results())["evaluated"]] == [3, 3]

@@ -340,6 +340,28 @@ async def test_set_vacancy_keeps_and_resets_resumes_and_drops_requirements_and_r
     assert await repository.read_results_inputs(other_id) == other_before
 
 
+async def test_clear_ratings_removes_every_rating_and_resets_the_resumes_of_that_session(
+    repository: Repository,
+) -> None:
+    session_id, resume, requirements = await _rated_resume(repository)
+    failed = await repository.add_resume(session_id, NewResumeFactory.build())
+    other_id, other_resume, other_requirements = await _rated_resume(repository)
+    await repository.save_ratings(resume.id, _drafts(requirements, 2), "m")
+    await repository.save_ratings(failed.id, _drafts(requirements[:1], 1), "m")
+    await repository.save_ratings(other_resume.id, _drafts(other_requirements, 1), "m")
+    await repository.set_resume_status(resume.id, ResumeStatus.DONE)
+    await repository.set_resume_status(failed.id, ResumeStatus.FAILED, error="x")
+    await repository.set_resume_status(other_resume.id, ResumeStatus.DONE)
+    other_before = await repository.read_results_inputs(other_id)
+
+    await repository.clear_ratings(session_id)
+
+    assert await repository.list_resumes(session_id) == [resume, failed]  # as uploaded: PENDING, no error or model
+    assert await repository.list_requirements(session_id) == requirements
+    assert await repository.list_ratings(session_id) == []
+    assert await repository.read_results_inputs(other_id) == other_before
+
+
 async def test_delete_session_cascades_to_resumes(repository: Repository) -> None:
     session_id, _ = await _session_with_resumes(repository, 1)
 

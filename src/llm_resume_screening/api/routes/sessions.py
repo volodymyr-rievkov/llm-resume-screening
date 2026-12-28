@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Response
 
 from llm_resume_screening.api.dependencies import (
     get_active_session,
+    get_extraction_registry,
     get_repository,
     get_runner,
     get_session_locks,
@@ -14,6 +15,7 @@ from llm_resume_screening.api.dependencies import (
 from llm_resume_screening.api.schemas import SessionCreatedOut, SessionOut
 from llm_resume_screening.domain.models import Session
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
+from llm_resume_screening.services.extraction_registry import ExtractionRegistry
 from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.storage.repository import Repository
 
@@ -29,11 +31,14 @@ async def create_session(repo: Annotated[Repository, Depends(get_repository)]) -
 async def get_session(
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
+    registry: Annotated[ExtractionRegistry, Depends(get_extraction_registry)],
 ) -> SessionOut:
     return SessionOut(
         session_id=session.id,
         has_vacancy=session.vacancy_text is not None,
+        requirement_count=len(await repo.list_requirements(session.id)),
         resume_count=await repo.count_resumes(session.id),
+        extracting=registry.is_running(session.id),
     )
 
 
@@ -43,7 +48,9 @@ async def delete_session(
     repo: Annotated[Repository, Depends(get_repository)],
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
+    registry: Annotated[ExtractionRegistry, Depends(get_extraction_registry)],
 ) -> Response:
+    await registry.cancel(session.id)  # first: the extraction holds the lock
     async with locks.hold(repo, session.id):
         await runner.cancel(session.id)
         await repo.delete_session(session.id)
