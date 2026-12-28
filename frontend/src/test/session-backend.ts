@@ -36,6 +36,7 @@ export function serveSession({
   server.use(
     http.get("/api/config", () => HttpResponse.json(config)),
     http.get(base, () => HttpResponse.json(session)),
+    http.get(`${base}/requirements`, () => HttpResponse.json(buildRequirements())),
     http.get(`${base}/results`, () => HttpResponse.json(results)),
     http.get(`${base}/evaluation`, () => HttpResponse.json(evaluation)),
     http.get(`${base}/vacancy`, () => HttpResponse.json(vacancy)),

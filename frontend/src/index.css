@@ -33,6 +33,13 @@
   --color-bad: #b3372b;
   --color-bad-soft: #fbebe9;
 
+  --animate-arc: arc 0.7s ease-out;
+  @keyframes arc {
+    from {
+      stroke-dasharray: 0 100;
+    }
+  }
+
   --animate-land: land 0.35s ease-out;
   @keyframes land {
     0% {
