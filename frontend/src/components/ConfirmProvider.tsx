@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
+import { NEUTRAL_BUTTON } from "@/components/button-styles";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -25,9 +26,6 @@ interface Question {
   resolve: (confirmed: boolean) => void;
 }
 
-/** A white button with a visible border, as the mockup has it. */
-const NEUTRAL = "border-line-strong bg-surface";
-
 const ConfirmContext = createContext<Confirm | null>(null);
 
 /** Asks the user in the one dialog of the app; resolves to whether they confirmed. */
@@ -41,7 +39,7 @@ function CsvOffer({ sessionId }: { sessionId: string }) {
   const { available, download } = useResultsDownload(sessionId);
   if (!available) return null;
   return (
-    <Button variant="outline" className={`mr-auto ${NEUTRAL}`} onClick={download}>
+    <Button variant="outline" className={`mr-auto ${NEUTRAL_BUTTON}`} onClick={download}>
       Download CSV
     </Button>
   );
@@ -72,7 +70,9 @@ export function ConfirmProvider({ sessionId, hidden = false, children }: Confirm
             <AlertDialogDescription className="text-[15px]">{question.options.body}</AlertDialogDescription>
             <div className="mt-3.5 flex flex-wrap justify-end gap-2">
               {question.options.offerCsv && <CsvOffer sessionId={sessionId} />}
-              <AlertDialogCancel className={NEUTRAL}>{question.options.cancelLabel ?? "Cancel"}</AlertDialogCancel>
+              <AlertDialogCancel className={NEUTRAL_BUTTON}>
+                {question.options.cancelLabel ?? "Cancel"}
+              </AlertDialogCancel>
               <Button
                 variant={question.options.destructive ? "destructive" : "default"}
                 className={question.options.destructive ? "bg-bad text-surface hover:bg-bad/90" : undefined}

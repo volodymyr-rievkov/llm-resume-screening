@@ -1,11 +1,12 @@
 import { screen } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
-import { buildSession, buildSessionCreated } from "@/test/factories";
+import { buildSession, buildSessionCreated, buildVacancyDraft } from "@/test/factories";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { serveSession, sessionGone } from "@/test/session-backend";
 import { readStoredSession, storeSession } from "./stored-session";
+import { readVacancyDraft, writeVacancyDraft } from "./vacancy-draft-storage";
 
 /** Answers `POST /sessions` with the new session and counts the calls. */
 function serveNewSession() {
@@ -51,6 +52,18 @@ describe("HomePage", () => {
 
     await heading("Start with the vacancy");
     expect(currentPath()).toBe("/s/session-1/vacancy");
+  });
+
+  it("removes the vacancy draft of a session the server no longer has", async () => {
+    storeSession("session-1");
+    writeVacancyDraft("session-1", buildVacancyDraft());
+    serveNewSession();
+    server.use(http.get("/api/sessions/session-1", () => sessionGone()));
+
+    renderApp("/");
+
+    await heading("Start with the vacancy");
+    expect(readVacancyDraft("session-1")).toBeNull();
   });
 
   it("replaces a stored session the server no longer has", async () => {

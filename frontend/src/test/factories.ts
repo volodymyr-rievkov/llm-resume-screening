@@ -1,4 +1,5 @@
 import type * as Api from "@/api/types";
+import type { VacancyDraft } from "@/session/vacancy-draft-storage";
 
 /** A builder per API type; see specs/resume-screening-prototype/ui.md section 11.10. */
 function builder<T>(defaults: () => T) {
@@ -41,6 +42,12 @@ export const buildVacancyText = builder<Api.VacancyText>(() => ({
 }));
 
 export const buildVacancyName = builder<Api.VacancyName>(() => ({ name: "Backend developer" }));
+
+export const buildVacancyDraft = builder<VacancyDraft>(() => ({
+  name: "Backend developer",
+  text: "A draft of the vacancy that is long enough to be extracted.",
+  file: null,
+}));
 
 export const buildFileText = builder<Api.FileText>(() => ({ text: "Text of the file", char_count: 16 }));
 

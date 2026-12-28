@@ -4,12 +4,14 @@ import { useConfig, useSession } from "@/api/queries";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { LoadError } from "@/components/LoadError";
 import { Spinner } from "@/components/Spinner";
+import { DraftsProvider } from "./drafts";
 import { ExpiredDialog } from "./ExpiredDialog";
 import { Header } from "./Header";
 import { InfoStrip } from "./InfoStrip";
 import { isReachable } from "./steps";
 import { storeSession } from "./stored-session";
 import { useExpiry } from "./useExpiry";
+import type { Loaded } from "./useLoaded";
 
 function SessionShell({ sessionId }: { sessionId: string }) {
   const config = useConfig();
@@ -34,7 +36,7 @@ function SessionShell({ sessionId }: { sessionId: string }) {
             {step && !isReachable(step, session.data) ? (
               <Navigate to={`/s/${sessionId}/vacancy`} replace />
             ) : (
-              <Outlet />
+              <Outlet context={{ config: config.data, session: session.data } satisfies Loaded} />
             )}
           </main>
         </ConfirmProvider>
@@ -47,10 +49,10 @@ function SessionShell({ sessionId }: { sessionId: string }) {
   };
 
   return (
-    <>
+    <DraftsProvider sessionId={sessionId} expired={expired}>
       {content()}
       {expired && ttlSeconds && <ExpiredDialog sessionId={sessionId} ttlSeconds={ttlSeconds} />}
-    </>
+    </DraftsProvider>
   );
 }
 

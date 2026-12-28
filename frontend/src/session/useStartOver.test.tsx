@@ -3,11 +3,19 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { client } from "@/api/client";
 import { advance, useFakeClock } from "@/test/clock";
-import { buildEvaluationStatus, buildResults, buildSession, buildSessionCreated } from "@/test/factories";
+import {
+  buildEvaluationStatus,
+  buildResults,
+  buildSession,
+  buildSessionCreated,
+  buildVacancyDraft,
+} from "@/test/factories";
+import { holdAnswer } from "@/test/held";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { type SessionBackend, serveSession, sessionGone } from "@/test/session-backend";
 import { readStoredSession } from "./stored-session";
+import { readVacancyDraft, writeVacancyDraft } from "./vacancy-draft-storage";
 
 const BODY = "The vacancy, requirements, resumes and scores will be deleted. This cannot be undone.";
 const RUNNING = " The running work will stop.";
@@ -42,18 +50,7 @@ function serveReplacement(
   return calls;
 }
 
-/** A deletion that waits until `release` is called. */
-function heldDeletion() {
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const deletion = async () => {
-    await held;
-    return new HttpResponse(null, { status: 204 });
-  };
-  return { deletion, release: () => release() };
-}
+const heldDeletion = () => holdAnswer(() => new HttpResponse(null, { status: 204 }));
 
 const lateAnswer = () => {
   server.use(http.post("/api/sessions/session-1/requirements/extract", () => sessionGone()));
@@ -106,6 +103,23 @@ describe("start over", () => {
     expect(await dialog()).toHaveAccessibleDescription(BODY + RUNNING);
   });
 
+  it.each([
+    ["removes the vacancy draft of the old session", () => new HttpResponse(null, { status: 204 }), null],
+    ["keeps the vacancy draft when the session cannot be deleted", () => HttpResponse.error(), buildVacancyDraft()],
+  ])("%s", async (_case, deletion, left) => {
+    writeVacancyDraft("session-1", buildVacancyDraft());
+    const { user } = await openSession();
+    const calls = serveReplacement(deletion);
+
+    await user.click(startOver());
+    await user.click(confirmButton());
+
+    await waitFor(() => expect(calls.length).toBeGreaterThan(left ? 0 : 1));
+    await screen.findByRole("textbox", { name: "Vacancy text" });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readVacancyDraft("session-1")).toEqual(left);
+  });
+
   it("offers to download the results first", async () => {
     const { user } = await openSession({ results: buildResults() });
 
@@ -117,8 +131,8 @@ describe("start over", () => {
   it("ignores the old session from the confirmation on", async () => {
     useFakeClock();
     const { user, currentPath } = await openSession();
-    const { deletion, release } = heldDeletion();
-    serveReplacement(deletion);
+    const { answer, release } = heldDeletion();
+    serveReplacement(answer);
     await user.click(startOver());
     await user.click(confirmButton());
 
@@ -140,8 +154,8 @@ describe("start over", () => {
 
   it("is not asked again while the session is being replaced", async () => {
     const { user, currentPath } = await openSession();
-    const { deletion, release } = heldDeletion();
-    const calls = serveReplacement(deletion);
+    const { answer, release } = heldDeletion();
+    const calls = serveReplacement(answer);
     await user.click(startOver());
     await user.click(confirmButton());
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());

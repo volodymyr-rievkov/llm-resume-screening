@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useIsMutating, useQuery } from "@tanstack/react-query";
 import { client, request } from "./client";
 import type { ApiError } from "./errors";
 
@@ -24,6 +24,10 @@ export const queryKeys = {
   results: (id: string) => [...sessionKey(id), "results"] as const,
 };
 
+export const mutationKeys = {
+  extraction: (id: string) => ["extraction", id] as const,
+};
+
 const inSession = (id: string) => ({ params: { path: { session_id: id } } });
 
 export function useConfig() {
@@ -35,10 +39,12 @@ export function useConfig() {
 }
 
 export function useSession(id: string) {
+  // Asked again during an extraction of this page too: only the server says that it is running.
+  const extracting = useIsMutating({ mutationKey: mutationKeys.extraction(id) }) > 0;
   return useQuery({
     queryKey: queryKeys.session(id),
     queryFn: () => request(client.GET("/api/sessions/{session_id}", inSession(id))),
-    refetchInterval: (query) => (query.state.data?.extracting ? POLL_INTERVAL_MS : false),
+    refetchInterval: (query) => (extracting || query.state.data?.extracting ? POLL_INTERVAL_MS : false),
   });
 }
 

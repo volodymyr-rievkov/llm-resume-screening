@@ -6,6 +6,7 @@ import { LoadError } from "@/components/LoadError";
 import { Spinner } from "@/components/Spinner";
 import { createSession } from "./create-session";
 import { readStoredSession } from "./stored-session";
+import { removeVacancyDraft } from "./vacancy-draft-storage";
 
 /** The path of the stored session, or of a new one when there is none or the server no longer has it. */
 async function enterSession(): Promise<string> {
@@ -18,6 +19,7 @@ async function enterSession(): Promise<string> {
       return `/s/${stored}/${session.requirement_count > 0 ? "requirements" : "vacancy"}`;
     } catch (error) {
       if ((error as ApiError).status !== 404) throw error;
+      removeVacancyDraft(stored); // expired: nothing of it stays in the browser
     }
   }
   return `/s/${await createSession()}/vacancy`;
