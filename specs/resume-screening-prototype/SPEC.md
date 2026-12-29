@@ -25,7 +25,7 @@ provider and is for public test data only (the Djinni dataset). The UI says so.
 | 3 | Resume upload (TXT, MD, PDF, DOCX): size/char limits, shortened only when the user agrees, reject empty, skip duplicates; preview of the exact text sent to the LLM | 6, 8.3 |
 | 4 | One LLM request per resume; structure, length and quote validation; up to 2 retries for failed items only | 7, 8.4 |
 | 5 | Scores, groups A/B/C, per-category counts, ranked list, candidate details, CSV export | 4.3, 8.6, 8.7 |
-| 6 | Sessions in SQLite, 1-day sliding TTL, "Start over" with confirmation, visible time left | 9.3, 11.4 |
+| 6 | Sessions in SQLite, 1-day sliding TTL, "New screening" with confirmation, visible time left | 9.3, 11.4 |
 | 7 | Async evaluation with a concurrency limit, progress bar, evaluation of pending and failed resumes with one action, re-evaluation of everything, basic 429 handling | 7.1, 8.5 |
 
 ### 1.2 Deferred (post-prototype)
@@ -93,6 +93,6 @@ Read this file first, then the part files a task cites.
 5. The preview shows the exact text sent to the LLM; the UI warns that it is not masked.
 6. Over-limit files are shortened only when the user asks for it, and the shortened resume is marked; the API rejects
    over-limit text.
-7. Session data survives an API restart; an expired session is deleted; "Start over" removes all its data.
+7. Session data survives an API restart; an expired session is deleted; "New screening" removes all its data.
 8. `uv run pre-commit run --all-files`, `uv run pytest -m unit`, `uv run pytest -m integration` pass, and so do the
    frontend checks (11.10); coverage meets the CI thresholds.

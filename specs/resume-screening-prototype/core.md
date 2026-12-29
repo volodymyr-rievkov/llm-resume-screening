@@ -130,13 +130,24 @@ Validation stays on the `Settings` fields (the constraints in the table); `LlmPr
 
 ### 3.2 Frontend
 
-No settings of its own: limits come from `GET /api/config` (10). The only variable is `BACKEND_URL`, read by
-`vite.config.ts` (default `http://127.0.0.1:8000`); the end-to-end tests set it. It is not in `.env`.
+Limits come from `GET /api/config` (10). The two addresses are read from the same `.env` in the repository root, by the Vite
+server only (11.1):
+
+| Env var | Default | Note |
+|---|---|---|
+| `BACKEND_URL` | `http://127.0.0.1:8000` | where the frontend's server passes `/api` on to |
+| `FRONTEND_PORT` | `5173` | port of the frontend's server, always on `127.0.0.1` |
+
+- An empty or missing value means the default. A variable of the shell wins over the file (the end-to-end tests use this).
+- No `VITE_` prefix: Vite would put such a variable into the code of the page. The page needs neither; it calls its own origin.
+- Only these two names are read from the file, so the provider keys never reach the frontend's tooling.
+- Intervals of the UI (polling, delay of the draft, warning in the last hour) are behaviour, not configuration: they stay constants in the code.
 
 ### 3.3 Other files
 
-- `.env.example`: every variable from 3.1 with its default and a one-line note; both API keys empty
-  (`EXTRACTION_LLM_API_KEY=`, `EVALUATION_LLM_API_KEY=`).
+- `.env.example`: two sections, each opened by its own comment line, in this order: `# === Backend ===` with every variable from
+  3.1, `# === Frontend ===` with every variable from 3.2. Each variable has its default and a one-line note; both API keys are empty
+  (`EXTRACTION_LLM_API_KEY=`, `EVALUATION_LLM_API_KEY=`). `Settings` ignores the frontend section (`extra="ignore"`).
 - `.gitignore`: add `data/` and `samples/`.
 
 ## 4. Domain

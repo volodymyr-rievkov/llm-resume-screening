@@ -12,7 +12,7 @@ name, signature, text and rule; this plan only orders the work. If the SPEC is w
 - One session = one commit. Follow CLAUDE.md: tests first and seen red, `mocker.patch.object`, factories via
   `XFactory.build(...)`, fixtures in the nearest `conftest.py`, no real network, clock or sleep in unit tests.
 - Unit tests mirror `src/` under `tests/unit/` (e.g. `src/llm_resume_screening/domain/scoring.py` →
-  `tests/unit/llm_resume_screening/domain/scoring_test.py`). Every session keeps unit coverage of `src` at 100%.
+  `tests/unit/llm_resume_screening/domain/scoring_test.py`). Every session keeps the coverage of `src` at the CI thresholds (SPEC §13.1).
 - Gate before each commit: `uv run pre-commit run --all-files`, `uv run pytest -m unit`,
   `uv run pytest -m integration`. Until the first integration test exists (core Session 5), `-m integration`
   exits with code 5 ("no tests collected"); that is expected and not a failure.

@@ -34,8 +34,9 @@ repair requests. An `LlmError` during the extraction request (step 1) propagates
    follow-up call never discards a valid extraction.
 4. **After the attempts:** items whose text is empty are dropped; when none remain → `ExtractionFailedError`, so a
    (re-)extraction never replaces the list with nothing (8.2 step 1). Every other item is kept as is, never cut:
-   `quote_confirmed = False` if a quote problem remains, else True. A quote that is empty after stripping (e.g. `" "`)
-   is returned as `None` (still `quote_confirmed=False`). A text over `allowed(MAX_REQUIREMENT_CHARS)` stays and is
+   `quote_confirmed = quote_exists(quote, vacancy_text)`, so a quote that is still too long but is in the vacancy is
+   confirmed: the length is a reason to ask again, not a doubt. A quote that is empty after stripping (e.g. `" "`)
+   is returned as `None` (`quote_confirmed=False`). A text over `allowed(MAX_REQUIREMENT_CHARS)` stays and is
    flagged by the API (`text_too_long`, 10) as a warning; it does not block evaluation.
 5. Returns items in the flattened order. The caller (8.2) applies category limits (the model may still exceed them).
 
@@ -137,9 +138,9 @@ requests):
    `ratings`. The ratings of the other requirements are still returned, so the next evaluation asks only for the
    missing ones (8.5).
 4. With a `last_item`, accept it as is (nothing is ever cut): an explanation over
-   `allowed(MAX_EXPLANATION_CHARS)` is kept; `evidence_confirmed=False` if the `last_item` has a quote problem
-   (`quote_missing`, `quote_too_long`, `quote_not_found`), else True; the quote as returned, None if empty after
-   stripping.
+   `allowed(MAX_EXPLANATION_CHARS)` is kept; `evidence_confirmed = quote_exists(quote, resume_text)` (a missing or
+   empty quote → False), so a quote that is still too long but is in the resume is confirmed; the quote as returned,
+   None if empty after stripping.
 5. Items accepted in step 2 get `evidence_confirmed=True`; rating 0 is always True with quote None.
 
 6. `error` is None when every id has a rating, even if an `LlmError` ended the loop. Otherwise: `LlmRateLimitError` →
@@ -250,6 +251,7 @@ class SessionLocks:
 ```python
 class ExtractionRegistry:
     def is_running(self, session_id: str) -> bool
+    def has_failed(self, session_id: str) -> bool      # the last extraction ended without a result
     async def run[T](self, session_id: str, work: Coroutine[Any, Any, T]) -> T
     async def cancel(self, session_id: str) -> None    # cancels the task and waits until it has ended; nothing running → no-op
 ```
@@ -258,10 +260,14 @@ class ExtractionRegistry:
   `extraction_running` at once (its `work` is closed, not started) instead of waiting and paying for another LLM request.
   Checking and registering happen without an `await` in between. The entry is removed when the task ends, also on an error.
 - **`cancel` is only for deleting the session.** `DELETE /sessions/{id}` calls it **before** it takes the session lock, which the
-  extraction holds; otherwise "Start over" would wait for the LLM. The waiting extract request then answers 404
+  extraction holds; otherwise "New screening" would wait for the LLM. The waiting extract request then answers 404
   `session_not_found`. A cancellation that does not come from `cancel` (server shutdown) propagates as usual.
   The provider may still count the tokens of a request that was already sent.
-- `GET /sessions/{id}` reports it as `extracting`, so a reloaded page can wait for the result. One registry per app,
+- **`has_failed`:** true from the moment a task ends with an error or is cancelled, until the next `run` of the session starts its task.
+  It is set in the same step that removes the entry, so no answer shows "not running" without it. A refused second extraction does not change it, and
+  `cancel` clears it. It lives in memory only: after a restart of the backend it is false.
+- `GET /sessions/{id}` reports them as `extracting` and `extraction_failed`, so a reloaded page can wait for the result and tell a failure from
+  a success: the old requirements stay when the extraction of an unchanged vacancy fails. One registry per app,
   created in `create_app`, stored on `app.state`, exposed by `get_extraction_registry` in `api/dependencies.py`.
 
 ### 8.10 Vacancy name
@@ -445,7 +451,7 @@ client), stored on `app.state`, plus `SessionLocks` (8.8). `run_extraction` gets
 | GET `/config` | – | `ConfigOut` | below; not session-bound. Module `routes/config.py` |
 | POST `/sessions` | – | `{session_id}` 201 | |
 | DELETE `/sessions/{id}` | – | 204 | |
-| GET `/sessions/{id}` | – | `{session_id, has_vacancy, requirement_count, resume_count, extracting}` | `extracting`: 8.9 |
+| GET `/sessions/{id}` | – | `{session_id, has_vacancy, requirement_count, resume_count, extracting, extraction_failed}` | `extracting`, `extraction_failed`: 8.9 |
 | PUT `/sessions/{id}/vacancy` | `{name: str="", text, replace: bool=false}` | `{name, char_count, changed}` | clean + 6 checks; the name is stored (8.10), also when it is empty; cleaned text equal to the stored vacancy → 200 `changed=false`, only the name is stored (whatever `replace` is); a different text with an existing vacancy and `replace=false` → `vacancy_exists`; replace cancels the runner, deletes requirements and ratings and keeps the resumes as PENDING (9.2); stored → `changed=true` |
 | PATCH `/sessions/{id}/vacancy` | `{name}` | `{name}` | 8.10; `no_vacancy` if none |
 | GET `/sessions/{id}/vacancy` | – | `{name, text}` | `no_vacancy` if none |
@@ -458,7 +464,7 @@ client), stored on `app.state`, plus `SessionLocks` (8.8). `run_extraction` gets
 | POST `/sessions/{id}/resumes` | `{filename, text, shortened: bool=false}` | `{resume: ResumeOut, duplicate}` 201 (200 if duplicate) | |
 | GET `/sessions/{id}/resumes` | – | `[ResumeOut]` | |
 | GET `/sessions/{id}/resumes/{rid}/text` | – | `{text}` | the text sent to the LLM (7.3 only removes delimiter tags) |
-| GET `/sessions/{id}/resumes/{rid}/quotes` | – | `[{requirement_id, start, end}]` | where each confirmed quote of this resume is in its text: `find_quote` (5.3) on every stored rating with a quote and `evidence_confirmed`; not found → left out. Offsets count code points, `end` is exclusive. Response model `QuoteLocationOut`; `resume_not_found` |
+| GET `/sessions/{id}/resumes/{rid}/quotes` | – | `[{requirement_id, start, end}]` | where each confirmed quote of this resume is in its text: `find_quote` (5.3) on every stored rating with a quote and `evidence_confirmed`; not found → left out. Offsets count code points, `end` is exclusive. Response model `QuoteLocationOut(QuotePlaceOut)`; `resume_not_found` |
 | DELETE `/sessions/{id}/resumes/{rid}` | – | 204 | |
 | POST `/sessions/{id}/evaluation` | `{restart: bool=false}` (body optional) | 202 | 8.5 "Evaluation start": `no_included_requirements`; failed resumes queued again; `runner.start` |
 | GET `/sessions/{id}/evaluation` | – | `{running, pending, processing, done, failed}` | |
@@ -472,11 +478,16 @@ that requirement) do what they say at once; the UI asks before them.
 `RequirementOut` = `Requirement` without `session_id`, plus `text_too_long: bool` (`len(text) >
 allowed(MAX_REQUIREMENT_CHARS)`, computed at read time) and `rated: bool` (every DONE resume has a rating for it, i.e.
 its id is not in `repo.list_unrated_requirement_ids`; also true without DONE resumes): the UI uses it to warn before a
-move that costs a new evaluation. `RequirementsOut = {items: [RequirementOut]}`, by position. `ResumeOut = {id,
+move that costs a new evaluation, and `quote_place: QuotePlaceOut | None`: where the quote is in the stored vacancy text.
+It is `find_quote(quote, vacancy_text)` (5.3), computed at read time and not stored, only for a requirement with a quote and
+`quote_confirmed`; otherwise, or when nothing is found, None. An edited requirement keeps it with its original quote. It cannot
+be out of date: another vacancy text deletes the requirements (9.2). `QuotePlaceOut = {start: int, end: int}`, offsets in code
+points, `end` exclusive. `RequirementsOut = {items: [RequirementOut]}`, by position. `ResumeOut = {id,
 filename, char_count, shortened, status, error}`. All in `api/schemas.py`,
 which also builds them from domain objects (routers keep no mapping helpers):
-`RequirementOut.from_domain(requirement: Requirement, settings: Settings, *, rated: bool) -> RequirementOut`,
-`RequirementsOut.from_domain(requirements: Sequence[Requirement], unrated_ids: Set[int], settings: Settings) -> RequirementsOut`,
+`RequirementOut.from_domain(requirement: Requirement, settings: Settings, vacancy_text: str, *, rated: bool) -> RequirementOut`,
+`RequirementsOut.from_domain(requirements: Sequence[Requirement], unrated_ids: Set[int], settings: Settings, vacancy_text: str) -> RequirementsOut`
+(the routes pass `session.vacancy_text or ""`),
 `ConfigOut.from_settings(settings: Settings) -> ConfigOut`, `ResumeOut.from_domain(resume: Resume) -> ResumeOut`
 (`char_count = len(resume.text)`); all `classmethod`s.
 **`ConfigOut`** is the only source of limits for the frontend, so no other response repeats them:

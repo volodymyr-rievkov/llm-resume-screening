@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Resume screening: approved UI mockup</title>
+<title>LLM-Assisted Resume Screening: approved UI mockup</title>
 <style>
 :root{
   --bg:#f6f7f7;--surface:#fff;--ink:#14201f;--muted:#5d6b69;--faint:#8a9694;--line:#e1e6e5;--line-strong:#c8d0ce;
@@ -156,7 +156,7 @@ html[data-t=violet] .step b,html[data-t=violet] .step.done b{border-color:rgba(2
 html[data-t=violet] .step:disabled{color:rgba(255,255,255,.75)}
 html[data-t=violet] .step:hover:not(:disabled):not(.on){background:rgba(255,255,255,.14)}
 html[data-t=violet] .step.on{background:#fff;color:var(--accent-dark)}html[data-t=violet] .step.on b{background:var(--pop);border-color:var(--pop);color:var(--ink)}
-html[data-t=violet] .top .btn{color:#fff}html[data-t=violet] .top .btn:hover{background:rgba(255,255,255,.14);color:#fff}
+html[data-t=violet] .top .btn{color:#fff;border-color:rgba(255,255,255,.6)}html[data-t=violet] .top .btn:hover{background:rgba(255,255,255,.14);color:#fff;border-color:#fff}
 html[data-t=violet] .top :focus-visible{outline-color:#fff}
 html[data-t=violet] h1{font-size:32px;font-weight:750;letter-spacing:-.025em}
 html[data-t=violet] .btn.big{border-radius:12px;padding:13px 24px}
@@ -198,7 +198,7 @@ html[data-rings="1"] .cand .score,.bigring{position:relative;width:52px;height:5
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="ringGrad" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#5b2bd9"/><stop offset="1" stop-color="#d6438a"/></linearGradient></defs></svg>
-<header class="top"><div class="top-in"><span class="brand">Resume screening</span><nav class="steps" id="steps" aria-label="Steps"></nav><button class="btn ghost" data-a="startOver">Start over</button></div></header>
+<header class="top"><div class="top-in"><span class="brand">LLM-Assisted Resume Screening</span><nav class="steps" id="steps" aria-label="Steps"></nav><button class="btn ghost" data-a="startOver">+ New screening</button></div></header>
 <div class="strip" id="strip"><div class="strip-in"><span><b>Use test data only.</b> Personal details are not hidden: resume text goes to the model provider as is.</span><span class="row" id="ttl" style="white-space:nowrap"></span></div></div>
 <main id="app"></main>
 <div id="panel"></div><div id="dialog"></div><div id="toasts" role="status"></div>
@@ -211,7 +211,7 @@ html[data-rings="1"] .cand .score,.bigring{position:relative;width:52px;height:5
 
 <script>
 // In the real app these values come from GET /api/config.
-const CFG={maxMb:5,maxChars:10000,minChars:50,maxResumes:50,maxReq:100,ttl:24,limits:{critical:5,must:10,nice:5},weights:{critical:50,must:35,nice:15},formats:"TXT, MD, PDF, DOCX"};
+const CFG={maxMb:5,maxChars:10000,minChars:50,maxResumes:50,maxReq:100,ttl:24,limits:{critical:5,must:10,nice:5},weights:{critical:50,must:35,nice:15},formats:"DOCX, MD, PDF, TXT"};
 const MODEL="openai/gpt-oss-120b";
 const CATS={critical:["Critical",`Decides the candidate's group and makes up ${CFG.weights.critical}% of the score.`],must:["Must have",`Expected skills, ${CFG.weights.must}% of the score.`],nice:["Nice to have",`A bonus, ${CFG.weights.nice}% of the score.`]};
 const SAMPLE=`Senior Python Developer
@@ -442,7 +442,7 @@ function render(){
 const seed=()=>{S=fresh();run++;Object.assign(S,{name:"Senior Python Developer",text:SAMPLE,file:"Senior_Python_Developer.pdf",fileText:SAMPLE,extracted:SAMPLE});REQS.forEach(([c,t,q,ok=true])=>{const id=nid++;S.reqs[id]={id,text:t,quote:q,ok,src:"llm"};S.cols[c].push(id)});sampleCvs().slice(0,9).forEach(f=>{const r={id:nid++,name:f.name,text:f.text.slice(0,CFG.maxChars),short:f.text.length>CFG.maxChars,q:f.q,ratings:{},state:"ready"};S.resumes.push(r);fill(r)})};
 const A={
   go:v=>go(+v),extract,evaluate,reEvaluate,csv:downloadCsv,
-  startOver:()=>{const d=done().length;dialog({title:"Start over?",body:`The vacancy, requirements, resumes${d?" and scores":""} will be deleted. This cannot be undone.`,btns:[...csvBtn(),cancel,{t:"Delete and start over",k:"danger",f:()=>{run++;S=fresh();render()}}]})},
+  startOver:()=>{const d=done().length;dialog({title:"Start a new screening?",body:`The vacancy, requirements, resumes${d?" and scores":""} will be deleted. This cannot be undone.`,btns:[...csvBtn(),cancel,{t:"Delete and start new",k:"danger",f:()=>{run++;S=fresh();render()}}]})},
   pickVacancy:()=>$("#vacFile").click(),pickResumes:()=>$("#cvFiles").click(),
   removeFile:()=>{S.file=null;S.fileText=null;S.cut=false;render();toast("File removed, the text stays")},
   reqInfo:v=>{S.open=S.open===+v?null:+v;render()},reqEdit:v=>reqDialog(null,+v),reqAdd:v=>reqDialog(v),
