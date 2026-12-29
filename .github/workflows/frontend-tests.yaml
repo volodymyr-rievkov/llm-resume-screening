@@ -10,7 +10,7 @@ jobs:
   frontend-unit-tests:
     if: ${{ !github.event.repository.is_template }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 3
     defaults:
       run:
         working-directory: frontend
