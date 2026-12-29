@@ -1,0 +1,84 @@
+name: Coverage check
+on:
+  workflow_call:
+    inputs:
+      part:
+        description: backend or frontend; its reports come from the run that calls this workflow
+        required: true
+        type: string
+
+jobs:
+  backend:
+    if: ${{ inputs.part == 'backend' }}
+    runs-on: ubuntu-latest
+    env:
+      BACKEND_UNIT_COVERAGE_THRESHOLD: 100
+      BACKEND_INTEGRATION_COVERAGE_THRESHOLD: 95
+      BACKEND_COMBINED_COVERAGE_THRESHOLD: 100
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: "pyproject.toml"
+
+      - name: Install coverage
+        run: pip install "coverage[toml]"
+
+      - name: Download unit coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-coverage-unit
+          path: backend-coverage-unit
+
+      - name: Download integration coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-coverage-integration
+          path: backend-coverage-integration
+
+      - name: Unit coverage report & check
+        if: always()
+        run: |
+          echo "=== Backend Unit Tests Coverage (threshold: ${BACKEND_UNIT_COVERAGE_THRESHOLD}%) ==="
+          coverage report -m --data-file=backend-coverage-unit/.coverage --fail-under=${BACKEND_UNIT_COVERAGE_THRESHOLD}
+
+      - name: Integration coverage report & check
+        if: always()
+        run: |
+          echo "=== Backend Integration Tests Coverage (threshold: ${BACKEND_INTEGRATION_COVERAGE_THRESHOLD}%) ==="
+          coverage report -m --data-file=backend-coverage-integration/.coverage --fail-under=${BACKEND_INTEGRATION_COVERAGE_THRESHOLD}
+
+      - name: Combine coverage reports
+        if: always()
+        run: |
+          coverage combine backend-coverage-unit/.coverage backend-coverage-integration/.coverage
+
+      - name: Combined coverage report & check
+        if: always()
+        run: |
+          echo "=== Backend Combined Coverage (threshold: ${BACKEND_COMBINED_COVERAGE_THRESHOLD}%) ==="
+          coverage report -m --fail-under=${BACKEND_COMBINED_COVERAGE_THRESHOLD}
+
+  frontend:
+    if: ${{ inputs.part == 'frontend' }}
+    runs-on: ubuntu-latest
+    env:
+      FRONTEND_UNIT_COVERAGE_THRESHOLD: 100
+
+    steps:
+      - name: Download unit coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-coverage-unit
+          path: frontend-coverage-unit
+
+      - name: Unit coverage check
+        run: |
+          echo "=== Frontend Unit Tests Coverage (threshold: ${FRONTEND_UNIT_COVERAGE_THRESHOLD}%) ==="
+          jq -e --argjson min "${FRONTEND_UNIT_COVERAGE_THRESHOLD}" \
+            '.total | {statements, branches, functions, lines} | map_values(.pct) | ., all(.[]; type == "number" and . >= $min)' \
+            frontend-coverage-unit/coverage-summary.json

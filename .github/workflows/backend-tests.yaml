@@ -1,11 +1,11 @@
-name: Python Tests & Coverage
+name: Backend tests
 
 on:
   pull_request:
     branches: ["master"]
 
 jobs:
-  unit-tests:
+  backend-unit-tests:
     if: ${{ !github.event.repository.is_template }}
     runs-on: ubuntu-latest
     steps:
@@ -31,12 +31,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-unit
+          name: backend-coverage-unit
           path: .coverage
           include-hidden-files: true
           retention-days: 1
 
-  integration-tests:
+  backend-integration-tests:
     if: ${{ !github.event.repository.is_template }}
     runs-on: ubuntu-latest
     steps:
@@ -75,11 +75,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-integration
+          name: backend-coverage-integration
           path: .coverage
           include-hidden-files: true
           retention-days: 1
 
-  coverage-check:
-    needs: [unit-tests, integration-tests]
-    uses: ./.github/workflows/tests-coverage-check.yaml
+  backend-coverage:
+    needs: [backend-unit-tests, backend-integration-tests]
+    uses: ./.github/workflows/coverage-check.yaml
+    with:
+      part: backend
