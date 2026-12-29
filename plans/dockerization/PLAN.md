@@ -1,0 +1,98 @@
+# PLAN: Dockerization
+
+Spec: [`specs/dockerization/SPEC.md`](../../specs/dockerization/SPEC.md), cited as "SPEC §N". It is the source of truth; if it is wrong or
+silent, stop and report.
+
+## How to execute
+
+- One branch, `feat/dockerization`. Sessions run in order; one session = one commit.
+- Follow CLAUDE.md. Docker files have no unit tests: their "red" is the named command failing before the change, with its output in the report.
+- Gate before every commit: `uv run pre-commit run --all-files`, `uv run pytest -m unit`, `uv run pytest -m integration`; after a change under
+  `frontend/` also `npm run check` and `npm run build` there.
+- Sessions 2–4 need a running Docker Desktop. If `docker info` fails, stop and report.
+- Compose reads the user's `.env`. Never open or print it, never run `docker compose config` without `--quiet`, and make no request that calls the LLM.
+- Stop only containers of this project. Run `docker compose down -v` only on a volume this work created, never after the user has begun to use the application in it.
+- Commit headers follow `commitlint.config.js` (types `ci`, `docs`, `feature`, `fix`, `refactor`, `revert`, `test`; a scope and a body are required).
+
+Session report:
+```
+Session <N>: <title>
+- Commit: <sha> <header>
+- Files changed: <list>
+- Tests or checks (seen red first: yes/no, with the failure reason): <list>
+- Gates: pre-commit, unit (coverage %), integration, frontend: <ok/fail>
+- Deviations from the plan or SPEC: <none | list>
+- Open issues / blockers: <none | list>
+```
+
+## Sessions
+
+### Session 1: Health endpoint
+- Goal: SPEC §2.
+- Files to touch: `src/llm_resume_screening/api/routes/health.py` (new), `api/schemas.py`, `api/app.py`,
+  `tests/unit/llm_resume_screening/api/routes/health_test.py` (new), `frontend/src/api/schema.d.ts` (generated), `frontend/playwright.config.ts`,
+  `specs/resume-screening-prototype/backend.md` (section 10: a table row after `/config`; the module list if it names the routes),
+  `specs/resume-screening-prototype/core.md` (2.2: `health.py` in the routes).
+- Test to write first (red: 404), with the fixtures `http` and `repo` as in `config_test.py`: `GET /api/health` → 200, body exactly
+  `{"status": "ok"}`, `repo.mock_calls == []`.
+- Acceptance: SPEC §9.1; `npm run e2e` passes with the new address; a second `npm run api:types` changes nothing.
+- Out of scope: Docker files.
+- Commit: `feature(api): add a health endpoint for service startup`
+- [ ] Done
+- [ ] Approved
+
+### Session 2: Backend image
+- Goal: SPEC §3, the `backend` service and the volume of §5, the backend workflow of §8.
+- Files to touch: `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `.github/workflows/backend-docker-build.yaml` (all new),
+  `specs/resume-screening-prototype/testing.md` (13.1: a row for the workflow).
+- Red first: `docker build -t backend .` fails because there is no Dockerfile.
+- Checks:
+  1. The steps of the workflow run locally in Git Bash and end healthy. Without the two keys the container never becomes healthy (the check can fail). Remove both containers.
+  2. `docker compose config --quiet`; `docker compose up -d --build --wait backend` exits 0; `http://127.0.0.1:8000/api/health` answers.
+  3. `docker compose exec backend id -u` is not 0; `/app` in the image holds only `.venv` and an empty `data` (SPEC §9.7).
+  4. Create a session with `POST /api/sessions`, then `docker compose down` and `up` again: `GET /api/sessions/{id}` → 200 (SPEC §9.5).
+- Out of scope: the frontend service, Makefile, README.
+- Commit: `feature(docker): add the backend image and its compose service`
+- [ ] Done
+- [ ] Approved
+
+### Session 3: Frontend image
+- Goal: SPEC §4, the `frontend` service of §5, the frontend workflow of §8.
+- Files to touch: `frontend/Dockerfile`, `frontend/.dockerignore`, `frontend/nginx.conf`, `.github/workflows/frontend-docker-build.yaml` (all new),
+  `docker-compose.yml`, `specs/resume-screening-prototype/testing.md` (13.1: a row for the workflow).
+- Red first: `docker build -t frontend frontend` fails because there is no Dockerfile.
+- Checks:
+  1. `docker compose down`, then `docker compose up -d --build --wait` exits 0 (SPEC §9.2).
+  2. With `curl`: SPEC §9.3 and §9.4. The two files are generated outside the repository (lines of ordinary words) and deleted afterwards.
+  3. SPEC §9.6: `docker compose up -d --force-recreate --no-deps --wait backend`, then `/api/health` through nginx within 10 s. The new container
+     may get the old address, so also check that `docker compose stop backend` gives 502 and a start brings 200 back.
+  4. A syntax error put into `nginx.conf` makes the image build fail; undo it.
+  5. The page opens in a browser without console errors.
+- Out of scope: Makefile, README.
+- Commit: `feature(docker): serve the frontend build with nginx`
+- [ ] Done
+- [ ] Approved
+
+### Session 4: Commands, README, removal of the service script
+- Goal: SPEC §6 and §7.
+- Before the removal: `uv run python scripts/services.py status`. If a service runs, ask the user before stopping it.
+- Files to touch: `Makefile`, `README.md`, `.env.example` (notes only), `pyproject.toml` and `uv.lock` (through `uv remove --dev psutil types-psutil`);
+  deleted: `scripts/services.py`, `tests/unit/scripts/services_test.py`, `tests/unit/scripts/conftest.py`;
+  in `specs/resume-screening-prototype/`:
+  - `core.md`: section 2 (how the services run, link to this spec), 2.1 (without `psutil`), 2.2 (without `services.py`, with the Docker files), 3.2 (the notes of the two variables).
+  - `ui.md` section 12: keep the heading and the Makefile rows that do not concern services; replace the rest with a link to SPEC §5 and §6.
+- Checks:
+  1. `git grep -n -E "services\.py|psutil|data/run|make (start|stop|status)([^-]|$)"` finds only `plans/` and `specs/dockerization/`.
+  2. `make`, `make build-backend`, `make start-frontend`, `make stop-frontend`, `make stop-backend` from PowerShell and Git Bash; `make start` is an unknown target.
+     From a stopped state `make start-frontend` starts only the frontend: `/` answers 200 and `/api/health` 502; after `make start-backend` it answers 200.
+  3. With the containers stopped, `make dev-backend` and `make dev-frontend` start, answer and leave no process after Ctrl+C.
+  4. `tests/unit/scripts/export_openapi_test.py` and `tests/integration/settings_env_example_test.py` pass.
+- Commit: `refactor(tooling): replace the service script with docker compose`
+- [ ] Done
+- [ ] Approved
+
+## Pull request
+
+1. All gates and `npm run e2e` locally, then push and open the PR from `.github/pull_request_template.md`. Say in it that the tests of the removed script went with it.
+2. `gh pr checks <number> --watch` until green. The new workflows run on GitHub for the first time here.
+3. After the first green run, and only with the user's approval: add `backend-docker-build` and `frontend-docker-build` to the required checks of `master`.
