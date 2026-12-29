@@ -150,6 +150,9 @@ ignore = [
     "INP001",  # standalone scripts are not modules
     "T201",    # scripts print to the console
 ]
+"frontend/e2e/*" = [
+    "INP001",  # standalone scripts are not modules
+]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 5

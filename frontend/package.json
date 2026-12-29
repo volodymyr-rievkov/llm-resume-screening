@@ -15,6 +15,7 @@
     "test": "vitest run --coverage",
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm run test",
+    "e2e": "playwright test",
     "api:types": "uv run ../scripts/export_openapi.py openapi.json && openapi-typescript openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
