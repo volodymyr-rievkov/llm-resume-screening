@@ -54,8 +54,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   - integration, repository ↔ SQLite: name and flag survive a reload; `set_vacancy_name` keeps requirements and ratings.
 - Replaces: assertions on the three removed fields, the CSV header, the old message, `set_vacancy` calls.
 - Commit: `feature(api): serve the limits and store vacancy name and shortened resumes`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 2: Requirement order decides what is included
 - Goal: SPEC §8.2, §9.2 (included refresh, new methods), §10 (requirements routes, `rated`).
@@ -78,8 +78,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   - unit, routes: each route returns the full list; `rated` true and false; `PUT /order` holds the session lock.
 - Replaces: tests of `category_full`, `included` and `category` in PATCH, 204 on delete, "source never changes".
 - Commit: `feature(requirements): derive inclusion from the order and mark edited items as manual`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 3: Running extraction and full re-evaluation
 - Goal: SPEC §8.9, §8.5 (evaluation start with `restart`), §9.2 `clear_ratings`, §10 (`SessionOut`, `EvaluationStart`).
@@ -99,8 +99,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
     session's extraction goes on; DELETE during an evaluation still works.
   - integration, runner ↔ repository: a restart during a running evaluation rates every requirement of every resume again and leaves no old rating.
 - Commit: `feature(api): report a running extraction and re-evaluate all resumes on request`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 4: Frontend scaffold, generated types, CI
 - Goal: SPEC §11.1, §11.2 (generation, `client.ts`, `errors.ts`, query client), §11.3 (tokens), §11.10 (setup, CI).
@@ -124,8 +124,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
 - Acceptance: `npm run check` and `npm run build` pass; `npm run dev` shows the page and `/api/config` answers through the proxy; a changed
   response model makes the type check of CI fail (try it locally, don't commit).
 - Commit: `feature(frontend): add the react project with generated api types and ci checks`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 5: Session, header, time left, start over
 - Goal: SPEC §11.4, §11.2 (`queries.ts`), §11.3 (`ConfirmProvider`, `lib/format.ts`), §11.9 "Download" (`results-file.ts`, needed by the dialogs).
@@ -141,8 +141,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
     evaluating, with the extra sentence; a late `session_not_found` of the old session shows nothing.
   - file name: spaces, punctuation, Cyrillic, empty name, local time with leading zeros.
 - Commit: `feature(frontend): add the session shell with steps, time left and start over`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 6: Vacancy step
 - Goal: SPEC §11.5, `lib/text.ts`, vacancy part of `DraftsProvider`.
@@ -160,8 +160,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   - reload while extracting: running state, then Requirements; with no requirements the failure notice.
   - name saved on blur only when changed and only with a stored vacancy.
 - Commit: `feature(frontend): add the vacancy step with file loading and extraction`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 7: Requirements step without dragging
 - Goal: SPEC §11.6 except "Drag and drop".
@@ -175,8 +175,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
     shows the message and refetches.
   - notices: edited vacancy, nothing critical.
 - Commit: `feature(frontend): add the requirements step with editing and change warnings`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 8: Drag and drop
 - Goal: SPEC §11.6 "Drag and drop".
@@ -186,8 +186,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   list; two quick moves are sent one after the other; announcements name requirement and column.
 - Acceptance (orchestrator, real browser): mouse and keyboard, a full column, an empty column, page scroll during a drag, the card buttons still work.
 - Commit: `feature(frontend): move requirements between categories by dragging`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 8a: Fixes after the review of sessions 4-8
 - Goal: SPEC §11.3, §11.4 as changed after the review: the name, the "New screening" button, Enter in the dialogs (`ConfirmProvider`,
@@ -213,8 +213,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
 - Acceptance (implementer, then orchestrator, real browser): every dialog above by keyboard only, Enter held down on "Add" when the evaluation question
   follows; the header at 1280 and 390 px without horizontal overflow.
 - Commit: `feature(frontend): confirm dialogs with enter and make the header clearer`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 9: Resumes step
 - Goal: SPEC §11.7, the watcher and actions of §11.8.
@@ -226,8 +226,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   - buttons for each state; `restart` asks, `start` does not; both navigate.
   - watcher (fake timers): polls only while running; refreshes on progress; the two final toasts; none after a stop.
 - Commit: `feature(frontend): add the resumes step with upload states and evaluation start`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 10: Results step
 - Goal: SPEC §11.9 without the panel; `ScoreRing`, small `RatingBars`.
@@ -236,8 +236,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   resumes; single list without critical requirements; card tags; bars sorted with counts and titles, a category without ratings is left out; ring at 0 and 100; download
   saves the blob under the right name, disabled without results, error toast.
 - Commit: `feature(frontend): add the results step with ranked groups and csv download`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 11: Candidate panel
 - Goal: SPEC §11.9 "Panel", large `RatingBars`, preview from the Resumes step.
@@ -246,8 +246,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   requirement; line breaks and the shortened note; the text is requested once for two openings; closes by button and Escape and returns the focus; the panel closes when its
   resume disappears.
 - Commit: `feature(frontend): show candidate ratings and resume text in a side panel`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 12: From a quote to its place in the resume
 - Goal: SPEC §5.3 `find_quote`, §10 (`…/resumes/{rid}/quotes`), §11.9 "From a quote to the resume".
@@ -261,8 +261,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   - panel: a click shows the right text marked, also after an emoji; a second quote replaces the mark; an unconfirmed quote is not a button; the scroll position on
     return; keyboard use.
 - Commit: `feature(results): open the place of a quote in the resume text`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 12a: Fixes after the review of sessions 9-12
 - Goal: SPEC §5.2 step 3 (second NFKC), §11.3 (place of the toasts), §11.4 "Every step opens at its top", §11.7 "1 character over",
@@ -277,8 +277,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   - a change of step scrolls to the top; a new render of the same step does not.
   - panel from the Resumes step: failed results show the error and the text; "Try again" brings the Evaluation tab and stays on the text.
 - Commit: `fix(frontend): open steps at the top and clear up messages and errors`, `fix(text): join letters with their accents after cleaning`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 12b: Quotes in the vacancy, long quotes, evaluation buttons
 - Goal: SPEC §8.1 step 4, §8.4 step 4, §10 (`quote_place`), §11.3 (`SidePanel`, `QuoteText`, `MarkedText`, `useQuoteMark`), §11.6 (quote to
@@ -343,8 +343,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
 - Browser check: the three buttons at phone width wrap without overlapping.
 
 - Commit: `feature(requirements): open the place of a quote in the vacancy text`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 12c: Shared env file, truthful states
 - Goal: the frontend's addresses come from `.env`; the UI no longer reports a success, an end or a time that is not true. SPEC §3.2, §3.3, §8.9, §10 (`extraction_failed`),
@@ -404,8 +404,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   - storage: with a `localStorage` that throws on access `/` opens a new session, and the direct link of a session shows it.
 - Browser check: stop the fake backend during an evaluation and start it again (its database is then new: expect the notice, then the dialog); a failing re-extraction (`vacancy_fails.txt`) with a reload in between.
 - Commit: `fix(frontend): show failures, progress and time left as they are`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 12d: Nothing typed or chosen is lost
 - Goal: SPEC §11.1 (favicon), §11.3 (`faint`, one question at a time, `nextFocus`), §11.4 ("Expired", `ExpiredDialog`, files beside a drop area, `endsSession`), §11.5 "A file that is read too
@@ -446,8 +446,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
 - Browser check (jsdom shows none of it): the question on top of the open requirement dialog by mouse and keyboard, with the focus back in the text after "Keep evaluating"; the focus after a deletion; a real file dropped beside the area; two tabs of
   one session, one of them starting over; the icon in the tab; dimmed cards still look dimmed.
 - Commit: `fix(frontend): keep typed text, ask one question at a time and check expiry`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 13: End-to-end tests
 - Goal: SPEC §11.11. The scenarios were agreed with the user on 2026-12-29: three, and no others. Paths relative to `frontend/` unless they start with `/`.
@@ -484,8 +484,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   on 5173; no process is left on 8010 or 5183. Backend and frontend gates as always. The workflow itself can only be checked on GitHub, after the push at the end of the block.
 - Out of scope: other browsers, problem files, changes after an evaluation, "Try again", "New screening", the expired session (covered by Vitest and `api_services_test.py`).
 - Commit: `test(frontend): cover the main user paths end to end`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 14: Start and stop commands, README
 - Goal: SPEC §12. The list of targets was agreed with the user on 2026-12-29. The common check with the real LLM is dropped: the user has already tested the application.
@@ -496,8 +496,8 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   (equal to `.env.example`), from `.env` and from the shell.
 - Acceptance: on this machine the Makefile targets work from PowerShell and Git Bash; a foreign program on the port survives `start` and `stop`; no process is left after `stop`.
 - Commit: `feature(tooling): add commands to start and stop both services`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ### Session 15: CI by part, one coverage check
 - Goal: SPEC §13.1, §11.10 (CI). Agreed with the user on 2026-12-29.
@@ -512,5 +512,5 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
   merged until the list is changed. After the first green run, and only with the user's approval, replace them with `backend-unit-tests`, `backend-integration-tests`, `backend-coverage / backend` and add `frontend-unit-tests`,
   `frontend-coverage / frontend`, `frontend-lint`, `frontend-api-types`, `e2e-playwright`.
 - Commit: `ci(workflows): name checks by part and share one coverage check`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
