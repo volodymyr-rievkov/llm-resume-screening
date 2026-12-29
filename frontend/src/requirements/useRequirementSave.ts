@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import type { ApiError } from "@/api/errors";
 import { mutationKeys, queryKeys } from "@/api/queries";
 import type { Requirements } from "@/api/types";
-import { showError } from "@/lib/show-error";
 
 export interface RequirementSave {
   send: () => Promise<Requirements>;
@@ -10,7 +10,10 @@ export interface RequirementSave {
   notice?: (answer: Requirements) => string | undefined;
 }
 
-/** Stores changes one after another and puts each answer in place of the list. */
+/**
+ * Stores changes one after another and puts each answer in place of the list.
+ * `save` resolves to the error, if any: its caller shows it.
+ */
 export function useRequirementSave(sessionId: string) {
   const queryClient = useQueryClient();
   const queryKey = queryKeys.requirements(sessionId);
@@ -25,7 +28,7 @@ export function useRequirementSave(sessionId: string) {
     }
   };
 
-  const { mutate } = useMutation({
+  const { mutateAsync } = useMutation({
     mutationKey,
     scope: { id: "requirements" },
     mutationFn: ({ send }: RequirementSave) => send(),
@@ -41,10 +44,12 @@ export function useRequirementSave(sessionId: string) {
       const message = notice?.(answer);
       if (message) toast(message);
     },
-    onError: (error) => {
-      showError(error);
-      return queryClient.invalidateQueries({ queryKey });
-    },
+    onError: () => queryClient.invalidateQueries({ queryKey }),
   });
-  return mutate;
+
+  return (change: RequirementSave): Promise<ApiError | null> =>
+    mutateAsync(change).then(
+      () => null,
+      (error: ApiError) => error,
+    );
 }

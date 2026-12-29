@@ -4,6 +4,7 @@ import { useConfig, useSession } from "@/api/queries";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { LoadError } from "@/components/LoadError";
 import { Spinner } from "@/components/Spinner";
+import { useIgnoreStrayFiles } from "@/lib/use-file-drop";
 import { useEvaluationWatcher } from "@/results/useEvaluation";
 import { DraftsProvider } from "./drafts";
 import { ExpiredDialog } from "./ExpiredDialog";
@@ -21,9 +22,11 @@ function SessionShell({ sessionId }: { sessionId: string }) {
   const leaving = useRef(false);
   const loaded = session.data !== undefined;
   const ttlSeconds = config.data?.session_ttl_seconds;
-  const expired = useExpiry(sessionId, loaded && ttlSeconds ? ttlSeconds * 1_000 : undefined, leaving);
+  const ttlMs = loaded && ttlSeconds ? ttlSeconds * 1_000 : undefined;
+  const expired = useExpiry(sessionId, ttlMs, leaving, session.refetch);
 
   useEvaluationWatcher(sessionId);
+  useIgnoreStrayFiles();
 
   useEffect(() => {
     if (loaded) storeSession(sessionId);
@@ -37,7 +40,7 @@ function SessionShell({ sessionId }: { sessionId: string }) {
   const content = () => {
     if (config.data && session.data) {
       return (
-        <ConfirmProvider sessionId={sessionId} hidden={expired}>
+        <ConfirmProvider sessionId={sessionId} hidden={expired !== null}>
           <Header session={session.data} leaving={leaving} />
           <InfoStrip sessionId={sessionId} ttlSeconds={config.data.session_ttl_seconds} />
           <main className="mx-auto max-w-[1180px] px-6 py-9">
@@ -57,9 +60,9 @@ function SessionShell({ sessionId }: { sessionId: string }) {
   };
 
   return (
-    <DraftsProvider sessionId={sessionId} expired={expired}>
+    <DraftsProvider sessionId={sessionId} expired={expired !== null}>
       {content()}
-      {expired && ttlSeconds && <ExpiredDialog sessionId={sessionId} ttlSeconds={ttlSeconds} />}
+      {expired && ttlSeconds && <ExpiredDialog sessionId={sessionId} ttlSeconds={ttlSeconds} reason={expired} />}
     </DraftsProvider>
   );
 }

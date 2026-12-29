@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useParams } from "react-router";
 import { useResumes } from "@/api/queries";
 import type { Config, Resume } from "@/api/types";
@@ -7,6 +8,7 @@ import { Notice } from "@/components/Notice";
 import { Spinner } from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { formatNumber, plural } from "@/lib/format";
+import { nextFocus } from "@/lib/next-focus";
 import { CandidatePanel } from "@/results/CandidatePanel";
 import { usePanel } from "@/results/usePanel";
 import { useLoaded } from "@/session/useLoaded";
@@ -15,6 +17,13 @@ import { EvaluationButtons } from "./EvaluationButtons";
 import { LocalRow, ResumeRow } from "./FileRow";
 import { useRemoveResume } from "./useRemoveResume";
 import { type TooLongFile, useUpload } from "./useUpload";
+
+/** Runs an action that takes its own button off the screen, then moves the focus on. */
+function moveOn(act: () => void) {
+  const focusNext = nextFocus(document.activeElement as Element);
+  flushSync(act);
+  focusNext();
+}
 
 interface TooLongNoticeProps {
   files: TooLongFile[];
@@ -64,7 +73,12 @@ function ResumeList({ sessionId, resumes, upload, onOpen }: ResumeListProps) {
       </div>
       <ul aria-label="Resumes" className="mt-2.5 rounded-xl border border-line bg-surface">
         {upload.files.map((file) => (
-          <LocalRow key={file.key} file={file} onShorten={(one) => upload.shorten([one])} onDismiss={upload.dismiss} />
+          <LocalRow
+            key={file.key}
+            file={file}
+            onShorten={(one) => moveOn(() => upload.shorten([one]))}
+            onDismiss={(key) => moveOn(() => upload.dismiss(key))}
+          />
         ))}
         {resumes.map((resume) => (
           <ResumeRow
@@ -85,6 +99,7 @@ function Resumes({ sessionId }: { sessionId: string }) {
   const resumes = useResumes(sessionId);
   const upload = useUpload(sessionId);
   const tooLong = upload.files.filter((file) => file.state === "too_long");
+  const shortenAll = (files: TooLongFile[]) => moveOn(() => upload.shorten(files));
   const panel = usePanel((id) => resumes.data?.find((resume) => resume.id === id));
 
   const list = () => {
@@ -103,7 +118,7 @@ function Resumes({ sessionId }: { sessionId: string }) {
   return (
     <>
       <DropZone config={config} onFiles={upload.add} />
-      {tooLong.length > 0 && <TooLongNotice files={tooLong} config={config} onShorten={upload.shorten} />}
+      {tooLong.length > 0 && <TooLongNotice files={tooLong} config={config} onShorten={shortenAll} />}
       {list()}
       <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
         <span role="status" className="text-sm text-muted">

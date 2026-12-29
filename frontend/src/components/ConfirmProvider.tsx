@@ -20,6 +20,8 @@ export interface ConfirmOptions {
   offerCsv?: boolean;
   /** `false`: the focus starts on the cancel button, so one Enter changes nothing. */
   confirmOnEnter?: boolean;
+  /** Confirmed, it declines the questions that wait: they are about a session that goes away. */
+  endsSession?: boolean;
 }
 
 type Confirm = (options: ConfirmOptions) => Promise<boolean>;
@@ -32,7 +34,7 @@ interface Question {
 
 const ConfirmContext = createContext<Confirm | null>(null);
 
-/** Asks the user in the one dialog of the app; resolves to whether they confirmed. */
+/** Asks the user in the one dialog of the app, after the questions before it; resolves to whether they confirmed. */
 export function useConfirm(): Confirm {
   const confirm = useContext(ConfirmContext);
   if (!confirm) throw new Error("useConfirm needs a ConfirmProvider.");
@@ -57,24 +59,26 @@ interface ConfirmProviderProps {
 }
 
 export function ConfirmProvider({ sessionId, hidden = false, children }: ConfirmProviderProps) {
-  const [question, setQuestion] = useState<Question | null>(null);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const question = questions[0];
   const asked = useRef(0);
   const confirm = useCallback<Confirm>((options) => {
     const id = ++asked.current;
-    return new Promise((resolve) => setQuestion({ id, options, resolve }));
+    return new Promise((resolve) => setQuestions((waiting) => [...waiting, { id, options, resolve }]));
   }, []);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
-  const answer = (confirmed: boolean) => {
-    question?.resolve(confirmed);
-    setQuestion(null);
+  const answer = (asked: Question, confirmed: boolean) => {
+    const answered = confirmed && asked.options.endsSession ? questions : [asked];
+    for (const one of answered) one.resolve(confirmed && one === asked);
+    setQuestions((waiting) => waiting.filter((one) => !answered.includes(one)));
   };
 
   return (
     <ConfirmContext value={confirm}>
       {children}
       {question && !hidden && (
-        <AlertDialog key={question.id} open onOpenChange={() => answer(false)}>
+        <AlertDialog key={question.id} open onOpenChange={() => answer(question, false)}>
           <AlertDialogContent
             className="gap-2 rounded-2xl p-6 data-[size=default]:max-w-[min(480px,92vw)] data-[size=default]:sm:max-w-[480px]"
             initialFocus={question.options.confirmOnEnter === false ? cancelButton : confirmButton}
@@ -91,7 +95,7 @@ export function ConfirmProvider({ sessionId, hidden = false, children }: Confirm
                 ref={confirmButton}
                 variant={question.options.destructive ? "destructive" : "default"}
                 className={question.options.destructive ? "bg-bad text-surface hover:bg-bad/90" : undefined}
-                onClick={() => answer(true)}
+                onClick={() => answer(question, true)}
               >
                 {question.options.confirmLabel}
               </Button>

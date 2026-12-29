@@ -28,6 +28,7 @@ export function useStartOver(sessionId: string, leaving: RefObject<boolean>) {
       destructive: true,
       offerCsv: true,
       confirmOnEnter: false,
+      endsSession: true,
     });
     if (!confirmed) return;
     leaving.current = true;

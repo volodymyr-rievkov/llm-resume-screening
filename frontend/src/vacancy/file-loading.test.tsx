@@ -1,12 +1,13 @@
 import { createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
-import { HttpResponse } from "msw";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { focusInDialog } from "@/test/dialogs";
-import { buildConfig, buildFileText, buildRequirements, buildSession } from "@/test/factories";
+import { buildConfig, buildFileText, buildRequirements, buildSession, buildSessionCreated } from "@/test/factories";
 import { serveFileText } from "@/test/file-backend";
 import { holdAnswer } from "@/test/held";
 import { renderApp } from "@/test/render";
-import { serveExtraction } from "@/test/session-backend";
+import { server } from "@/test/server";
+import { serveExtraction, serveSession } from "@/test/session-backend";
 
 const config = buildConfig({ max_file_bytes: 1_048_576, max_vacancy_name_chars: 20, session_ttl_seconds: 86_400 });
 const answer = buildFileText({ text: "Senior developer with Python, FastAPI and PostgreSQL experience." });
@@ -278,5 +279,114 @@ describe("loading a vacancy file", () => {
 
     expect(screen.getByRole("button", { name: "Upload a file" })).toBeDisabled();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("a file that is read too late", () => {
+  const LEFT = "vacancy.txt was not loaded because you left the step";
+  const typed = "Typed by hand";
+  const anyToast = () => document.querySelector("[data-sonner-toast]");
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  /** The step with a typed text and a file being read; the other steps are open. */
+  async function reading(answerOf: () => Response = () => HttpResponse.json(answer)) {
+    serveExtraction({ config, session: buildSession({ has_vacancy: true, requirement_count: 1 }) });
+    server.use(http.get("/api/sessions/session-1/requirements", () => HttpResponse.json(buildRequirements())));
+    const held = holdAnswer(answerOf);
+    serveFileText(held.answer);
+    const app = renderApp("/s/session-1/vacancy");
+    await screen.findByRole("textbox", { name: "Vacancy text" });
+    await waitFor(() => expect(textArea()).not.toHaveValue(""));
+    type(typed);
+    drop(fileOf("vacancy.txt"));
+    const go = async (step: string) => app.user.click(screen.getByRole("link", { name: step }));
+    return { ...app, held, go };
+  }
+
+  it.each([
+    ["is read", () => HttpResponse.json(answer)],
+    ["cannot be read", () => HttpResponse.error()],
+  ])("is left out with a toast when it %s after the step was left", async (_case, answerOf) => {
+    const { held, go } = await reading(answerOf);
+    await go("Requirements");
+
+    held.release();
+
+    expect(await screen.findByText(LEFT)).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await go("Vacancy");
+    expect(textArea()).toHaveValue(typed);
+  });
+
+  it("is left out when the step is left with the question open", async () => {
+    const { user, held, go } = await reading();
+    held.release();
+    await replaceDialog();
+    // The page behind the question cannot be clicked; the browser's Back works.
+    fireEvent.click(screen.getByRole("link", { name: "Requirements", hidden: true }));
+
+    await user.click(screen.getByRole("button", { name: "Replace text" }));
+
+    expect(await screen.findByText(LEFT)).toBeInTheDocument();
+    await go("Vacancy");
+    expect(textArea()).toHaveValue(typed);
+  });
+
+  it("gives way to a file chosen after it", async () => {
+    await openVacancy();
+    const slow = holdAnswer(() => HttpResponse.json(buildFileText({ text: "Slow" })));
+    serveFileText(slow.answer);
+    drop(fileOf("slow.txt"));
+    serveFileText(() => HttpResponse.json(answer));
+
+    drop(fileOf("fast.txt"));
+    await loadedFrom("fast.txt");
+    slow.release();
+    await settled();
+
+    expect(textArea()).toHaveValue(answer.text);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(anyToast()).toBeNull();
+  });
+
+  it("says nothing in a new screening", async () => {
+    const { user, held, currentPath } = await reading();
+    serveSession({ session: buildSession({ session_id: "session-2" }) });
+    server.use(
+      http.delete("/api/sessions/session-1", () => new HttpResponse(null, { status: 204 })),
+      http.post("/api/sessions", () => HttpResponse.json(buildSessionCreated({ session_id: "session-2" }))),
+    );
+    await user.click(screen.getByRole("button", { name: "New screening" }));
+    await user.click(await screen.findByRole("button", { name: "Delete and start new" }));
+    await waitFor(() => expect(currentPath()).toBe("/s/session-2/vacancy"));
+
+    held.release();
+    await settled();
+
+    expect(anyToast()).toBeNull();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("does not change a question that is already open", async () => {
+    const { user, held } = await reading();
+    await user.click(screen.getByRole("button", { name: "New screening" }));
+    held.release();
+    await settled();
+
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleName("Start a new screening?");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(await replaceDialog()).toBeInTheDocument();
+  });
+
+  it("is loaded as usual under StrictMode", async () => {
+    serveExtraction({ config });
+    serveFileText(() => HttpResponse.json(answer));
+    renderApp("/s/session-1/vacancy", { strict: true });
+    await screen.findByRole("textbox", { name: "Vacancy text" });
+
+    drop(fileOf("vacancy.txt"));
+
+    expect(await loadedFrom("vacancy.txt")).toBeInTheDocument();
   });
 });

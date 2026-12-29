@@ -16,6 +16,7 @@ export function DropZone({ config, onFiles }: { config: Config; onFiles: (files:
     <>
       <button
         type="button"
+        data-focus-fallback
         className={`w-full rounded-xl border-[1.5px] border-dashed px-5 py-8.5 text-center ${colours}`}
         onClick={() => input.current?.click()}
         {...handlers}

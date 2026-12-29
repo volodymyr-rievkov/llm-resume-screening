@@ -47,6 +47,11 @@ async function edit(user: User, text: string) {
   await user.click(screen.getByRole("button", { name: "Save" }));
 }
 
+const editor = () => screen.queryByRole("dialog");
+/** Sends the text of the open requirement dialog again. */
+const submitAgain = async (user: User) =>
+  user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^(Add|Save)$/ }));
+
 async function remove(user: User, text: string) {
   await user.click(cardButton(text, "Delete"));
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
@@ -74,8 +79,9 @@ describe("useRequirementChange", () => {
     expect(within(dialog).queryByRole("button", { name: "Download CSV" })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Keep evaluating" }));
 
-    expect(question()).not.toBeInTheDocument();
+    await waitFor(() => expect(question()).not.toBeInTheDocument());
     expect(calls).toEqual([]);
+    expect(within(editor() as HTMLElement).getByRole("textbox")).toHaveValue("Kafka");
   });
 
   it("applies the change after stop and edit, with one question only", async () => {
@@ -139,10 +145,47 @@ describe("useRequirementChange", () => {
 
     expect(calls).toEqual([]);
 
-    await act(user);
+    // An addition and an edit keep their dialog with the text.
+    if (editor()) await submitAgain(user);
+    else await act(user);
     await user.click(await screen.findByRole("button", { name: "Apply change" }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
+    await waitFor(() => expect(editor()).not.toBeInTheDocument());
+  });
+
+  it("closes only the question on Escape", async () => {
+    const { user, calls } = await openRequirements({ evaluation: evaluated, results });
+    await edit(user, python.text);
+    await focusInDialog(RATING_TITLE);
+
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(question()).not.toBeInTheDocument());
+    const text = within(await screen.findByRole("dialog")).getByRole("textbox");
+    expect(text).toHaveValue(`${python.text} more`);
+    await waitFor(() => expect(text).toHaveFocus());
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    [
+      "an error of the server",
+      () => HttpResponse.json({ detail: { code: "gone", message: "It is gone." } }, { status: 409 }),
+      "It is gone.",
+    ],
+    ["no answer", () => HttpResponse.error(), "Cannot reach the server. Check that the backend is running."],
+  ])("shows %s in the dialog of an addition and of an edit, without a toast", async (_case, failure, message) => {
+    const { user, state } = await openRequirements();
+    state.failure = failure;
+
+    for (const act of [() => add(user, "Critical"), () => edit(user, python.text)]) {
+      await act();
+      expect(await within(editor() as HTMLElement).findByRole("alert")).toHaveTextContent(message);
+      expect(screen.getAllByText(message)).toHaveLength(1);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(editor()).not.toBeInTheDocument());
+    }
   });
 
   const rated = requirement(5, "nice_to_have", "Rated", { included: false, rated: true });
@@ -189,15 +232,22 @@ describe("useRequirementChange", () => {
   });
 
   it("sends nothing and says why when the state of the evaluation cannot be read", async () => {
-    const { calls, session } = serveRequirements({ config: boardConfig() });
+    const { calls, session } = serveRequirements({
+      config: boardConfig(),
+      requirements: buildRequirements({ items: [python, docker] }),
+    });
     server.use(http.get(`/api/sessions/${session.session_id}/evaluation`, () => HttpResponse.error()));
     const { user, queryClient } = renderApp(`/s/${session.session_id}/requirements`);
     await screen.findByRole("heading", { level: 2, name: "Critical" });
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    const message = "Cannot reach the server. Check that the backend is running.";
 
     await add(user, "Must have");
 
-    expect(await screen.findByText("Cannot reach the server. Check that the backend is running.")).toBeInTheDocument();
+    expect(await within(editor() as HTMLElement).findByRole("alert")).toHaveTextContent(message);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await remove(user, python.text);
+    expect(await screen.findByText(message)).toBeInTheDocument();
     expect(calls).toEqual([]);
   });
 

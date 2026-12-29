@@ -207,7 +207,7 @@ describe("an upload of a session that ends", () => {
 
     drop(fileOf("a.txt"), fileOf("b.txt"));
 
-    expect(await screen.findByRole("alertdialog", { name: "The session has expired" })).toBeInTheDocument();
+    expect(await screen.findByRole("alertdialog", { name: "The session no longer exists" })).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(calls).toHaveLength(2);
     expect(anyToast()).toBeNull();
@@ -284,5 +284,49 @@ describe("a resume over the limit", () => {
     expect(rows()).toHaveLength(0);
     expect(sent(calls)).toEqual([]);
     expect(screen.queryByText(/over the 20 character limit/)).not.toBeInTheDocument();
+  });
+});
+
+describe("the focus after an action that removes its button", () => {
+  const dropZone = () => screen.getByRole("button", { name: /^Drop files here/ });
+  const inRow = (name: string, button: string) => within(row(name)).getByRole("button", { name: button });
+
+  /** Two files over the limit and a rejected one. */
+  async function withFiles() {
+    const app = await openResumes();
+    app.state.texts.push(textOf(LONG), textOf(`${LONG}!`));
+    drop(fileOf("a.txt"), fileOf("b.txt"), fileOf("c.rtf"));
+    await toastOf("1 rejected, 2 too long");
+    return app;
+  }
+
+  it.each([
+    ["Shorten", "a.txt", () => inRow("b.txt", "Shorten")],
+    ["Do not add", "b.txt", () => inRow("c.rtf", "Dismiss")],
+    ["Dismiss", "c.rtf", () => inRow("b.txt", "Shorten")],
+  ])("goes on to another row after %s", async (button, name, next) => {
+    const { user } = await withFiles();
+
+    await user.click(inRow(name, button));
+
+    expect(next()).toHaveFocus();
+  });
+
+  it("goes to the drop zone after Shorten all", async () => {
+    const { user } = await withFiles();
+
+    await user.click(screen.getByRole("button", { name: "Shorten all" }));
+
+    expect(dropZone()).toHaveFocus();
+  });
+
+  it("goes to the drop zone after the last row", async () => {
+    const { user } = await openResumes();
+    drop(fileOf("c.rtf"));
+    await toastOf("1 rejected");
+
+    await user.click(inRow("c.rtf", "Dismiss"));
+
+    expect(dropZone()).toHaveFocus();
   });
 });

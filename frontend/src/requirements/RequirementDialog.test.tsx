@@ -1,13 +1,15 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/api/errors";
 import { RequirementDialog } from "./RequirementDialog";
+import type { ChangeResult } from "./useRequirementChange";
 
 const textBox = () => screen.getByRole("textbox", { name: "Requirement text" });
 
 function open(submitLabel = "Add", initial = "") {
   const user = userEvent.setup();
-  const onSubmit = vi.fn();
+  const onSubmit = vi.fn<(text: string) => Promise<ChangeResult>>(async () => "applied");
   const onClose = vi.fn();
   render(
     <RequirementDialog
@@ -32,7 +34,7 @@ describe("Enter in the requirement dialog", () => {
     await user.type(textBox(), `${typed}{Enter}`);
 
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith(sent);
-    expect(onClose).toHaveBeenCalledOnce();
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
   it("starts a new line with Shift", async () => {
@@ -79,5 +81,91 @@ describe("Enter in the requirement dialog", () => {
     await user.keyboard("{Enter>3}");
 
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a change being stored", () => {
+  /** Submits "Kafka"; `answer` ends the change. */
+  async function submitted() {
+    const app = open();
+    let answer = (_result: ChangeResult) => {};
+    app.onSubmit.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await app.user.type(textBox(), "Kafka");
+    await app.user.click(screen.getByRole("button", { name: "Add" }));
+    return { ...app, answer: (result: ChangeResult) => answer(result) };
+  }
+
+  it("locks the dialog until it is stored", async () => {
+    const { user, onSubmit, onClose, answer } = await submitted();
+
+    expect(textBox()).toHaveAttribute("readonly");
+    expect(textBox()).toHaveFocus();
+    for (const name of ["Add", "Cancel"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(document.querySelector(".animate-spin")).not.toBeNull();
+    await user.keyboard("{Enter}{Escape}");
+    await user.click(document.body);
+    expect(onSubmit).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+    answer("applied");
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
+  it("stays with the text when it is declined, and can be sent again", async () => {
+    const { user, onSubmit, onClose, answer } = await submitted();
+
+    answer("declined");
+
+    await waitFor(() => expect(textBox()).not.toHaveAttribute("readonly"));
+    expect(textBox()).toHaveValue("Kafka");
+    expect(onClose).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it("says why it failed until the next edit", async () => {
+    const { user, onClose, answer } = await submitted();
+
+    answer(new ApiError("requirements_changed", "The requirements have changed.", 409));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The requirements have changed.");
+    expect(textBox()).toHaveValue("Kafka");
+    expect(textBox()).toHaveAccessibleDescription("The requirements have changed.");
+    await user.type(textBox(), "!");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("leaves a session that is gone to its own dialog", async () => {
+    const { answer } = await submitted();
+
+    answer(new ApiError("session_not_found", "Session not found.", 404));
+
+    await waitFor(() => expect(textBox()).not.toHaveAttribute("readonly"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("a text over the limit", () => {
+  it("is counted and cannot be sent until it is shorter", async () => {
+    // Emoji: counted as the server counts them.
+    const { user, onSubmit } = open("Save", `  ${"😀".repeat(92)} `);
+
+    expect(screen.getByText("2 characters over the limit")).toHaveClass("text-bad");
+    expect(screen.queryByText("Up to 90 characters")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.type(textBox(), "{Enter}");
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(textBox(), { target: { value: "a".repeat(90) } });
+
+    expect(screen.getByText("Up to 90 characters")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith("a".repeat(90));
   });
 });

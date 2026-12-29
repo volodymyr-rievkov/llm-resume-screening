@@ -233,7 +233,7 @@ describe("VacancyPage", () => {
     const { client } = await import("@/api/client");
     await client.GET("/api/sessions/{session_id}/resumes", { params: { path: { session_id: "session-1" } } });
 
-    await screen.findByRole("alertdialog", { name: "The session has expired" });
+    await screen.findByRole("alertdialog", { name: "The session no longer exists" });
     expect(sessionStorage.getItem("resume-screening.vacancy-draft.session-1")).toBeNull();
   });
 });

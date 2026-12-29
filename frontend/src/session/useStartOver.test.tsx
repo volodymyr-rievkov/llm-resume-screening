@@ -196,7 +196,7 @@ describe("start over", () => {
     expect(currentPath()).toBe("/s/session-1/vacancy");
 
     await lateAnswer();
-    expect(await screen.findByRole("alertdialog", { name: "The session has expired" })).toBeInTheDocument();
+    expect(await screen.findByRole("alertdialog", { name: "The session no longer exists" })).toBeInTheDocument();
   });
 
   it("leaves it to the start page when the new session cannot be created", async () => {
@@ -219,7 +219,7 @@ describe("start over", () => {
 
     await lateAnswer();
 
-    expect(await screen.findByRole("alertdialog", { name: "The session has expired" })).toBeInTheDocument();
+    expect(await screen.findByRole("alertdialog", { name: "The session no longer exists" })).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog", { name: "Start a new screening?" })).not.toBeInTheDocument();
   });
 });

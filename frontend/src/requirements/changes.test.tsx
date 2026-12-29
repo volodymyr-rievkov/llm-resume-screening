@@ -44,7 +44,7 @@ describe("adding a requirement", () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(calls).toEqual([["POST requirements", { category, text: added.text }]]);
     expect(cardTexts(name)).toContain(added.text);
-    noDialog();
+    await waitFor(noDialog);
   });
 
   it.each([
@@ -90,7 +90,7 @@ describe("editing a requirement", () => {
 
     await waitFor(() => expect(cardTexts("Critical")).toEqual([changed.text, sql.text]));
     expect(calls).toEqual([[`PATCH requirements/${python.id}`, { text: changed.text }]]);
-    noDialog();
+    await waitFor(noDialog);
   });
 
   it.each([
@@ -120,6 +120,30 @@ describe("deleting a requirement", () => {
 
     expect(await screen.findByText("Requirement deleted")).toBeInTheDocument();
     expect(calls).toEqual([[`DELETE requirements/${sql.id}`, null]]);
+  });
+
+  it.each([
+    ["the next card", python, [sql, docker, cloud], () => cardButton(sql.text, "Details")],
+    ["the card before the last one", sql, [python, docker, cloud], () => cardButton(python.text, "Details")],
+  ])("moves the focus to %s", async (_case, deleted, left, next) => {
+    const { user, state } = await openRequirements();
+    state.answer = buildRequirements({ items: left });
+
+    await user.click(cardButton(deleted.text, "Delete"));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(next()).toHaveFocus());
+    expect(cardTexts("Critical")).not.toContain(deleted.text);
+  });
+
+  it("moves the focus to the add button of an emptied column", async () => {
+    const { user, state } = await openRequirements({ requirements: buildRequirements({ items: [python, docker] }) });
+    state.answer = buildRequirements({ items: [docker] });
+
+    await user.click(cardButton(python.text, "Delete"));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(addButton("Critical")).toHaveFocus());
   });
 
   it("is only asked about when Enter is held on the card", async () => {

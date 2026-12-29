@@ -204,7 +204,7 @@ describe("extraction", () => {
 
     await user.click(button("Extract requirements"));
 
-    await screen.findByRole("alertdialog", { name: "The session has expired" });
+    await screen.findByRole("alertdialog", { name: "The session no longer exists" });
     expect(screen.queryByText("Session not found.", { exact: false })).not.toBeInTheDocument();
     expect(sessionStorage.getItem(KEY)).toBeNull();
   });

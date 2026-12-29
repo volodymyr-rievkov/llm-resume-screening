@@ -1,11 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { client, request } from "@/api/client";
+import { ApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
 import type { Category, Requirement, Requirements } from "@/api/types";
 import { useConfirm } from "@/components/ConfirmProvider";
+import { nextFocus } from "@/lib/next-focus";
+import { showError } from "@/lib/show-error";
 import { useLoaded } from "@/session/useLoaded";
 import { type Board, categoryConfig, newlyIncluded, pushedOut, toBoard, toItems, toOrder, withIncluded } from "./board";
-import { useRequirementChange } from "./useRequirementChange";
+import { type ChangeResult, useRequirementChange } from "./useRequirementChange";
 import { useRequirementSave } from "./useRequirementSave";
 
 /** The new requirement is the last one of the list. */
@@ -15,13 +18,19 @@ function addedNotice({ items }: Requirements) {
 
 const needsNewRating = (before: Board, after: Board) => newlyIncluded(before, after).some((item) => !item.rated);
 
+/** For a change without a dialog: a toast says why it failed. Returns whether it was applied. */
+function report(result: ChangeResult): boolean {
+  if (result instanceof ApiError) showError(result);
+  return result === "applied";
+}
+
 /** Stores a new order of the cards; the list shows it before the server answers. */
 function useMove(sessionId: string, run: ReturnType<typeof useRequirementChange>["run"]) {
   const save = useRequirementSave(sessionId);
   const queryClient = useQueryClient();
   const queryKey = queryKeys.requirements(sessionId);
 
-  return (before: Board, after: Board) => {
+  return async (before: Board, after: Board) => {
     const pushed = pushedOut(before, after);
     const options = { params: { path: { session_id: sessionId } }, body: toOrder(after) };
     const send = () => request(client.PUT("/api/sessions/{session_id}/requirements/order", options));
@@ -29,9 +38,12 @@ function useMove(sessionId: string, run: ReturnType<typeof useRequirementChange>
       // A list asked for earlier must not undo the move.
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData<Requirements>(queryKey, { items: toItems(after) });
-      save({ send, notice: () => pushed && `“${pushed.text}” is now below the line` });
+      const notice = () => pushed && `“${pushed.text}” is now below the line`;
+      // Not waited for: the card stays where it was dropped.
+      save({ send, notice }).then((error) => report(error ?? "applied"));
+      return null;
     };
-    return run({ needsRating: needsNewRating(before, after), apply });
+    return report(await run({ needsRating: needsNewRating(before, after), apply }));
   };
 }
 
@@ -63,6 +75,7 @@ export function useRequirementActions(sessionId: string) {
   };
 
   const remove = async (card: Requirement) => {
+    const focusNext = nextFocus(document.activeElement as Element);
     const question = { title: "Delete this requirement?", body: card.text, confirmLabel: "Delete", destructive: true };
     if (!(await confirm(question))) return;
     // The list of now: it may have changed while the question was open.
@@ -70,10 +83,11 @@ export function useRequirementActions(sessionId: string) {
     const after = withIncluded(toBoard(items.filter((item) => item.id !== card.id)), config.categories);
     const params = { path: { ...path, requirement_id: card.id } };
     const url = "/api/sessions/{session_id}/requirements/{requirement_id}";
-    await run({
+    const result = await run({
       needsRating: needsNewRating(toBoard(items), after),
       apply: () => save({ send: () => request(client.DELETE(url, { params })), notice: () => "Requirement deleted" }),
     });
+    if (report(result)) focusNext();
   };
 
   return { add, edit, remove, move };

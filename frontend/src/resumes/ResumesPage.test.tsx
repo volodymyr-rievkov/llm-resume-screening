@@ -137,6 +137,18 @@ describe("removing a resume", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it.each([
+    ["the next resume", [pending, failed], () => button(failed.filename)],
+    ["the drop zone when none is left", [pending], dropZone],
+  ])("moves the focus to %s", async (_case, resumes, next) => {
+    const { user } = await openResumes({ resumes });
+
+    await user.click(within(row(pending.filename)).getByRole("button", { name: "Remove" }));
+
+    await waitFor(() => expect(next()).toHaveFocus());
+    expect(row(pending.filename)).toBeUndefined();
+  });
+
   it("says why a resume cannot be removed, and loads the list again", async () => {
     const { user, state } = await openResumes({ resumes: [pending] });
     state.failure = () =>

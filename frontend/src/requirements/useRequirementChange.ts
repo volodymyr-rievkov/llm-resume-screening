@@ -1,16 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { ApiError } from "@/api/errors";
+import { ApiError } from "@/api/errors";
 import { queryKeys, useEvaluationStatus } from "@/api/queries";
 import type { EvaluationStatus } from "@/api/types";
 import { type ConfirmOptions, useConfirm } from "@/components/ConfirmProvider";
 import { formatNumber } from "@/lib/format";
-import { showError } from "@/lib/show-error";
 
 export interface RequirementChange {
   /** The change adds something that the evaluated candidates may have no rating for. */
   needsRating: boolean;
-  apply: () => void | Promise<void>;
+  /** Resolves to the error, if any. */
+  apply: () => Promise<ApiError | null>;
 }
+
+/** What became of a change: the user may decline it, and storing it may fail. */
+export type ChangeResult = "applied" | "declined" | ApiError;
 
 function stopQuestion({ done, pending, processing, failed }: EvaluationStatus): ConfirmOptions {
   const total = done + pending + processing + failed;
@@ -36,28 +39,26 @@ function questionFor(status: EvaluationStatus, needsRating: boolean): ConfirmOpt
   return needsRating && status.done > 0 ? RATING_QUESTION : null;
 }
 
-/** The one path of every change of the requirements: `run` resolves to whether it was applied. */
+/** The one path of every change of the requirements. It shows no error itself: that is up to the caller. */
 export function useRequirementChange(sessionId: string) {
   const queryClient = useQueryClient();
   const { refetch } = useEvaluationStatus(sessionId);
   const confirm = useConfirm();
 
-  /** The status of now, not of the render an action began in; a failed load is shown. */
-  const loadStatus = async () => {
+  /** The status of now, not of the render an action began in. */
+  const loadStatus = async (): Promise<EvaluationStatus | ApiError> => {
     const known = queryClient.getQueryData<EvaluationStatus>(queryKeys.evaluation(sessionId));
     if (known) return known;
     const { data, error } = await refetch({ cancelRefetch: false });
-    if (!data) showError(error as ApiError);
-    return data;
+    return data ?? (error as ApiError);
   };
 
-  const run = async ({ needsRating, apply }: RequirementChange) => {
+  const run = async ({ needsRating, apply }: RequirementChange): Promise<ChangeResult> => {
     const status = await loadStatus();
-    if (!status) return false;
+    if (status instanceof ApiError) return status;
     const question = questionFor(status, needsRating);
-    if (question && !(await confirm(question))) return false;
-    await apply();
-    return true;
+    if (question && !(await confirm(question))) return "declined";
+    return (await apply()) ?? "applied";
   };
 
   return { run };

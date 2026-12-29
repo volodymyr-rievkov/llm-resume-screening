@@ -87,6 +87,7 @@ export function Column({ category, config: { limit, weight }, cards, target, ren
       <CardList category={category} cards={cards} limit={limit} target={target} renderCard={renderCard} />
       <button
         type="button"
+        data-focus-fallback
         className="mt-2 w-full rounded-[14px] border border-dashed border-line-strong p-2 text-muted hover:border-accent hover:text-accent-dark"
         onClick={onAdd}
       >

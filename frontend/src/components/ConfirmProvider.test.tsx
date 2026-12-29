@@ -206,6 +206,75 @@ describe("Enter in a question", () => {
   });
 });
 
+/** Asks `asked` all at once. */
+function Crowd({ asked }: { asked: ConfirmOptions[] }) {
+  const confirm = useConfirm();
+  const [answers, setAnswers] = useState<string[]>(asked.map(() => "none"));
+  const ask = (options: ConfirmOptions, index: number) =>
+    confirm(options).then((answer) => setAnswers((all) => all.with(index, String(answer))));
+  return (
+    <>
+      <button type="button" onClick={() => asked.forEach(ask)}>
+        Ask
+      </button>
+      <p>Answers: {answers.join()}</p>
+    </>
+  );
+}
+
+describe("questions asked while another is open", () => {
+  const second = { ...options, title: "Second?", confirmLabel: "Yes" };
+  const third = { ...options, title: "Third?", confirmLabel: "Yes" };
+  const shown = (name: string) => screen.findByRole("alertdialog", { name });
+
+  async function askAll(asked: ConfirmOptions[]) {
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <ConfirmProvider sessionId="session-1">
+          <Crowd asked={asked} />
+        </ConfirmProvider>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    return user;
+  }
+
+  it("wait for their turn and get their own answers", async () => {
+    const user = await askAll([options, second, third]);
+
+    expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
+    await focusInDialog("Delete it?");
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await shown("Second?");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Yes" })).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await shown("Third?");
+    await user.click(screen.getByRole("button", { name: "Yes" }));
+
+    await closed();
+    expect(screen.getByText("Answers: true,false,true")).toBeInTheDocument();
+  });
+
+  it("are declined unseen when the session ends", async () => {
+    const user = await askAll([{ ...options, endsSession: true }, second, third]);
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+
+    await closed();
+    expect(screen.getByText("Answers: true,false,false")).toBeInTheDocument();
+  });
+
+  it("are shown when the end of the session is declined", async () => {
+    const user = await askAll([{ ...options, endsSession: true }, second]);
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(await shown("Second?")).toBeInTheDocument();
+    expect(screen.getByText("Answers: false,none")).toBeInTheDocument();
+  });
+});
+
 describe("a question asked as soon as another is answered", () => {
   it("starts on its own button, not where the focus was left", async () => {
     const user = userEvent.setup();

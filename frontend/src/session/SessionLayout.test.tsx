@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { createEvent, fireEvent, screen, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { buildConfig, buildSession } from "@/test/factories";
@@ -6,10 +6,16 @@ import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { serveSession } from "@/test/session-backend";
 import page from "../../index.html?raw";
+import icon from "../../public/favicon.svg?raw";
 import { readStoredSession } from "./stored-session";
 
 const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
 const steps = () => within(screen.getByRole("navigation", { name: "Steps" }));
+
+it("has an icon of its own", () => {
+  expect(page).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg" />');
+  expect(icon).toContain("<svg");
+});
 
 describe("SessionLayout", () => {
   it("has the name of the application as the page title", () => {
@@ -27,6 +33,17 @@ describe("SessionLayout", () => {
     expect(screen.getByRole("banner")).toHaveTextContent("LLM-Assisted Resume Screening");
     expect(screen.getByRole("button", { name: "New screening" })).toBeEnabled();
     expect(readStoredSession()).toBe("session-1");
+  });
+
+  it("does not let the browser open a file dropped beside a drop area", async () => {
+    serveSession();
+    renderApp("/s/session-1/vacancy");
+    const target = await screen.findByRole("heading", { level: 1 });
+    const event = createEvent.drop(target, { dataTransfer: { files: [new File([""], "a.txt")], types: ["Files"] } });
+
+    fireEvent(target, event);
+
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it("opens the vacancy step by default", async () => {
