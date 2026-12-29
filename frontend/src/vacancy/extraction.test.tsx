@@ -25,6 +25,7 @@ const draft = buildVacancyDraft();
 const two = buildRequirements({ items: [buildRequirement({ id: 1 }), buildRequirement({ id: 2 })] });
 const withRequirements = buildSession({ has_vacancy: true, requirement_count: 1 });
 const extracting = buildSession({ has_vacancy: true, extracting: true });
+const failedAgain = buildSession({ has_vacancy: true, requirement_count: 1, extraction_failed: true });
 const failure = () =>
   HttpResponse.json({ detail: { code: "llm_failed", message: "The model failed." } }, { status: 502 });
 
@@ -395,6 +396,33 @@ describe("a reload during an extraction", () => {
     await waitFor(() => expect(currentPath()).toBe("/s/session-1/requirements"));
     expect(sessionStorage.getItem(KEY)).toBeNull();
     expect(screen.queryByText("requirement extracted", { exact: false })).not.toBeInTheDocument();
+  });
+
+  it("shows the failure of a new extraction next to the old requirements", async () => {
+    const { state, currentPath } = await reload();
+
+    state.session = failedAgain;
+    await advance(1_000);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The requirements could not be extracted.");
+    expect(currentPath()).toBe("/s/session-1/vacancy");
+    expect(textArea()).toHaveValue(draft.text);
+    expect(sessionStorage.getItem(KEY)).not.toBeNull();
+  });
+
+  it("shows a failure from before the page was opened, but not while it tries again", async () => {
+    const held = holdAnswer(failure);
+    const vacancy = buildVacancyText({ text: draft.text });
+    const { user } = await openVacancy({ session: failedAgain, vacancy, extract: held.answer });
+    expect(await screen.findByRole("alert")).toHaveTextContent("The requirements could not be extracted.");
+    await waitFor(() => expect(button("Try again")).toBeEnabled());
+
+    await user.click(button("Try again"));
+
+    await running();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    held.release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("The model failed.");
   });
 
   it("shows the failure when there are no requirements, and can try again", async () => {

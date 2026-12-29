@@ -7,14 +7,14 @@ import { plural } from "@/lib/format";
 const BOX = "mb-5.5 rounded-xl border border-line bg-surface px-4 py-3.5";
 const BAR_LABEL = "Evaluating resumes";
 
-/** How far the running evaluation is. */
-export function ProgressBox({ status }: { status: EvaluationStatus }) {
+/** How far the running evaluation is; `stalled` when that is only what was known last. */
+export function ProgressBox({ status, stalled }: { status: EvaluationStatus; stalled: boolean }) {
   const total = status.pending + status.processing + status.done + status.failed;
   return (
     <div className={BOX}>
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <b className="flex items-center gap-2 font-semibold">
-          <Loader2Icon aria-hidden="true" className="size-4 animate-spin" />
+          {!stalled && <Loader2Icon aria-hidden="true" className="size-4 animate-spin" />}
           {BAR_LABEL}
         </b>
         <span className="text-muted tabular-nums">

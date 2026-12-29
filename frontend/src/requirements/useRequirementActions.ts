@@ -39,6 +39,7 @@ function useMove(sessionId: string, run: ReturnType<typeof useRequirementChange>
 export function useRequirementActions(sessionId: string) {
   const { config } = useLoaded();
   const { run } = useRequirementChange(sessionId);
+  const queryClient = useQueryClient();
   const save = useRequirementSave(sessionId);
   const confirm = useConfirm();
   const move = useMove(sessionId, run);
@@ -61,9 +62,11 @@ export function useRequirementActions(sessionId: string) {
     return run({ needsRating: card.included, apply: () => save({ send }) });
   };
 
-  const remove = async (items: Requirement[], card: Requirement) => {
+  const remove = async (card: Requirement) => {
     const question = { title: "Delete this requirement?", body: card.text, confirmLabel: "Delete", destructive: true };
     if (!(await confirm(question))) return;
+    // The list of now: it may have changed while the question was open.
+    const { items } = queryClient.getQueryData(queryKeys.requirements(sessionId)) as Requirements;
     const after = withIncluded(toBoard(items.filter((item) => item.id !== card.id)), config.categories);
     const params = { path: { ...path, requirement_id: card.id } };
     const url = "/api/sessions/{session_id}/requirements/{requirement_id}";

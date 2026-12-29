@@ -18,6 +18,7 @@ import {
 import { renderApp } from "@/test/render";
 import { openResults, serveResults, showResults } from "@/test/results-page";
 import { server } from "@/test/server";
+import { sessionGone } from "@/test/session-backend";
 
 const GROUP_TITLES = ["All critical met", "Partly met", "Not met"];
 
@@ -36,6 +37,50 @@ const none = buildResults({ evaluated: [] });
 const noCritical = buildRequirements({ items: [buildRequirement({ category: "must_have" })] });
 const excludedCritical = buildRequirements({
   items: [buildRequirement({ included: false }), buildRequirement({ id: 2, category: "must_have" })],
+});
+
+describe("a running evaluation whose state cannot be read", () => {
+  const MESSAGE = "Cannot reach the server. Check that the backend is running. The progress may be out of date.";
+  const spinner = () => document.querySelector("main .animate-spin");
+
+  it("says so beside the last count until the server answers again", async () => {
+    useFakeClock();
+    const { base, state } = await openResults({ evaluation: running });
+    expect(spinner()).not.toBeNull();
+    server.use(http.get(`${base}/evaluation`, () => HttpResponse.error()));
+
+    await advance(1_000);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(MESSAGE);
+    expect(spinner()).toBeNull();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+
+    server.use(http.get(`${base}/evaluation`, () => HttpResponse.json(state.evaluation)));
+    await advance(1_000);
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(spinner()).not.toBeNull();
+  });
+
+  it("leaves a session that is gone to its dialog", async () => {
+    useFakeClock();
+    const { base } = await openResults({ evaluation: running });
+    server.use(http.get(`${base}/evaluation`, sessionGone));
+
+    await advance(1_000);
+
+    await screen.findByRole("alertdialog");
+    expect(screen.queryByText("The progress may be out of date.", { exact: false })).not.toBeInTheDocument();
+  });
+
+  it("says nothing when nothing runs", async () => {
+    const { base, queryClient } = await openResults({ evaluation: buildEvaluationStatus({ done: 1 }) });
+    server.use(http.get(`${base}/evaluation`, () => HttpResponse.error()));
+
+    await queryClient.refetchQueries({ queryKey: ["session"] });
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 describe("results step", () => {

@@ -1,6 +1,6 @@
 import { screen } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildSession, buildSessionCreated, buildVacancyDraft } from "@/test/factories";
 import { renderApp } from "@/test/render";
 import { server } from "@/test/server";
@@ -33,6 +33,25 @@ describe("HomePage", () => {
     expect(currentPath()).toBe("/s/session-2/vacancy");
     expect(readStoredSession()).toBe("session-2");
     expect(created.count).toBe(1);
+  });
+
+  it.each([
+    ["/", "/s/session-2/vacancy"],
+    ["/s/session-2/vacancy", "/s/session-2/vacancy"],
+  ])("opens %s also when the browser blocks its storage", async (path, opened) => {
+    const blocked = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    try {
+      serveNewSession();
+
+      const { currentPath } = renderApp(path);
+
+      await heading("Start with the vacancy");
+      expect(currentPath()).toBe(opened);
+    } finally {
+      blocked.mockRestore();
+    }
   });
 
   it("creates only one session under StrictMode", async () => {

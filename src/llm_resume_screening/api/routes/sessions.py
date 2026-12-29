@@ -39,6 +39,7 @@ async def get_session(
         requirement_count=len(await repo.list_requirements(session.id)),
         resume_count=await repo.count_resumes(session.id),
         extracting=registry.is_running(session.id),
+        extraction_failed=registry.has_failed(session.id),
     )
 
 

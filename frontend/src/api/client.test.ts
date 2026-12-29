@@ -54,10 +54,11 @@ describe("onSessionResponse", () => {
     expect(callback).toHaveBeenCalledOnce();
   });
 
-  it("does not call back for a session that is not found", async () => {
+  // The proxy answers 5xx while the backend is down.
+  it.each([404, 500, 502])("does not call back for a %i answer", async (status) => {
     const callback = vi.fn();
     stop = onSessionResponse(callback);
-    server.use(answer(404));
+    server.use(answer(status));
 
     await session();
 

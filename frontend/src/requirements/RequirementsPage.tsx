@@ -87,7 +87,7 @@ function useCards(
     only: items.length === 1,
     onToggle: () => setOpenId(openId === card.id ? null : card.id),
     onEdit: () => setEditing({ card }),
-    onDelete: () => actions.remove(items, card),
+    onDelete: () => actions.remove(card),
     onShowQuote,
   });
   return { cardActions, editing, setEditing };

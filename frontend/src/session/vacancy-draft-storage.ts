@@ -1,3 +1,5 @@
+import { attempt } from "@/lib/attempt";
+
 /** The vacancy as edited in the browser; see specs/resume-screening-prototype/ui.md sections 11.4 and 11.5. */
 export interface VacancyDraft {
   name: string;
@@ -13,15 +15,6 @@ function isDraft(value: unknown): value is VacancyDraft {
   const loaded = (file ?? {}) as Record<string, unknown>;
   const validFile = file === null || (typeof loaded.name === "string" && typeof loaded.text === "string");
   return typeof name === "string" && typeof text === "string" && validFile;
-}
-
-/** Runs a storage call; a full or unavailable storage leaves the draft in memory only. */
-function attempt<T>(call: () => T): T | null {
-  try {
-    return call();
-  } catch {
-    return null;
-  }
 }
 
 export function readVacancyDraft(sessionId: string): VacancyDraft | null {

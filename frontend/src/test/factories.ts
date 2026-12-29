@@ -32,6 +32,7 @@ export const buildSession = builder<Api.Session>(() => ({
   requirement_count: 0,
   resume_count: 0,
   extracting: false,
+  extraction_failed: false,
 }));
 
 export const buildVacancy = builder<Api.Vacancy>(() => ({ name: "Backend developer", char_count: 500, changed: true }));

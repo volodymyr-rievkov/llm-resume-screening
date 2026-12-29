@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import inspect
 
 import pytest
@@ -143,3 +144,65 @@ async def test_cancelled_caller_propagates_even_when_cancel_was_also_called() ->
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(caller, WAIT_SECONDS)
     await asyncio.wait_for(canceller, WAIT_SECONDS)
+
+
+async def _run(registry: ExtractionRegistry, session_id: str, work: _Work) -> None:
+    """Run the work to its end, whatever that is."""
+    work.release.set()
+    with contextlib.suppress(RuntimeError):
+        await asyncio.wait_for(registry.run(session_id, work()), WAIT_SECONDS)
+
+
+def _failing() -> _Work:
+    return _Work(error=RuntimeError("boom"))
+
+
+async def test_failed_from_an_error_until_the_next_run_starts() -> None:
+    registry, later = ExtractionRegistry(), _Work()
+    assert not registry.has_failed("s1")
+
+    await _run(registry, "s1", _failing())
+    assert (registry.has_failed("s1"), registry.has_failed("s2")) == (True, False)
+
+    caller = await _start(registry, "s1", later)
+    assert not registry.has_failed("s1")
+    later.release.set()
+    await asyncio.wait_for(caller, WAIT_SECONDS)
+    assert not registry.has_failed("s1")
+
+
+async def test_failed_after_a_cancelled_caller() -> None:
+    registry = ExtractionRegistry()
+    caller = await _start(registry, "s1", _Work())
+
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(caller, WAIT_SECONDS)
+
+    assert registry.has_failed("s1")
+
+
+async def test_refused_run_does_not_count_as_a_failure() -> None:
+    registry, work = ExtractionRegistry(), _Work()
+    caller = await _start(registry, "s1", work)
+
+    with pytest.raises(AppError):
+        await registry.run("s1", _Work()())
+
+    assert not registry.has_failed("s1")
+    work.release.set()
+    await asyncio.wait_for(caller, WAIT_SECONDS)
+
+
+@pytest.mark.parametrize("running", [True, False])
+async def test_cancel_leaves_no_failure(running) -> None:
+    registry = ExtractionRegistry()
+    await _run(registry, "s1", _failing())
+    caller = await _start(registry, "s1", _Work()) if running else None
+
+    await asyncio.wait_for(registry.cancel("s1"), WAIT_SECONDS)
+
+    assert not registry.has_failed("s1")
+    if caller:
+        with pytest.raises(AppError):
+            await asyncio.wait_for(caller, WAIT_SECONDS)

@@ -1,7 +1,9 @@
+import { attempt } from "@/lib/attempt";
+
 const KEY = "resume-screening.session";
 
-export const readStoredSession = () => localStorage.getItem(KEY);
+export const readStoredSession = () => attempt(() => localStorage.getItem(KEY));
 
-export const storeSession = (id: string) => localStorage.setItem(KEY, id);
+export const storeSession = (id: string) => attempt(() => localStorage.setItem(KEY, id));
 
-export const clearStoredSession = () => localStorage.removeItem(KEY);
+export const clearStoredSession = () => attempt(() => localStorage.removeItem(KEY));

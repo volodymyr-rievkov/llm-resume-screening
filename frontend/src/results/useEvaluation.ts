@@ -53,10 +53,10 @@ function refresh(queryClient: QueryClient, sessionId: string, ended: boolean) {
   }
 }
 
-/** Nothing is said when only waiting resumes are left: a change stopped the evaluation. */
+/** Nothing is said while resumes are left waiting: the evaluation was stopped, not finished. */
 function announceEnd({ pending, processing, failed }: EvaluationStatus) {
-  if (failed > 0) toast(`Finished, ${plural(failed, "resume")} failed`);
-  else if (pending + processing === 0) toast("All resumes evaluated");
+  if (pending + processing > 0) return;
+  toast(failed > 0 ? `Finished, ${plural(failed, "resume")} failed` : "All resumes evaluated");
 }
 
 /** Follows the evaluation on every step of the session. */

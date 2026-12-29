@@ -6,7 +6,7 @@ export const client = createClient<paths>({ baseUrl: window.location.origin });
 
 const sessionListeners = new Set<() => void>();
 
-/** Calls back for every answer of an existing session; returns a function that stops it. */
+/** Calls back for every answer of the backend for an existing session; returns a function that stops it. */
 export function onSessionResponse(callback: () => void): () => void {
   sessionListeners.add(callback);
   return () => sessionListeners.delete(callback);
@@ -31,6 +31,8 @@ async function isSessionGone(response: Response): Promise<boolean> {
 client.use({
   async onResponse({ schemaPath, params, response }) {
     if (!schemaPath.includes("/sessions/{session_id}")) return;
+    // The proxy answers 5xx while the backend is down: nothing was extended then.
+    if (response.status >= 500) return;
     if (response.status !== 404) {
       for (const callback of sessionListeners) callback();
     } else if (await isSessionGone(response)) {

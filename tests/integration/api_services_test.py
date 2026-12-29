@@ -214,6 +214,20 @@ async def test_reextraction_with_zero_items_keeps_requirements_and_ratings(api_s
     assert len(extraction_client.requests) == 1 + attempts
 
 
+async def test_failed_reextraction_is_reported_next_to_the_old_requirements(api_settings: Settings) -> None:
+    extraction_client = FakeLlmClient([EXTRACTION, LlmProviderError("Provider error"), EXTRACTION])
+
+    async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _):
+        base = await _new_session(http)
+        reported = []
+        for _attempt in range(3):
+            await http.post(f"{base}/requirements/extract", json={"replace": True})
+            session = (await http.get(base)).json()
+            reported.append((session["extraction_failed"], session["requirement_count"]))
+
+    assert reported == [(False, 3), (True, 3), (False, 3)]
+
+
 async def test_over_long_extracted_requirement_accepts_its_unchanged_text(api_settings: Settings) -> None:
     long_text = "x" * 500
     settings = api_settings.model_copy(update={"extraction_llm_validation_retries": 0})

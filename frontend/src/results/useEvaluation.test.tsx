@@ -77,9 +77,12 @@ describe("useEvaluationWatcher", () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
-  it("says nothing when a change stopped the evaluation", async () => {
+  it.each([
+    ["some are waiting", buildEvaluationStatus({ done: 1, pending: 2 })],
+    ["one failed and others are waiting", buildEvaluationStatus({ failed: 1, pending: 2 })],
+  ])("says nothing when the evaluation was stopped and %s", async (_case, next) => {
     const { state, tick } = await openRunning();
-    state.evaluation = buildEvaluationStatus({ done: 1, pending: 2 });
+    state.evaluation = next;
 
     await tick();
 

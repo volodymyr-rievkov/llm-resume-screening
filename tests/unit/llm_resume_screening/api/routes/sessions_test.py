@@ -24,6 +24,7 @@ async def test_get_session_reports_state(http, repo, use_session):
         "requirement_count": 2,
         "resume_count": 3,
         "extracting": False,
+        "extraction_failed": False,
     }
     repo.count_resumes.assert_awaited_once_with(session.id)
     repo.list_requirements.assert_awaited_once_with(session.id)
@@ -37,7 +38,14 @@ async def test_get_session_without_vacancy(http, repo, use_session):
     body = (await http.get(f"/api/sessions/{session.id}")).json()
 
     assert (body["has_vacancy"], body["requirement_count"], body["resume_count"]) == (False, 0, 0)
-    assert body.keys() == {"session_id", "has_vacancy", "requirement_count", "resume_count", "extracting"}
+    assert body.keys() == {
+        "session_id",
+        "has_vacancy",
+        "requirement_count",
+        "resume_count",
+        "extracting",
+        "extraction_failed",
+    }
 
 
 async def test_delete_session_cancels_runner_first(http, repo, runner, use_session):

@@ -106,6 +106,22 @@ describe("useRequirementChange", () => {
   });
 
   it.each([
+    ["asks about the new rating, not about a running evaluation,", docker, false, RATING_TITLE],
+    ["asks nothing more, the card that moves up being rated meanwhile,", docker, true, null],
+  ])("%s when the evaluation ends before the deletion is confirmed", async (_case, deleted, rated, title) => {
+    const { user, state, calls, queryClient } = await openRequirements({ evaluation: running, results });
+    await user.click(cardButton(deleted.text, "Delete"));
+    state.evaluation = evaluated;
+    state.requirements = buildRequirements({ items: [python, sql, docker, { ...cloud, rated }] });
+    await queryClient.invalidateQueries();
+
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+
+    if (title) expect(await screen.findByRole("alertdialog")).toHaveAccessibleName(title);
+    else await waitFor(() => expect(calls).toHaveLength(1));
+  });
+
+  it.each([
     ["adding above the line", (user: User) => add(user, "Must have")],
     ["editing an included requirement", (user: User) => edit(user, python.text)],
     ["a deletion that promotes an unrated requirement", (user: User) => remove(user, docker.text)],

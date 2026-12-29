@@ -1,5 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "@/api/errors";
-import { useEvaluationStatus } from "@/api/queries";
+import { queryKeys, useEvaluationStatus } from "@/api/queries";
 import type { EvaluationStatus } from "@/api/types";
 import { type ConfirmOptions, useConfirm } from "@/components/ConfirmProvider";
 import { formatNumber } from "@/lib/format";
@@ -35,21 +36,23 @@ function questionFor(status: EvaluationStatus, needsRating: boolean): ConfirmOpt
   return needsRating && status.done > 0 ? RATING_QUESTION : null;
 }
 
-/** The status the question depends on, waited for when it is not there yet; a failed load is shown. */
-async function loadStatus(evaluation: ReturnType<typeof useEvaluationStatus>) {
-  if (evaluation.data) return evaluation.data;
-  const { data, error } = await evaluation.refetch({ cancelRefetch: false });
-  if (!data) showError(error as ApiError);
-  return data;
-}
-
 /** The one path of every change of the requirements: `run` resolves to whether it was applied. */
 export function useRequirementChange(sessionId: string) {
-  const evaluation = useEvaluationStatus(sessionId);
+  const queryClient = useQueryClient();
+  const { refetch } = useEvaluationStatus(sessionId);
   const confirm = useConfirm();
 
+  /** The status of now, not of the render an action began in; a failed load is shown. */
+  const loadStatus = async () => {
+    const known = queryClient.getQueryData<EvaluationStatus>(queryKeys.evaluation(sessionId));
+    if (known) return known;
+    const { data, error } = await refetch({ cancelRefetch: false });
+    if (!data) showError(error as ApiError);
+    return data;
+  };
+
   const run = async ({ needsRating, apply }: RequirementChange) => {
-    const status = await loadStatus(evaluation);
+    const status = await loadStatus();
     if (!status) return false;
     const question = questionFor(status, needsRating);
     if (question && !(await confirm(question))) return false;

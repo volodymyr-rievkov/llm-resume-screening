@@ -37,6 +37,7 @@ class SessionOut(BaseModel):
     requirement_count: int
     resume_count: int
     extracting: bool
+    extraction_failed: bool
 
 
 class CategoryConfig(BaseModel):

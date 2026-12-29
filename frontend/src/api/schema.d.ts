@@ -575,6 +575,8 @@ export interface components {
             resume_count: number;
             /** Extracting */
             extracting: boolean;
+            /** Extraction Failed */
+            extraction_failed: boolean;
         };
         /** VacancyIn */
         VacancyIn: {

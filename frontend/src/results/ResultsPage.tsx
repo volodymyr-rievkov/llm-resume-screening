@@ -1,4 +1,5 @@
 import { useParams } from "react-router";
+import type { ApiError } from "@/api/errors";
 import { useEvaluationStatus, useRequirements, useResults, useVacancy } from "@/api/queries";
 import type { EvaluationStatus, Group, Requirements, Results } from "@/api/types";
 import { NEUTRAL_BUTTON } from "@/components/button-styles";
@@ -21,6 +22,8 @@ interface ContentProps {
   results: Results;
   requirements: Requirements;
   status: EvaluationStatus;
+  /** Why the last request for the status failed. */
+  statusError: ApiError | null;
 }
 
 function Heading({ sessionId, canRestart }: { sessionId: string; canRestart: boolean }) {
@@ -44,7 +47,7 @@ function Heading({ sessionId, canRestart }: { sessionId: string; canRestart: boo
   );
 }
 
-type CandidatesProps = Omit<ContentProps, "sessionId"> & { onOpen: (resumeId: number) => void };
+type CandidatesProps = Omit<ContentProps, "sessionId" | "statusError"> & { onOpen: (resumeId: number) => void };
 
 /** A column per group; without a critical requirement the groups say nothing, so one list by score. */
 function Candidates({ results, requirements, status, onOpen }: CandidatesProps) {
@@ -99,7 +102,18 @@ function DownloadBar({ sessionId }: { sessionId: string }) {
   );
 }
 
-function Content({ sessionId, results, requirements, status }: ContentProps) {
+function Progress({ status, statusError }: Pick<ContentProps, "status" | "statusError">) {
+  // A session that is gone has its own dialog.
+  const problem = statusError?.code === "session_not_found" ? null : statusError;
+  return (
+    <>
+      {problem && <Notice tone="bad">{problem.message} The progress may be out of date.</Notice>}
+      <ProgressBox status={status} stalled={problem !== null} />
+    </>
+  );
+}
+
+function Content({ sessionId, results, requirements, status, statusError }: ContentProps) {
   const { start } = useEvaluation(sessionId);
   const waiting = results.not_evaluated;
   const panel = usePanel((id) => {
@@ -109,7 +123,7 @@ function Content({ sessionId, results, requirements, status }: ContentProps) {
   return (
     <>
       <Heading sessionId={sessionId} canRestart={!status.running && results.evaluated.length > 0} />
-      {status.running && <ProgressBox status={status} />}
+      {status.running && <Progress status={status} statusError={statusError} />}
       {!status.running && waiting.length > 0 && <WaitingBox resumes={waiting} onEvaluate={start} />}
       <Candidates
         results={results}
@@ -134,7 +148,7 @@ export function ResultsPage() {
 
   if (results.data && requirements.data && status.data) {
     const data = { results: results.data, requirements: requirements.data, status: status.data };
-    return <Content sessionId={sessionId} {...data} />;
+    return <Content sessionId={sessionId} statusError={status.error} {...data} />;
   }
   const queries = [results, requirements, status];
   const error = queries.find((query) => query.error)?.error;

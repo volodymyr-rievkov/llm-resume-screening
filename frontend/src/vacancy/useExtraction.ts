@@ -52,15 +52,15 @@ function useOwnExtraction(sessionId: string) {
   return { pending: attempt?.status === "pending", failure, mutate };
 }
 
-/** Follows an extraction started before a reload; returns whether it has failed. */
+/** Follows an extraction this page did not start, such as one from before a reload; returns whether it has failed. */
 function useEarlierExtraction(sessionId: string, ownPending: boolean) {
   const { session } = useLoaded();
   const { open } = useOpenRequirements(sessionId);
   const [failed, setFailed] = useState(false);
   const watching = useRef(false);
   const finish = useEffectEvent(() => {
-    if (session.requirement_count > 0) open();
-    else setFailed(true);
+    if (session.extraction_failed || session.requirement_count === 0) setFailed(true);
+    else open();
   });
 
   useEffect(() => {
@@ -72,7 +72,7 @@ function useEarlierExtraction(sessionId: string, ownPending: boolean) {
     }
   }, [ownPending, session.extracting]);
 
-  return { failed, forget: () => setFailed(false) };
+  return { failed: failed || session.extraction_failed, forget: () => setFailed(false) };
 }
 
 export function useExtraction(sessionId: string) {
@@ -82,6 +82,8 @@ export function useExtraction(sessionId: string) {
   const own = useOwnExtraction(sessionId);
   const earlier = useEarlierExtraction(sessionId, own.pending);
   const replaces = session.requirement_count > 0;
+  const running = own.pending || session.extracting;
+  const earlierFailure = earlier.failed && !running ? "The requirements could not be extracted." : null;
 
   /** The same action without a question, for "Try again". */
   const retry = ({ name, text }: VacancyText) => {
@@ -105,8 +107,8 @@ export function useExtraction(sessionId: string) {
   };
 
   return {
-    running: own.pending || session.extracting,
-    failure: own.failure ?? (earlier.failed ? "The requirements could not be extracted." : null),
+    running,
+    failure: own.failure ?? earlierFailure,
     label: replaces ? "Re-extract requirements" : "Extract requirements",
     extract,
     retry,

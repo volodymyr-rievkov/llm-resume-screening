@@ -118,6 +118,19 @@ describe("InfoStrip", () => {
     expect(screen.queryByText("Session extended")).not.toBeInTheDocument();
   });
 
+  it("keeps the time and the warning when the proxy finds no backend", async () => {
+    const { user } = await openSession();
+    await advance(23 * HOUR + MINUTE);
+    server.use(http.get("/api/sessions/session-1", () => new HttpResponse(null, { status: 500 })));
+
+    await user.click(screen.getByRole("button", { name: "Keep it" }));
+    await screen.findByText("The server gave an unexpected answer. Check that the backend is running.");
+    await advance(1_000);
+
+    shows("59 min");
+    expect(screen.getByRole("button", { name: "Keep it" })).toBeInTheDocument();
+  });
+
   it("downloads the results in the last hour", async () => {
     const files = captureDownloads();
     const { user, vacancy } = await openSession({

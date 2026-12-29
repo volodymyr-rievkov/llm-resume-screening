@@ -105,6 +105,8 @@ async def test_failed_extraction_is_no_longer_reported(http, extraction_client, 
 
     assert response.status_code == 502
     assert not await _extracting(http, session)
+    failed = [(await http.get(f"/api/sessions/{one.id}")).json()["extraction_failed"] for one in sessions]
+    assert failed == [True, False]
 
 
 async def test_delete_during_an_extraction_does_not_wait_for_the_llm(  # noqa: PLR0913, PLR0917 - one fixture per part
