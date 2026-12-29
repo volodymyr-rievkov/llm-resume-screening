@@ -1,15 +1,9 @@
-name: Coverage check
+name: Backend coverage check
 on:
   workflow_call:
-    inputs:
-      part:
-        description: backend or frontend; its reports come from the run that calls this workflow
-        required: true
-        type: string
 
 jobs:
   backend:
-    if: ${{ inputs.part == 'backend' }}
     runs-on: ubuntu-latest
     env:
       BACKEND_UNIT_COVERAGE_THRESHOLD: 100
@@ -62,23 +56,3 @@ jobs:
         run: |
           echo "=== Backend Combined Coverage (threshold: ${BACKEND_COMBINED_COVERAGE_THRESHOLD}%) ==="
           coverage report -m --fail-under=${BACKEND_COMBINED_COVERAGE_THRESHOLD}
-
-  frontend:
-    if: ${{ inputs.part == 'frontend' }}
-    runs-on: ubuntu-latest
-    env:
-      FRONTEND_UNIT_COVERAGE_THRESHOLD: 100
-
-    steps:
-      - name: Download unit coverage
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-coverage-unit
-          path: frontend-coverage-unit
-
-      - name: Unit coverage check
-        run: |
-          echo "=== Frontend Unit Tests Coverage (threshold: ${FRONTEND_UNIT_COVERAGE_THRESHOLD}%) ==="
-          jq -e --argjson min "${FRONTEND_UNIT_COVERAGE_THRESHOLD}" \
-            '.total | {statements, branches, functions, lines} | map_values(.pct) | ., all(.[]; type == "number" and . >= $min)' \
-            frontend-coverage-unit/coverage-summary.json

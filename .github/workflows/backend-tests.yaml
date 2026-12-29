@@ -82,6 +82,4 @@ jobs:
 
   backend-coverage:
     needs: [backend-unit-tests, backend-integration-tests]
-    uses: ./.github/workflows/coverage-check.yaml
-    with:
-      part: backend
+    uses: ./.github/workflows/backend-coverage-check.yaml

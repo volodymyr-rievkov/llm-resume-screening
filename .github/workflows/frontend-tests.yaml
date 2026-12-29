@@ -40,6 +40,4 @@ jobs:
 
   frontend-coverage:
     needs: [frontend-unit-tests]
-    uses: ./.github/workflows/coverage-check.yaml
-    with:
-      part: frontend
+    uses: ./.github/workflows/frontend-coverage-check.yaml
