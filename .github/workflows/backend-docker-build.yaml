@@ -1,0 +1,28 @@
+name: Backend Docker build
+on:
+  pull_request:
+    branches: [ "master" ]
+
+permissions:
+  contents: read
+
+jobs:
+  backend-docker-build:
+    if: ${{ !github.event.repository.is_template }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t backend .
+
+      - name: Start the container
+        run: docker run -d --name backend -e EXTRACTION_LLM_API_KEY=unused -e EVALUATION_LLM_API_KEY=unused backend
+
+      - name: Wait until it is healthy
+        run: timeout 60 sh -c 'until [ "$(docker inspect -f "{{.State.Health.Status}}" backend)" = healthy ]; do sleep 1; done'
+
+      - name: Show the logs
+        if: failure()
+        run: docker logs backend

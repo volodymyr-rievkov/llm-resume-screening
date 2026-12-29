@@ -1,0 +1,16 @@
+# See specs/dockerization/SPEC.md section 5.
+name: llm-resume-screening
+
+services:
+  backend:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_PATH: data/app.db
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - backend-data:/app/data
+
+volumes:
+  backend-data:

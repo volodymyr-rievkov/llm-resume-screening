@@ -53,7 +53,7 @@ Session <N>: <title>
   4. Create a session with `POST /api/sessions`, then `docker compose down` and `up` again: `GET /api/sessions/{id}` → 200 (SPEC §9.5).
 - Out of scope: the frontend service, Makefile, README.
 - Commit: `feature(docker): add the backend image and its compose service`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 3: Frontend image

@@ -55,6 +55,7 @@ a workflow and its jobs begins with the part. What concerns the whole repository
 | `frontend-tests.yaml` | `frontend-unit-tests`, `frontend-coverage` | 11.10 |
 | `frontend-lint.yaml` | `frontend-lint`, `frontend-api-types` | 11.10; not a pre-commit hook, so that a backend commit needs no Node |
 | `e2e-playwright.yaml` | `e2e-playwright` | 11.11 |
+| `backend-docker-build.yaml` | `backend-docker-build` | the image builds and becomes healthy; [`dockerization`](../dockerization/SPEC.md) section 8 |
 | `pre-commit-checks.yaml`, `commit-msg-checks.yaml` | the same names | the hooks on all files; the commit messages |
 | `backend-coverage-check.yaml`, `frontend-coverage-check.yaml` | `backend`; `frontend` | only called by the test workflow of the part |
 
