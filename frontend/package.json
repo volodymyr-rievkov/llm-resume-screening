@@ -13,9 +13,11 @@
     "format": "biome check --write .",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run --coverage",
+    "test:unit": "vitest run",
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm run test",
     "e2e": "playwright test",
+    "e2e:install": "playwright install --only-shell chromium",
     "api:types": "uv run ../scripts/export_openapi.py openapi.json && openapi-typescript openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
