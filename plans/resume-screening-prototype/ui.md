@@ -499,18 +499,18 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
 - [x] Done
 - [x] Approved
 
-### Session 15: CI by part, one coverage check
+### Session 15: CI by part, coverage checks
 - Goal: SPEC §13.1, §11.10 (CI). Agreed with the user on 2026-12-29.
-- Files to touch, in `.github/workflows/`: `python-tests.yaml` → `backend-tests.yaml`, `frontend-unit-tests.yaml` → `frontend-tests.yaml`, `tests-coverage-check.yaml` → `coverage-check.yaml` (also CRLF → LF).
+- Files to touch, in `.github/workflows/`: `python-tests.yaml` → `backend-tests.yaml`, `frontend-unit-tests.yaml` → `frontend-tests.yaml`, `tests-coverage-check.yaml` → `backend-coverage-check.yaml` (also CRLF → LF), `frontend-coverage-check.yaml` (new).
 - Steps:
   1. Rename the workflows, jobs, artifacts and thresholds as in SPEC §13.1.
-  2. `coverage-check.yaml`: input `part`; job `backend` with the steps it had; job `frontend` reads `coverage-summary.json` with `jq`, without installing anything. A value that is not a number fails.
+  2. `backend-coverage-check.yaml`: job `backend` with the steps it had. `frontend-coverage-check.yaml`: job `frontend` reads `coverage-summary.json` with `jq`, without installing anything. A value that is not a number fails.
   3. `frontend-unit-tests` runs the tests with the reporters `text`, `html` and `json-summary` and uploads `frontend/coverage/`; the threshold leaves it.
-- Checks (no unit tests: only workflows change): `actionlint` without a finding; the `run` steps of `coverage-check.yaml` run locally on real reports: the backend passes; the frontend passes at
+- Checks (no unit tests: only workflows change): `actionlint` without a finding; the `run` steps of the coverage workflows run locally on real reports: the backend passes; the frontend passes at
   the threshold and fails just below it, with "Unknown" and without the report.
 - **On the pull request:** the reports passed between jobs can only be seen there. `master` still requires the old names `unit-tests`, `integration-tests` and `coverage-check / tests-coverage`, which no longer exist, so nothing can be
   merged until the list is changed. After the first green run, and only with the user's approval, replace them with `backend-unit-tests`, `backend-integration-tests`, `backend-coverage / backend` and add `frontend-unit-tests`,
   `frontend-coverage / frontend`, `frontend-lint`, `frontend-api-types`, `e2e-playwright`.
-- Commit: `ci(workflows): name checks by part and share one coverage check`
+- Commits: `ci(workflows): name checks by part and share one coverage check`; after the review `ci(workflows): give each part its own coverage check`
 - [x] Done
 - [x] Approved

@@ -452,7 +452,7 @@ failed"; else "All resumes evaluated".
   | `frontend-lint.yaml` | `frontend-lint` | `npm run lint`, `npm run typecheck` |
   | | `frontend-api-types` | `npm run api:types`, `git diff --exit-code src/api/schema.d.ts` (needs Python) |
   | `frontend-tests.yaml` | `frontend-unit-tests` | `npm run test`; uploads the coverage report, kept for 1 day |
-  | | `frontend-coverage` | `coverage-check.yaml` with `part: frontend` |
+  | | `frontend-coverage` | `frontend-coverage-check.yaml` |
   | `e2e-playwright.yaml` | `e2e-playwright` | 11.11; it also builds the frontend, so there is no separate build |
 
   All workflows of the project and the coverage thresholds: 13.1.

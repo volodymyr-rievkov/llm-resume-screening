@@ -56,10 +56,11 @@ a workflow and its jobs begins with the part. What concerns the whole repository
 | `frontend-lint.yaml` | `frontend-lint`, `frontend-api-types` | 11.10; not a pre-commit hook, so that a backend commit needs no Node |
 | `e2e-playwright.yaml` | `e2e-playwright` | 11.11 |
 | `pre-commit-checks.yaml`, `commit-msg-checks.yaml` | the same names | the hooks on all files; the commit messages |
-| `coverage-check.yaml` | `backend`, `frontend` | only called by the two test workflows |
+| `backend-coverage-check.yaml`, `frontend-coverage-check.yaml` | `backend`; `frontend` | only called by the test workflow of the part |
 
-**Coverage:** `coverage-check.yaml` is the only place with thresholds; their values are read there and not repeated in the documents. It is a reusable workflow with the input `part` (`backend` or `frontend`); each
-test workflow calls it for its own part, because reports are shared only within one run. The job of the other part is skipped.
+**Coverage:** the thresholds are only in the two coverage workflows; their values are read there and not repeated in the documents. Each is a reusable workflow
+called by the tests of its part, because reports are shared only within one run. They are two files, not one with a job for each part: a call would show the job
+of the other part as skipped.
 
 | Threshold | Report (artifact, kept for 1 day) |
 |---|---|
