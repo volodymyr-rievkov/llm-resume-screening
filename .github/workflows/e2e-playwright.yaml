@@ -39,7 +39,7 @@ jobs:
         run: npm ci
 
       - name: Install the browser
-        run: npx playwright install --with-deps --only-shell chromium
+        run: npm run e2e:install
 
       - name: Test
         run: npm run e2e

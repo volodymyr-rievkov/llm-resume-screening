@@ -473,7 +473,7 @@ Before session 4 (user): Node 24 installed; the Playwright MCP server enabled fo
      "“Git” is over Nice to have."): dnd-kit ignores a key that comes before it has measured. Reload; check the cards of all three columns.
   6. **`reload.spec.ts`:** `goto("/")`, wait for the step, fill "Vacancy text" with the vacancy and `[slow]`, `reload()` with nothing in between, the text is there. "Extract requirements", wait for "Extracting requirements", `reload()`,
      expect the URL `…/requirements` and the Python card in Critical.
-  7. **Workflow:** job `e2e-playwright`, `timeout-minutes: 5` (and `globalTimeout` of 2 minutes in CI), the same guard, Node, uv and install steps as `frontend-api-types`, then `npx playwright install --with-deps --only-shell chromium` and `npm run e2e`; on `failure()` upload
+  7. **Workflow:** job `e2e-playwright`, `timeout-minutes: 5` (and `globalTimeout` of 2 minutes in CI), the same guard, Node, uv and install steps as `frontend-api-types`, then `npm run e2e:install` (without `--with-deps`: the runner has the libraries, and the download of fonts from the Ubuntu mirror can hang) and `npm run e2e`; on `failure()` upload
      `frontend/playwright-report/` for 3 days. Browsers are not cached: Playwright's documentation advises against it.
 - **Red:** the screens exist, so the tests may pass at once. For each one break the behaviour in a temporary build (a Vite plugin that changes the
   module; the files in `src` stay as they are), see the test fail for that reason and quote the failure in the report:
