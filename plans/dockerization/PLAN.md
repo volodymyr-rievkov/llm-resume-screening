@@ -88,7 +88,7 @@ Session <N>: <title>
   3. With the containers stopped, `make dev-backend` and `make dev-frontend` start, answer and leave no process after Ctrl+C.
   4. `tests/unit/scripts/export_openapi_test.py` and `tests/integration/settings_env_example_test.py` pass.
 - Commit: `refactor(tooling): replace the service script with docker compose`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ## Pull request

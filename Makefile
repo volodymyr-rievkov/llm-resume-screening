@@ -1,18 +1,21 @@
 # Each line is one command that works in cmd and in sh. Plain commands are in README.md.
-SERVICES = uv run python scripts/services.py
 
 .DEFAULT_GOAL := help
-.PHONY: help install start stop status start-backend stop-backend start-frontend stop-frontend \
+.PHONY: help install build-backend build-frontend start-backend stop-backend start-frontend stop-frontend \
+	dev-backend dev-frontend \
 	test-unit test-unit-cov test-integration test-integration-cov test-ui test-ui-cov test-ui-e2e \
 	pre-commit lint-ui api-types
 
 help:
 	$(info install                 install dependencies, git hooks and the test browser)
-	$(info start, stop, status     both services in the background)
-	$(info start-backend           start only the backend)
-	$(info stop-backend            stop only the backend)
-	$(info start-frontend          start only the frontend)
-	$(info stop-frontend           stop only the frontend)
+	$(info build-backend           build the backend image)
+	$(info build-frontend          build the frontend image)
+	$(info start-backend           build and start the backend container)
+	$(info stop-backend            stop the backend container)
+	$(info start-frontend          build and start the frontend container)
+	$(info stop-frontend           stop the frontend container)
+	$(info dev-backend             run the backend locally with reload)
+	$(info dev-frontend            run the frontend locally with reload)
 	$(info test-unit               backend unit tests)
 	$(info test-unit-cov           backend unit tests with coverage)
 	$(info test-integration        backend integration tests)
@@ -31,20 +34,29 @@ install:
 	npm --prefix frontend ci
 	npm --prefix frontend run e2e:install
 
-start stop status:
-	$(SERVICES) $@
+build-backend:
+	docker compose build backend
+
+build-frontend:
+	docker compose build frontend
 
 start-backend:
-	$(SERVICES) start backend
+	docker compose up -d --build --wait backend
 
 stop-backend:
-	$(SERVICES) stop backend
+	docker compose stop backend
 
 start-frontend:
-	$(SERVICES) start frontend
+	docker compose up -d --build --wait --no-deps frontend
 
 stop-frontend:
-	$(SERVICES) stop frontend
+	docker compose stop frontend
+
+dev-backend:
+	uv run uvicorn llm_resume_screening.api.app:create_app --factory --reload --reload-dir src --port 8000
+
+dev-frontend:
+	npm --prefix frontend run dev
 
 test-unit:
 	uv run pytest -m unit

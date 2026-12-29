@@ -494,20 +494,7 @@ project, a preview it does not). The ports are constants of `playwright.config.t
 
 ## 12. Running the services
 
-`scripts/services.py` (standard library, `psutil`, `python-dotenv`, which `pydantic-settings` already brings):
-`uv run python scripts/services.py {start|stop|status} [backend|frontend]`, without a name both.
-
-- Addresses: from `BACKEND_URL` and `FRONTEND_PORT` with the defaults of 3.2, the shell before `.env`. The backend is started on the host and port of `BACKEND_URL`.
-- Commands: backend `{python of the environment} -m uvicorn llm_resume_screening.api.app:create_app --factory --host {host} --port {port}` in the
-  repository root; frontend `npm run dev` in `frontend/` (`npm` found with `shutil.which`, on Windows it is `npm.cmd`).
-- `start`: runs the service in the background, detached from the terminal, with its output in `data/run/{name}.log`, and writes
-  `data/run/{name}.json` `{pid, create_time}`. It then polls the service (`/api/config`; `/`) for up to 30 s: ready → prints the
-  address, exit 0; the process ended or no answer → stops it, prints the last 20 log lines, exit 1. Already running → says so, exit 0. The port is taken by
-  another program → says so, exit 1, and starts nothing: that program would otherwise answer the poll.
-- `stop`: stops the recorded process and its children (`psutil`: terminate, 5 s, kill), removes the file. It acts only when a process
-  with this pid **and** `create_time` exists: a reused pid or another program on the port is never touched. Nothing recorded → "not
-  running", exit 0.
-- `status`: "running" with the address, or "stopped", per service.
+The containers, the local commands and the health endpoint: [`dockerization`](../dockerization/SPEC.md), sections 2 to 6.
 
 `Makefile` (every line is one command that works in `cmd` and in `sh`):
 
@@ -515,8 +502,7 @@ project, a preview it does not). The ports are constants of `playwright.config.t
 |---|---|
 | `help` (also without a target) | the list of targets |
 | `install` | `uv sync`; `uv run pre-commit install` for the two hook types; `npm --prefix frontend ci`; `npm --prefix frontend run e2e:install` |
-| `start`, `stop`, `status` | `services.py` for both |
-| `start-backend`, `stop-backend`, `start-frontend`, `stop-frontend` | `services.py` for one |
+| `build-*`, `start-*`, `stop-*`, `dev-*` for one service | `dockerization` 6.1 |
 | `test-unit`, `test-integration` | `uv run pytest -m unit`, `-m integration` |
 | `test-unit-cov`, `test-integration-cov` | the same with `--cov` |
 | `test-ui`, `test-ui-cov` | `npm --prefix frontend run test:unit`; `npm --prefix frontend run test` |
@@ -525,5 +511,5 @@ project, a preview it does not). The ports are constants of `playwright.config.t
 | `lint-ui` | `npm --prefix frontend run lint`; `npm --prefix frontend run typecheck` |
 | `api-types` | `npm --prefix frontend run api:types` |
 
-`README.md`: what the application does, requirements, installation, `.env` with the two keys, start and stop, the addresses and logs, tests and checks, the
-test-data-only warning. Every action is given with `make` **and** as a plain command; without `make` the services run in the foreground, each in its own terminal.
+`README.md`: what the application does, requirements, `.env` with the two keys, run with Docker, local development, tests and checks, the
+test-data-only warning. Every `make` target is also given as a plain command.
