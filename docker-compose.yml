@@ -12,5 +12,13 @@ services:
     volumes:
       - backend-data:/app/data
 
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:80"
+
 volumes:
   backend-data:

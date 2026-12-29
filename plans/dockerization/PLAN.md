@@ -70,7 +70,7 @@ Session <N>: <title>
   5. The page opens in a browser without console errors.
 - Out of scope: Makefile, README.
 - Commit: `feature(docker): serve the frontend build with nginx`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 4: Commands, README, removal of the service script
