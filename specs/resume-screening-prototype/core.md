@@ -60,7 +60,7 @@ src/llm_resume_screening/
   api/errors.py                HTTP status per error code, exception handlers
   api/dependencies.py          request-scoped accessors
   api/schemas.py               request/response models
-  api/routes/sessions.py | vacancy.py | requirements.py | resumes.py | evaluation.py | results.py | files.py | config.py
+  api/routes/sessions.py | vacancy.py | requirements.py | resumes.py | evaluation.py | results.py | files.py | config.py | health.py
 scripts/export_openapi.py      writes the OpenAPI schema for the frontend types (11.2)
 scripts/services.py            starts and stops the two services (section 12)
 frontend/                      React app, layout in 11.1

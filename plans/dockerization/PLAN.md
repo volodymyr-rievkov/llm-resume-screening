@@ -38,7 +38,7 @@ Session <N>: <title>
 - Acceptance: SPEC §9.1; `npm run e2e` passes with the new address; a second `npm run api:types` changes nothing.
 - Out of scope: Docker files.
 - Commit: `feature(api): add a health endpoint for service startup`
-- [ ] Done
+- [x] Done
 - [ ] Approved
 
 ### Session 2: Backend image

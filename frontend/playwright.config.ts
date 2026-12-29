@@ -23,7 +23,7 @@ export default defineConfig({
     {
       command: `uv run python frontend/e2e/fake_backend.py ${BACKEND_PORT}`,
       cwd: "..",
-      url: `${BACKEND_URL}/api/config`,
+      url: `${BACKEND_URL}/api/health`,
       reuseExistingServer: false,
     },
     {
