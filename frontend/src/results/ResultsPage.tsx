@@ -23,7 +23,7 @@ interface ContentProps {
   status: EvaluationStatus;
 }
 
-function Heading({ sessionId, idle }: { sessionId: string; idle: boolean }) {
+function Heading({ sessionId, canRestart }: { sessionId: string; canRestart: boolean }) {
   const { session } = useLoaded();
   const vacancy = useVacancy(sessionId, session.has_vacancy);
   const { restart } = useEvaluation(sessionId);
@@ -35,7 +35,7 @@ function Heading({ sessionId, idle }: { sessionId: string; idle: boolean }) {
         </h1>
         <p className="mt-1.5 text-muted">Scores help you compare candidates. The decision is yours.</p>
       </div>
-      {idle && (
+      {canRestart && (
         <Button variant="outline" className={NEUTRAL_BUTTON} onClick={restart}>
           Re-evaluate all
         </Button>
@@ -108,7 +108,7 @@ function Content({ sessionId, results, requirements, status }: ContentProps) {
   });
   return (
     <>
-      <Heading sessionId={sessionId} idle={!status.running && waiting.length === 0} />
+      <Heading sessionId={sessionId} canRestart={!status.running && results.evaluated.length > 0} />
       {status.running && <ProgressBox status={status} />}
       {!status.running && waiting.length > 0 && <WaitingBox resumes={waiting} onEvaluate={start} />}
       <Candidates

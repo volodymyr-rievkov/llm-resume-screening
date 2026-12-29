@@ -16,6 +16,7 @@ from llm_resume_screening.domain.rules import (
 )
 from llm_resume_screening.text.cleaning import replace_lone_surrogates
 from llm_resume_screening.text.extraction import SUPPORTED_EXTENSIONS
+from llm_resume_screening.text.quotes import find_quote
 
 SafeText = Annotated[str, AfterValidator(replace_lone_surrogates)]
 VacancyName = Annotated[SafeText, StringConstraints(strip_whitespace=True, max_length=MAX_VACANCY_NAME_CHARS)]
@@ -97,6 +98,20 @@ class VacancyTextOut(BaseModel):
     text: str
 
 
+class QuotePlaceOut(BaseModel):
+    """Where a quote is in its source text, in code points; `end` is exclusive."""
+
+    start: int
+    end: int
+
+
+def _quote_place(requirement: Requirement, vacancy_text: str) -> QuotePlaceOut | None:
+    if not (requirement.quote and requirement.quote_confirmed):
+        return None
+    place = find_quote(requirement.quote, vacancy_text)
+    return QuotePlaceOut(start=place[0], end=place[1]) if place else None
+
+
 class RequirementOut(BaseModel):
     id: int
     position: int
@@ -108,14 +123,16 @@ class RequirementOut(BaseModel):
     included: bool
     text_too_long: bool
     rated: bool  # every DONE resume has a rating for it
+    quote_place: QuotePlaceOut | None
 
     @classmethod
-    def from_domain(cls, requirement: Requirement, settings: Settings, *, rated: bool) -> Self:
+    def from_domain(cls, requirement: Requirement, settings: Settings, vacancy_text: str, *, rated: bool) -> Self:
         limit = allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
         return cls(
             **requirement.model_dump(exclude={"session_id"}),
             text_too_long=len(requirement.text) > limit,
             rated=rated,
+            quote_place=_quote_place(requirement, vacancy_text),
         )
 
 
@@ -124,9 +141,14 @@ class RequirementsOut(BaseModel):
 
     @classmethod
     def from_domain(
-        cls, requirements: Sequence[Requirement], unrated_ids: AbstractSet[int], settings: Settings
+        cls, requirements: Sequence[Requirement], unrated_ids: AbstractSet[int], settings: Settings, vacancy_text: str
     ) -> Self:
-        return cls(items=[RequirementOut.from_domain(r, settings, rated=r.id not in unrated_ids) for r in requirements])
+        return cls(
+            items=[
+                RequirementOut.from_domain(r, settings, vacancy_text, rated=r.id not in unrated_ids)
+                for r in requirements
+            ]
+        )
 
 
 class ExtractRequest(BaseModel):
@@ -177,10 +199,8 @@ class ResumeTextOut(BaseModel):
     text: str
 
 
-class QuoteLocationOut(BaseModel):
+class QuoteLocationOut(QuotePlaceOut):
     requirement_id: int
-    start: int
-    end: int
 
 
 class EvaluationStart(BaseModel):

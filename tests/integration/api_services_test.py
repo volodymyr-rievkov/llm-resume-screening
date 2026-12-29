@@ -233,6 +233,20 @@ async def test_over_long_extracted_requirement_accepts_its_unchanged_text(api_se
     assert (kept["text"], kept["source"], kept["text_too_long"]) == (long_text, "llm", True)
 
 
+async def test_requirement_says_where_its_quote_is_in_the_vacancy_also_after_an_edit(api_settings: Settings) -> None:
+    extraction_client = FakeLlmClient([extraction_json((Category.CRITICAL.value, "Django", DJANGO_QUOTE))])
+
+    async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http)
+        (item,) = (await http.post(f"{base}/requirements/extract")).json()["items"]
+        text = (await http.get(f"{base}/vacancy")).json()["text"]
+        (edited,) = (await http.patch(f"{base}/requirements/{item['id']}", json={"text": "Edited"})).json()["items"]
+
+    place = item["quote_place"]
+    assert text[place["start"] : place["end"]] == DJANGO_QUOTE
+    assert (edited["source"], edited["quote_place"]) == ("manual", place)
+
+
 async def test_results_and_csv_show_the_model_each_candidate_was_rated_with(api_settings: Settings) -> None:
     evaluation_client = FakeLlmClient([RATINGS_A, RATINGS_B])
 

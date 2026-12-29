@@ -18,11 +18,6 @@ from llm_resume_screening.text.quotes import quote_exists
 
 RATINGS_SCHEMA_NAME = "ratings"
 FAILED_MESSAGE = "The model did not return a valid rating and explanation for every requirement after retries."
-QUOTE_PROBLEMS = {
-    EvaluationProblem.QUOTE_MISSING,
-    EvaluationProblem.QUOTE_TOO_LONG,
-    EvaluationProblem.QUOTE_NOT_FOUND,
-}
 
 type Problems = tuple[EvaluationProblem, ...]
 
@@ -152,8 +147,7 @@ def _final_draft(llm_id: str, requirement: Requirement, progress: _Progress, ctx
         return _draft(requirement, progress.accepted[llm_id], confirmed=True)
     if (item := progress.last_item.get(llm_id)) is None:
         return None
-    problems = _classify(item, ctx.resume_text, ctx.settings)
-    return _draft(requirement, item, confirmed=not QUOTE_PROBLEMS & set(problems))
+    return _draft(requirement, item, confirmed=quote_exists(item.quote or "", ctx.resume_text))
 
 
 def _error_message(failure: LlmError | None) -> str:

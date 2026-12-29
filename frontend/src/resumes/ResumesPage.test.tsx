@@ -17,6 +17,11 @@ const failed = buildResume({ id: 4, filename: "failed.pdf", status: "failed", er
 const dropZone = () => screen.getByRole("button", { name: /^Drop files here/ });
 const picker = () => screen.getByLabelText<HTMLInputElement>("Resume files");
 const button = (name: string) => screen.getByRole("button", { name });
+/** The evaluation buttons, in their order. */
+const offered = () =>
+  screen
+    .getAllByRole("button", { name: /^(To results|Re-evaluate all|Evaluate|See progress)/ })
+    .map((b) => b.textContent);
 const noButton = (name: string | RegExp) => expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
 
 describe("ResumesPage", () => {
@@ -150,12 +155,12 @@ describe("removing a resume", () => {
 
 describe("the evaluation buttons", () => {
   it.each([
-    ["one resume waits", [pending, done], "Evaluate 1 resume"],
-    ["a resume failed", [failed, done, pending], "Evaluate 2 resumes"],
-  ])("starts the evaluation when %s", async (_case, resumes, name) => {
+    ["one resume waits", [pending, done], "Evaluate 1 resume", ["To results", "Re-evaluate all"]],
+    ["a resume failed", [failed, done, pending], "Evaluate 2 resumes", ["To results", "Re-evaluate all"]],
+    ["nobody is evaluated yet", [pending, failed], "Evaluate 2 resumes", []],
+  ])("starts the evaluation when %s", async (_case, resumes, name, others) => {
     const { user, calls, state, currentPath } = await openResumes({ resumes });
-    noButton("Re-evaluate all");
-    noButton("To results");
+    expect(offered()).toEqual([...others, name]);
     const before = state.reads.evaluation;
 
     await user.click(button(name));
@@ -185,6 +190,26 @@ describe("the evaluation buttons", () => {
 
     expect(currentPath()).toBe("/s/session-1/results");
     expect(calls).toEqual([]);
+  });
+
+  it("leads to the results next to a new resume", async () => {
+    const { user, calls, currentPath } = await openResumes({ resumes: [done, pending] });
+
+    await user.click(button("To results"));
+
+    expect(currentPath()).toBe("/s/session-1/results");
+    expect(calls).toEqual([]);
+  });
+
+  it("evaluates everyone again next to a new resume, after a question", async () => {
+    const { user, calls } = await openResumes({ resumes: [done, pending] });
+
+    await user.click(button("Re-evaluate all"));
+    const dialog = await screen.findByRole("alertdialog", { name: "Evaluate everyone again?" });
+    expect(calls).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Re-evaluate all" }));
+
+    await waitFor(() => expect(calls).toEqual([["POST evaluation", { restart: true }]]));
   });
 
   it("asks before it evaluates everyone again, with Enter on Cancel", async () => {

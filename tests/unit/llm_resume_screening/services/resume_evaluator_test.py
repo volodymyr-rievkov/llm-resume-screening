@@ -174,6 +174,15 @@ async def test_quote_problem_never_fixed_is_accepted_unconfirmed(sleep, bad, quo
     assert result == [_draft(11, 2, "Uses Python", "Python developer"), _draft(12, 2, "ok", quote, confirmed=False)]
 
 
+async def test_quote_too_long_never_fixed_is_confirmed_when_it_is_in_the_resume(sleep):
+    long_quote = QUOTE_LONG[3]
+
+    result, client = await _run([_response(GOOD_1, QUOTE_LONG)] * 3, sleep, resume=f"{RESUME} {long_quote}")
+
+    assert len(client.requests) == 3
+    assert result[1] == _draft(12, 2, "ok", long_quote, confirmed=True)
+
+
 async def test_no_retries_means_single_call_and_unconfirmed(sleep):
     result, client = await _run([_response(GOOD_1, QUOTE_ABSENT)], sleep, evaluation_llm_validation_retries=0)
 

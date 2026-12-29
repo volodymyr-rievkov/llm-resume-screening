@@ -157,6 +157,17 @@ async def test_each_problem_kind_is_retried_with_its_reason(
     assert f"R2: {reason}" in second.user
 
 
+async def test_long_quote_from_the_resume_is_accepted_confirmed(settings: Settings, sleep: Sleep) -> None:
+    quote = "ж" * 158
+    client = FakeLlmClient([ratings_json(("R1", 2, "ok", quote))] * (1 + settings.evaluation_llm_validation_retries))
+    requirements = _requirements((11, Category.CRITICAL, 1))
+
+    (draft,) = (await evaluate_resume(client, requirements, f"Початок {quote} кінець", settings, sleep)).ratings
+
+    assert QUOTE_LONG_REASON in client.requests[1].user
+    assert (draft.quote, draft.evidence_confirmed) == (quote, True)
+
+
 async def test_quote_never_found_is_accepted_unconfirmed(settings: Settings, sleep: Sleep) -> None:
     wrong = ("R2", 2, "Claims a team", "вигадана цитата")
     client = FakeLlmClient([ratings_json(GOOD_1, wrong), ratings_json(wrong), ratings_json(wrong)])

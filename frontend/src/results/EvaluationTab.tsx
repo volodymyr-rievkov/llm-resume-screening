@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { Candidate, QuoteLocation, RatingView } from "@/api/types";
+import { QuoteText } from "@/components/QuoteText";
 import { RatingBars, ratingOf } from "@/components/RatingBars";
 import { Tag } from "@/components/Tag";
 import { CATEGORIES } from "@/requirements/board";
@@ -12,27 +13,6 @@ interface RatingItemProps {
   /** Where the quote is in the resume, when that is known. */
   place?: QuoteLocation;
   onShow: (place: QuoteLocation) => void;
-}
-
-function Quote({ text, place, onShow }: Pick<RatingItemProps, "place" | "onShow"> & { text: string }) {
-  const quoted = `"${text}"`;
-  const look = "block w-full rounded-md bg-bg px-3 py-2 wrap-anywhere";
-  return (
-    <blockquote className="mt-2">
-      {place ? (
-        <button
-          type="button"
-          className={`${look} cursor-pointer text-left hover:bg-accent-soft`}
-          title="Show in the resume"
-          onClick={() => onShow(place)}
-        >
-          {quoted}
-        </button>
-      ) : (
-        <span className={look}>{quoted}</span>
-      )}
-    </blockquote>
-  );
 }
 
 function RatingItem({ id, rating, highlighted, place, onShow }: RatingItemProps) {
@@ -53,7 +33,11 @@ function RatingItem({ id, rating, highlighted, place, onShow }: RatingItemProps)
         </span>
       </div>
       <p className="text-muted wrap-anywhere">{rating.explanation}</p>
-      {rating.quote && <Quote text={rating.quote} place={place} onShow={onShow} />}
+      {rating.quote && (
+        <blockquote className="mt-2">
+          <QuoteText text={rating.quote} title="Show in the resume" place={place} className="bg-bg" onShow={onShow} />
+        </blockquote>
+      )}
       {!rating.evidence_confirmed && (
         <p className="mt-2">
           <Tag tone="warn">This quote was not found in the resume</Tag>

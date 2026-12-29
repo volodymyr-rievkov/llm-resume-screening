@@ -1,31 +1,17 @@
 import type { Ref } from "react";
 import { useResumeText } from "@/api/queries";
-import type { QuoteLocation } from "@/api/types";
+import type { QuotePlace } from "@/api/types";
 import { RetryNotice } from "@/components/LoadError";
+import { MarkedText } from "@/components/MarkedText";
 import { Spinner } from "@/components/Spinner";
 import { formatNumber } from "@/lib/format";
 import { useLoaded } from "@/session/useLoaded";
 import type { PanelResume } from "./usePanel";
 
-/** The text with one place marked. The offsets count code points, not string indexes. */
-function Marked({ text, place, markRef }: { text: string; place: QuoteLocation; markRef: Ref<HTMLElement> }) {
-  const points = Array.from(text);
-  const part = (start: number, end?: number) => points.slice(start, end).join("");
-  return (
-    <>
-      {part(0, place.start)}
-      <mark ref={markRef} tabIndex={-1} className="rounded-[2px] bg-accent-soft text-inherit">
-        {part(place.start, place.end)}
-      </mark>
-      {part(place.end)}
-    </>
-  );
-}
-
 interface ResumeTextTabProps {
   sessionId: string;
   resume: PanelResume;
-  mark?: QuoteLocation;
+  mark?: QuotePlace;
   markRef: Ref<HTMLElement>;
 }
 
@@ -38,7 +24,7 @@ export function ResumeTextTab({ sessionId, resume, mark, markRef }: ResumeTextTa
     if (data) {
       return (
         <div data-testid="resume-text" className="text-sm whitespace-pre-wrap wrap-anywhere">
-          {mark ? <Marked text={data.text} place={mark} markRef={markRef} /> : data.text}
+          <MarkedText text={data.text} mark={mark} markRef={markRef} />
         </div>
       );
     }

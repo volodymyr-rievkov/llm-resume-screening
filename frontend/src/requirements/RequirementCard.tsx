@@ -2,7 +2,8 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { InfoIcon, PencilIcon, XIcon } from "lucide-react";
 import { type ComponentProps, useId } from "react";
-import type { Requirement } from "@/api/types";
+import type { QuotePlace, Requirement } from "@/api/types";
+import { QuoteText } from "@/components/QuoteText";
 import { Tag } from "@/components/Tag";
 import { Button } from "@/components/ui/button";
 
@@ -15,6 +16,7 @@ export interface CardActions {
   onToggle: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onShowQuote: (place: QuotePlace) => void;
 }
 
 /** A tag only for the model's quote that is not in the vacancy; a manual text has no quote to check. */
@@ -54,7 +56,12 @@ function DeleteButton({ only, onDelete }: Pick<CardActions, "only" | "onDelete">
   );
 }
 
-function CardDetails({ id, card }: { id: string; card: Requirement }) {
+interface CardDetailsProps extends Pick<CardActions, "onShowQuote"> {
+  id: string;
+  card: Requirement;
+}
+
+function CardDetails({ id, card, onShowQuote }: CardDetailsProps) {
   return (
     <dl id={id} className="mt-2 mr-1.5 mb-1.5 border-t border-line pt-2.5 text-[13px] [&_dd]:mb-2 [&_dt]:text-muted">
       <dt>Source</dt>
@@ -62,7 +69,15 @@ function CardDetails({ id, card }: { id: string; card: Requirement }) {
       {card.quote && (
         <>
           <dt>Quote from the vacancy</dt>
-          <dd>"{card.quote}"</dd>
+          <dd>
+            <QuoteText
+              text={card.quote}
+              title="Show in the vacancy"
+              place={card.quote_place}
+              className="mt-1 bg-surface"
+              onShow={onShowQuote}
+            />
+          </dd>
         </>
       )}
       {quoteNotFound(card) && <dd>This quote is not in the vacancy text. Check the requirement.</dd>}
@@ -119,7 +134,7 @@ export function RequirementCard({ card, actions, root, handle }: RequirementCard
         </IconButton>
         <DeleteButton only={actions.only} onDelete={actions.onDelete} />
       </div>
-      {actions.open && <CardDetails id={detailsId} card={card} />}
+      {actions.open && <CardDetails id={detailsId} card={card} onShowQuote={actions.onShowQuote} />}
     </article>
   );
 }

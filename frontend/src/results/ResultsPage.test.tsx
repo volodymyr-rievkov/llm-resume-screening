@@ -188,12 +188,29 @@ describe("results step", () => {
     const { user, state, calls } = await openResults({ results: buildResults({ not_evaluated }) });
 
     expect(screen.getByText(title)).toBeInTheDocument();
-    noButton("Re-evaluate all");
+    expect(button("Re-evaluate all")).toBeInTheDocument();
     expect(screen.queryByText("waiting-0.pdf")).not.toBeInTheDocument();
     await user.click(button(label));
 
     await waitFor(() => expect(calls).toEqual([["POST evaluation", { restart: false }]]));
     expect(state.evaluation.running).toBe(true);
+  });
+
+  it("evaluates everyone again while some resumes wait, after a question", async () => {
+    const { user, calls } = await openResults({ results: buildResults({ not_evaluated: [buildPendingCandidate()] }) });
+
+    await user.click(button("Re-evaluate all"));
+    const dialog = await screen.findByRole("alertdialog", { name: "Evaluate everyone again?" });
+    await user.click(within(dialog).getByRole("button", { name: "Re-evaluate all" }));
+
+    await waitFor(() => expect(calls).toEqual([["POST evaluation", { restart: true }]]));
+  });
+
+  it("does not offer to evaluate again when nobody is evaluated", async () => {
+    await openResults({ results: buildResults({ evaluated: [], not_evaluated: [buildPendingCandidate()] }) });
+
+    expect(button("Evaluate 1 resume")).toBeInTheDocument();
+    noButton("Re-evaluate all");
   });
 
   it("lists the failed resumes with their errors among the waiting ones", async () => {

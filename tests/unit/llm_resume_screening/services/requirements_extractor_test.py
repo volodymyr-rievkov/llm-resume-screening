@@ -212,6 +212,19 @@ async def test_quote_too_long_reported_without_not_found(sleep):
     assert result[0].quote_confirmed is True
 
 
+@pytest.mark.parametrize("in_vacancy", [True, False])
+async def test_quote_too_long_never_fixed_is_confirmed_only_when_it_is_in_the_vacancy(sleep, in_vacancy):
+    long_quote = "q" * 200
+    vacancy = f"Need {long_quote} here" if in_vacancy else VACANCY
+
+    result, client = await _run(
+        [extraction_json((CRITICAL, "Python", long_quote)), "bad", "bad"], sleep, vacancy=vacancy
+    )
+
+    assert len(client.requests) == 3
+    assert (result[0].quote, result[0].quote_confirmed) == (long_quote, in_vacancy)
+
+
 async def test_text_too_long_never_fixed_is_kept_uncut(sleep):
     long_text = "t" * 300
     result, _ = await _run([extraction_json((CRITICAL, long_text, "Python")), "bad", "bad"], sleep)

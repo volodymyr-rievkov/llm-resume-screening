@@ -421,8 +421,18 @@ export interface components {
         };
         /** QuoteLocationOut */
         QuoteLocationOut: {
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
             /** Requirement Id */
             requirement_id: number;
+        };
+        /**
+         * QuotePlaceOut
+         * @description Where a quote is in its source text, in code points; `end` is exclusive.
+         */
+        QuotePlaceOut: {
             /** Start */
             start: number;
             /** End */
@@ -470,6 +480,7 @@ export interface components {
             text_too_long: boolean;
             /** Rated */
             rated: boolean;
+            quote_place: components["schemas"]["QuotePlaceOut"] | null;
         };
         /** RequirementPatch */
         RequirementPatch: {

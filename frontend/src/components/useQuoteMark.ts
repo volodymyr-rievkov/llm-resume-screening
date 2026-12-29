@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from "react";
-import type { QuoteLocation } from "@/api/types";
+import type { QuotePlace } from "@/api/types";
 
-/** The marked quote of the resume text. `reveal` moves to it once after each `show`, when it is on the page. */
+/** The marked quote of a text. `reveal` moves to it once after each `show`, when it is on the page. */
 export function useQuoteMark() {
-  const [mark, setMark] = useState<QuoteLocation>();
+  const [mark, setMark] = useState<QuotePlace>();
   const due = useRef(false);
   const reveal = useCallback((element: HTMLElement | null) => {
     if (!element || !due.current) return;
@@ -15,8 +15,9 @@ export function useQuoteMark() {
   return {
     mark,
     reveal,
-    show: (place: QuoteLocation) => {
-      due.current = true;
+    /** Without a place, the text has no mark. */
+    show: (place?: QuotePlace) => {
+      due.current = !!place;
       setMark(place);
     },
     /** For when the reader goes elsewhere before the text has come. */

@@ -26,7 +26,7 @@ def _requirement(session, **kwargs) -> Requirement:
 
 def _out(requirement: Requirement, *, text_too_long: bool = False, rated: bool = True) -> dict[str, Any]:
     dumped = requirement.model_dump(mode="json", exclude={"session_id"})
-    return {**dumped, "text_too_long": text_too_long, "rated": rated}
+    return {**dumped, "text_too_long": text_too_long, "rated": rated, "quote_place": None}
 
 
 def _store(repo, session, *unrated: int, count: int = 2) -> list[Requirement]:
@@ -50,6 +50,19 @@ async def test_get_lists_items_with_rated_false_for_the_unrated(http, repo, use_
     assert response.json() == {"items": [_out(first), _out(second, rated=False)]}
     repo.list_requirements.assert_awaited_once_with(session.id)
     repo.list_unrated_requirement_ids.assert_awaited_once_with(session.id)
+
+
+@pytest.mark.parametrize(
+    ("vacancy_text", "place"), [("We need Python", {"start": 8, "end": 14}), ("Other", None), (None, None)]
+)
+async def test_get_says_where_a_quote_is_in_the_vacancy(http, repo, use_session, vacancy_text, place):
+    session = use_session(vacancy_text=vacancy_text)
+    repo.list_requirements.return_value = [_requirement(session, quote="Python", quote_confirmed=True)]
+    repo.list_unrated_requirement_ids.return_value = set()
+
+    (item,) = (await http.get(_url(session))).json()["items"]
+
+    assert item["quote_place"] == place
 
 
 async def test_text_too_long_flag_flips_one_char_over_the_allowed_length(http, repo, settings, use_session):

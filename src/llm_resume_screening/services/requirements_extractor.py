@@ -129,13 +129,13 @@ async def _repair_once(
     return fixed
 
 
-def _finalize(candidates: list[_Candidate]) -> list[ExtractedRequirement]:
+def _finalize(candidates: list[_Candidate], vacancy_text: str) -> list[ExtractedRequirement]:
     return [
         ExtractedRequirement(
             category=c.category,
             text=c.text,
             quote=c.quote or None,
-            quote_confirmed=not any(p != ExtractionProblem.TEXT_INVALID for p in c.problems),
+            quote_confirmed=quote_exists(c.quote, vacancy_text),
         )
         for c in candidates
         if c.text
@@ -157,7 +157,7 @@ async def extract_requirements(
         except LlmError:  # the valid extraction is not lost to a failed follow-up
             break
         candidates = [fixed.get(c.llm_id, c) for c in candidates]
-    requirements = _finalize(candidates)
+    requirements = _finalize(candidates, vacancy_text)
     if not requirements:
         raise ExtractionFailedError(EXTRACTION_FAILED_MESSAGE)
     return requirements

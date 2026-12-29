@@ -23,18 +23,32 @@ export function EvaluationButtons({ sessionId, resumes }: { sessionId: string; r
       </Button>
     );
   }
-  if (resumes.length === 0 || waiting > 0) {
+  const evaluate = (
+    <Button className={BIG} disabled={resumes.length === 0} onClick={evaluation.start}>
+      {resumes.length === 0 ? "Evaluate resumes" : `Evaluate ${plural(waiting, "resume")}`}
+    </Button>
+  );
+  if (waiting === resumes.length) return evaluate;
+
+  const again = (
+    <Button variant="outline" className={`${BIG} ${NEUTRAL_BUTTON}`} onClick={evaluation.restart}>
+      Re-evaluate all
+    </Button>
+  );
+  if (waiting > 0) {
     return (
-      <Button className={BIG} disabled={resumes.length === 0} onClick={evaluation.start}>
-        {resumes.length === 0 ? "Evaluate resumes" : `Evaluate ${plural(waiting, "resume")}`}
-      </Button>
+      <>
+        <Button variant="outline" className={`${BIG} ${NEUTRAL_BUTTON}`} onClick={toResults}>
+          To results
+        </Button>
+        {again}
+        {evaluate}
+      </>
     );
   }
   return (
     <>
-      <Button variant="outline" className={`${BIG} ${NEUTRAL_BUTTON}`} onClick={evaluation.restart}>
-        Re-evaluate all
-      </Button>
+      {again}
       <Button className={BIG} onClick={toResults}>
         To results
       </Button>

@@ -6,7 +6,14 @@ import { RequirementCard } from "./RequirementCard";
 describe("RequirementCard", () => {
   it("is plain under the pointer: nothing of it takes a drag", () => {
     const card = buildRequirement();
-    const actions = { open: false, only: false, onToggle: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() };
+    const actions = {
+      open: false,
+      only: false,
+      onToggle: vi.fn(),
+      onEdit: vi.fn(),
+      onDelete: vi.fn(),
+      onShowQuote: vi.fn(),
+    };
 
     render(<RequirementCard card={card} actions={actions} />);
 

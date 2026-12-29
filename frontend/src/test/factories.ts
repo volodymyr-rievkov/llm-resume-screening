@@ -58,6 +58,7 @@ export const buildRequirement = builder<Api.Requirement>(() => ({
   text: "Three years of Python",
   quote: "3+ years of Python",
   quote_confirmed: true,
+  quote_place: null,
   source: "llm",
   included: true,
   text_too_long: false,

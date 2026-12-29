@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { queryKeys } from "@/api/queries";
 import type { Candidate, Resume } from "@/api/types";
 import { advance, useFakeClock } from "@/test/clock";
@@ -15,6 +15,7 @@ import {
   buildResumeText,
   buildSession,
 } from "@/test/factories";
+import { placeOf, recordScrolls } from "@/test/quotes";
 import { openResults } from "@/test/results-page";
 import { openResumes, resumesConfig } from "@/test/resumes-page";
 import { server } from "@/test/server";
@@ -85,13 +86,7 @@ async function openFromCard(results = buildResults({ evaluated: [jane, john] }))
   return { ...app, asked };
 }
 
-const scrolled: Element[] = [];
-beforeEach(() => {
-  scrolled.length = 0;
-  Element.prototype.scrollIntoView = function (this: Element) {
-    scrolled.push(this);
-  };
-});
+const scrolled = recordScrolls();
 
 describe("candidate panel from the results", () => {
   it("opens on the evaluation with the score, rank and group", async () => {
@@ -312,11 +307,8 @@ describe("candidate panel from the results", () => {
 
 const quoted = "\u{1F600}\u{1F680} Jane Doe\nPython,\n5 years. Speaks English.";
 
-/** Offsets in code points, as the server counts them. */
-function locate(requirementId: number, quote: string, source = quoted) {
-  const start = Array.from(source.slice(0, source.indexOf(quote))).length;
-  return buildQuoteLocation({ requirement_id: requirementId, start, end: start + Array.from(quote).length });
-}
+const locate = (requirementId: number, quote: string) =>
+  buildQuoteLocation({ requirement_id: requirementId, ...placeOf(quote, quoted) });
 
 const python = locate(1, "Python,\n5 years");
 const english = locate(2, "Speaks English");

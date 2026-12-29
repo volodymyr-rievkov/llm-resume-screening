@@ -33,11 +33,11 @@ from llm_resume_screening.storage.repository import Repository
 router = APIRouter(prefix="/sessions/{session_id}/requirements")
 
 
-async def _current(repo: Repository, session_id: str, settings: Settings) -> RequirementsOut:
+async def _current(repo: Repository, session: Session, settings: Settings) -> RequirementsOut:
     """The whole list: one change can alter other requirements."""
-    requirements = await repo.list_requirements(session_id)
-    unrated_ids = await repo.list_unrated_requirement_ids(session_id)
-    return RequirementsOut.from_domain(requirements, unrated_ids, settings)
+    requirements = await repo.list_requirements(session.id)
+    unrated_ids = await repo.list_unrated_requirement_ids(session.id)
+    return RequirementsOut.from_domain(requirements, unrated_ids, settings, session.vacancy_text or "")
 
 
 @router.post("/extract")
@@ -56,7 +56,7 @@ async def extract_requirements(  # noqa: PLR0913, PLR0917 - one dependency per c
     async def extract() -> RequirementsOut:
         async with locks.hold(repo, session.id) as fresh:
             await requirements_service.run_extraction(repo, client, runner, fresh, settings, replace=replace)
-            return await _current(repo, fresh.id, settings)
+            return await _current(repo, fresh, settings)
 
     return await registry.run(session.id, extract())
 
@@ -67,7 +67,7 @@ async def list_requirements(
     repo: Annotated[Repository, Depends(get_repository)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> RequirementsOut:
-    return await _current(repo, session.id, settings)
+    return await _current(repo, session, settings)
 
 
 @router.post("", status_code=HTTPStatus.CREATED)
@@ -81,7 +81,7 @@ async def add_requirement(  # noqa: PLR0913, PLR0917 - one dependency per collab
 ) -> RequirementsOut:
     async with locks.hold(repo, session.id) as fresh:
         await requirements_service.add_requirement(repo, runner, fresh, body.category, body.text, settings)
-        return await _current(repo, fresh.id, settings)
+        return await _current(repo, fresh, settings)
 
 
 @router.put("/order")
@@ -95,7 +95,7 @@ async def reorder_requirements(  # noqa: PLR0913, PLR0917 - one dependency per c
 ) -> RequirementsOut:
     async with locks.hold(repo, session.id) as fresh:
         await requirements_service.reorder_requirements(repo, runner, fresh, body)
-        return await _current(repo, fresh.id, settings)
+        return await _current(repo, fresh, settings)
 
 
 @router.patch("/{requirement_id}")
@@ -110,7 +110,7 @@ async def update_requirement(  # noqa: PLR0913, PLR0917 - one dependency per col
 ) -> RequirementsOut:
     async with locks.hold(repo, session.id) as fresh:
         await requirements_service.update_requirement(repo, runner, fresh, requirement_id, body.text, settings)
-        return await _current(repo, fresh.id, settings)
+        return await _current(repo, fresh, settings)
 
 
 @router.delete("/{requirement_id}")
@@ -124,4 +124,4 @@ async def delete_requirement(  # noqa: PLR0913, PLR0917 - one dependency per col
 ) -> RequirementsOut:
     async with locks.hold(repo, session.id) as fresh:
         await requirements_service.delete_requirement(repo, runner, fresh, requirement_id)
-        return await _current(repo, fresh.id, settings)
+        return await _current(repo, fresh, settings)
