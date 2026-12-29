@@ -20,7 +20,7 @@ async def test_returns_cleaned_text_and_counts(http, repo):
 
     assert response.status_code == 200
     text = "Python developer\nwith 5 years"
-    assert response.json() == {"text": text, "char_count": len(text), "max_chars": MAX_TEXT_CHARS}
+    assert response.json() == {"text": text, "char_count": len(text)}
     assert repo.mock_calls == []
 
 
@@ -46,7 +46,7 @@ async def test_over_limit_text_is_returned_not_rejected(http, repo):
 
     assert response.status_code == 200
     body = response.json()
-    assert body["char_count"] == MAX_TEXT_CHARS + 10 > body["max_chars"]
+    assert body["char_count"] == MAX_TEXT_CHARS + 10
     assert repo.mock_calls == []
 
 

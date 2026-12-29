@@ -13,6 +13,9 @@ from llm_resume_screening.text.cleaning import clean_text, count_meaningful_char
         pytest.param("a\x00b\x07c\x7fd", "abcd", id="control-chars"),
         pytest.param("a\u200bb\u200cc\u200dd\ufeffe", "abcde", id="zero-width"),
         pytest.param("co\u00adoperate", "cooperate", id="soft-hyphen"),
+        pytest.param("Cafe\u200b\u0301", "Caf\u00e9", id="accent-after-zero-width"),
+        pytest.param("Cafe\u00ad\u0301", "Caf\u00e9", id="accent-after-soft-hyphen"),
+        pytest.param("Cafe\x07\u0301", "Caf\u00e9", id="accent-after-control-char"),
         pytest.param("a\tb", "a b", id="tab"),
         pytest.param("a   b \t c", "a b c", id="space-runs"),
         pytest.param("a\u00a0\u00a0b", "a b", id="nbsp-runs"),
@@ -31,6 +34,11 @@ def test_clean_text_steps(raw: str, expected: str) -> None:
 @pytest.mark.parametrize("token", ["C++", "C#", ".NET", "Node.js"])
 def test_clean_text_keeps_punctuation(token: str) -> None:
     assert token in clean_text(f"  Skills: {token}, Python  ")
+
+
+def test_clean_text_is_idempotent_for_a_separated_accent() -> None:
+    once = clean_text("Cafe\u200b\u0301 owner")
+    assert clean_text(once) == once
 
 
 def test_clean_text_is_idempotent() -> None:

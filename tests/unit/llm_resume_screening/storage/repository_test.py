@@ -3,7 +3,16 @@ from datetime import timedelta
 
 import pytest
 
-from llm_resume_screening.domain.models import Rating, Requirement, Resume, ResumeStatus, Session
+from llm_resume_screening.domain.models import (
+    Category,
+    Rating,
+    Requirement,
+    RequirementSource,
+    Resume,
+    ResumeStatus,
+    Session,
+)
+from llm_resume_screening.domain.rules import CATEGORY_LIMITS
 from llm_resume_screening.storage.repository import (
     NewRequirement,
     Repository,
@@ -48,6 +57,7 @@ async def test_create_session_inserts_new_session_with_now_and_commits(repositor
         id=session.id,
         created_at=FIXED_TIME,
         last_activity_at=FIXED_TIME,
+        vacancy_name=None,
         vacancy_text=None,
     )
     assert len(session.id) == 32
@@ -94,7 +104,7 @@ async def test_delete_expired_sessions_uses_cutoff_and_returns_count() -> None:
 async def test_set_vacancy_updates_session_deletes_requirements_and_resets_resumes_in_one_commit(
     repository: Repository, conn
 ) -> None:
-    await repository.set_vacancy("s1", "vacancy text")
+    await repository.set_vacancy("s1", "title", "vacancy text")
 
     statements = [call.args[0] for call in conn.execute.call_args_list]
     assert [sql.split()[0:3] for sql in statements] == [
@@ -102,7 +112,7 @@ async def test_set_vacancy_updates_session_deletes_requirements_and_resets_resum
         ["DELETE", "FROM", "requirements"],
         ["UPDATE", "resumes", "SET"],
     ]
-    assert conn.execute.call_args_list[0].args[1] == ("vacancy text", "s1")
+    assert conn.execute.call_args_list[0].args[1] == ("title", "vacancy text", "s1")
     assert conn.execute.call_args_list[2].args[1] == (ResumeStatus.PENDING.value, "s1")
     conn.commit.assert_awaited_once()
 
@@ -127,8 +137,8 @@ async def test_replace_requirements_deletes_old_inserts_each_and_commits_once() 
 
     result = await repository.replace_requirements(requirement.session_id, items)
 
-    assert result == [requirement, requirement]
-    assert conn.execute.call_count == 4
+    assert result == [requirement]  # read back after the included refresh
+    assert conn.execute.call_count == 8  # delete, reset, 2 inserts, 3 included refreshes, read
     conn.commit.assert_awaited_once()
 
 
@@ -141,9 +151,25 @@ async def test_replace_requirements_with_no_items_resets_resumes() -> None:
     assert [sql.split()[0:3] for sql in statements] == [
         ["DELETE", "FROM", "requirements"],
         ["UPDATE", "resumes", "SET"],
+        *[["UPDATE", "requirements", "SET"]] * len(CATEGORY_LIMITS),
+        ["SELECT", "*", "FROM"],
     ]
     assert "error = NULL" in statements[1]
     assert "model = NULL" in statements[1]
+    conn.commit.assert_awaited_once()
+
+
+async def test_clear_ratings_deletes_the_ratings_and_resets_the_resumes_in_one_commit() -> None:
+    conn = make_connection()
+    repository = Repository(conn, lambda: FIXED_TIME)
+
+    await repository.clear_ratings("s1")
+
+    delete, reset = [call.args for call in conn.execute.call_args_list]
+    assert delete[0].split()[0:3] == ["DELETE", "FROM", "ratings"]
+    assert reset[0].split()[0:3] == ["UPDATE", "resumes", "SET"]
+    assert "model = NULL" in reset[0]
+    assert (delete[1], reset[1]) == (("s1",), (ResumeStatus.PENDING.value, "s1"))
     conn.commit.assert_awaited_once()
 
 
@@ -163,15 +189,34 @@ async def test_list_requirements_maps_rows() -> None:
     assert await repository.list_requirements("s1") == requirements
 
 
-async def test_update_requirement_writes_all_fields_and_returns_it(repository: Repository, conn) -> None:
-    requirement = RequirementFactory.build(quote_confirmed=None)
+async def test_update_requirement_text_deletes_ratings_then_writes_the_manual_text(
+    repository: Repository, conn
+) -> None:
+    await repository.update_requirement_text("s1", 7, "New")
 
-    result = await repository.update_requirement(requirement)
-
-    assert result == requirement
-    params = conn.execute.call_args_list[1].args[1]  # after the ratings delete, before the status refresh
-    assert params[-2:] == (requirement.id, requirement.session_id)
+    calls = conn.execute.call_args_list
+    assert [c.args[0].split()[0:3] for c in calls[:2]] == [
+        ["DELETE", "FROM", "ratings"],
+        ["UPDATE", "requirements", "SET"],
+    ]
+    assert calls[1].args[1] == ("New", RequirementSource.MANUAL.value, 7, "s1")
     conn.commit.assert_awaited_once()
+
+
+async def test_reorder_requirements_writes_category_and_position_of_each(repository: Repository, conn) -> None:
+    await repository.reorder_requirements("s1", [(Category.CRITICAL, 5), (Category.NICE_TO_HAVE, 2)])
+
+    assert [c.args[1] for c in conn.execute.call_args_list[:2]] == [
+        (Category.CRITICAL.value, 1, 5, "s1"),
+        (Category.NICE_TO_HAVE.value, 2, 2, "s1"),
+    ]
+    conn.commit.assert_awaited_once()
+
+
+async def test_list_unrated_requirement_ids_collects_the_ids() -> None:
+    repository = Repository(make_connection([{"id": 3}, {"id": 9}]), lambda: FIXED_TIME)
+
+    assert await repository.list_unrated_requirement_ids("s1") == {3, 9}
 
 
 async def test_delete_requirement_commits(repository: Repository, conn) -> None:
@@ -344,6 +389,7 @@ READ_CASES = [
     pytest.param(lambda r: r.count_resumes("s"), [{"count": 0}], id="count_resumes"),
     pytest.param(lambda r: r.list_ratings("s"), [], id="list_ratings"),
     pytest.param(lambda r: r.list_rated_requirement_ids(1), [], id="list_rated_requirement_ids"),
+    pytest.param(lambda r: r.list_unrated_requirement_ids("s"), [], id="list_unrated_requirement_ids"),
     pytest.param(lambda r: r.read_results_inputs("s"), [], id="read_results_inputs"),
 ]
 WRITE_CASES = [
@@ -351,10 +397,12 @@ WRITE_CASES = [
     pytest.param(lambda r: r.touch_session("s"), id="touch_session"),
     pytest.param(lambda r: r.delete_session("s"), id="delete_session"),
     pytest.param(lambda r: r.delete_expired_sessions(timedelta(hours=1)), id="delete_expired_sessions"),
-    pytest.param(lambda r: r.set_vacancy("s", "text"), id="set_vacancy"),
+    pytest.param(lambda r: r.set_vacancy("s", "name", "text"), id="set_vacancy"),
+    pytest.param(lambda r: r.set_vacancy_name("s", "name"), id="set_vacancy_name"),
     pytest.param(lambda r: r.replace_requirements("s", [NewRequirementFactory.build()]), id="replace_requirements"),
     pytest.param(lambda r: r.add_requirement("s", NewRequirementFactory.build()), id="add_requirement"),
-    pytest.param(lambda r: r.update_requirement(RequirementFactory.build()), id="update_requirement"),
+    pytest.param(lambda r: r.update_requirement_text("s", 1, "t"), id="update_requirement_text"),
+    pytest.param(lambda r: r.reorder_requirements("s", [(Category.CRITICAL, 1)]), id="reorder_requirements"),
     pytest.param(lambda r: r.delete_requirement("s", 1), id="delete_requirement"),
     pytest.param(lambda r: r.add_resume("s", NewResumeFactory.build()), id="add_resume"),
     pytest.param(lambda r: r.delete_resume("s", 1), id="delete_resume"),
@@ -362,6 +410,7 @@ WRITE_CASES = [
     pytest.param(lambda r: r.claim_next_pending("s"), id="claim_next_pending"),
     pytest.param(lambda r: r.reset_processing(), id="reset_processing"),
     pytest.param(lambda r: r.requeue_failed("s"), id="requeue_failed"),
+    pytest.param(lambda r: r.clear_ratings("s"), id="clear_ratings"),
     pytest.param(lambda r: r.save_ratings(1, RatingDraftFactory.batch(1), "m"), id="save_ratings"),
 ]
 LOCK_WAIT = 1  # seconds; a broken lock fails a test instead of hanging it
@@ -392,7 +441,8 @@ async def test_failing_method_rolls_back_without_commit_and_reraises(call) -> No
 
 REFRESHING_EDITS = [
     pytest.param(lambda r: r.add_requirement("s", NewRequirementFactory.build()), id="add_requirement"),
-    pytest.param(lambda r: r.update_requirement(RequirementFactory.build()), id="update_requirement"),
+    pytest.param(lambda r: r.update_requirement_text("s", 1, "t"), id="update_requirement_text"),
+    pytest.param(lambda r: r.reorder_requirements("s", [(Category.CRITICAL, 1)]), id="reorder_requirements"),
     pytest.param(lambda r: r.delete_requirement("s", 1), id="delete_requirement"),
 ]
 
@@ -454,3 +504,11 @@ async def test_second_method_starts_only_after_the_first_commits(conn, repositor
     await asyncio.wait_for(asyncio.gather(first, second), timeout=LOCK_WAIT)
 
     assert log == ["UPDATE", "COMMIT", "DELETE", "COMMIT"]
+
+
+async def test_set_vacancy_name_updates_only_the_name_in_one_commit(repository: Repository, conn) -> None:
+    await repository.set_vacancy_name("s1", "title")
+
+    conn.execute.assert_called_once()
+    assert conn.execute.call_args.args == ("UPDATE sessions SET vacancy_name = ? WHERE id = ?", ("title", "s1"))
+    conn.commit.assert_awaited_once()

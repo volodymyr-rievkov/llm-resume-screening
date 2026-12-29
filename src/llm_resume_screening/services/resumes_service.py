@@ -19,8 +19,8 @@ class AddResumeResult(BaseModel):
     duplicate: bool
 
 
-async def add_resume(
-    repo: Repository, session: Session, filename: str, text: str, settings: Settings
+async def add_resume(  # noqa: PLR0913 - the SPEC signature
+    repo: Repository, session: Session, filename: str, text: str, settings: Settings, *, shortened: bool = False
 ) -> AddResumeResult:
     if session.vacancy_text is None:
         raise AppError(ErrorCode.NO_VACANCY)
@@ -35,7 +35,13 @@ async def add_resume(
             ErrorCode.RESUME_LIMIT_REACHED, f"At most {settings.max_resumes_per_session} resumes per session."
         )
     item = NewResume(
-        filename=filename, text=cleaned, text_hash=text_hash, status=ResumeStatus.PENDING, error=None, model=None
+        filename=filename,
+        text=cleaned,
+        text_hash=text_hash,
+        status=ResumeStatus.PENDING,
+        error=None,
+        model=None,
+        shortened=shortened,
     )
     return AddResumeResult(resume=await repo.add_resume(session.id, item), duplicate=False)
 

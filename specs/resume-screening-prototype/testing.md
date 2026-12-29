@@ -5,7 +5,7 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
 ## 13. Testing
 
 - Unit tests mirror `src/` under `tests/unit/` (e.g. `tests/unit/llm_resume_screening/domain/scoring_test.py`);
-  coverage of `src` must stay at the CI thresholds (unit 100%).
+  coverage of `src` must stay at the CI thresholds (13.1).
 - `FakeLlmClient` in `tests/shared/fake_llm.py`: constructed with a list of responses (`str` or `LlmError`
   instances), returns them in order, records every `LlmRequest`, `model` = `"fake-model"`. It is shared because
   both unit and integration tests need it; this is a deliberate exception to "tests/shared holds factories and
@@ -17,14 +17,13 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
   `structured_docx_bytes()` (content controls, nested table, merged cells, text box) and `encrypted_pdf_bytes(...)`.
 - No real network, clock or sleep in unit tests: `now` and `sleep` are injected; `OpenAiCompatibleClient` unit tests
   patch the SDK with `mocker.patch.object`; its integration test uses `httpx2.MockTransport`.
-- Streamlit views: unit-tested with `streamlit.testing.v1.AppTest`, `ApiClient` methods patched with
-  `mocker.patch.object`.
+- Frontend tests (Vitest, MSW, Playwright): 11.10.
 - Integration tests (one real pair each, in `tests/integration/`):
   `repository_sqlite_test.py` (Repository ↔ SQLite file in `tmp_path`),
   `extraction_parsers_test.py` (extract_text ↔ pypdf/python-docx on factory bytes),
   `settings_env_file_test.py` (Settings/get_settings ↔ a real `.env` file in `tmp_path`),
-  `settings_env_example_test.py` (Settings ↔ the repo's `.env.example`: its keys equal the upper-cased field names of
-  `Settings` (plus `UiSettings` from block `ui`), and loading it gives every field default, both `<T>_LLM_API_KEY` empty),
+  `settings_env_example_test.py` (Settings ↔ the repo's `.env.example`: it has the two sections of 3.3 in order, the keys of the
+  backend section equal the upper-cased field names of `Settings`, and loading it gives every field default, both `<T>_LLM_API_KEY` empty),
   `extraction_cleaning_test.py` (extract_text ↔ clean_text on factory PDF/DOCX/TXT bytes),
   `cleaning_quotes_test.py` (clean_text ↔ quote_exists on noisy raw text),
   `rules_scoring_test.py` (scoring ↔ the real `CATEGORY_WEIGHTS`: score, group, counts, ranking),
@@ -43,6 +42,31 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
   the hourly cleanup loop, driven by an injected `sleep` and clock, deletes an expired session and keeps a fresh
   one; leaving the lifespan while a resume is being evaluated leaves it PENDING in the database),
   `api_services_test.py` (routes ↔ services through `httpx.AsyncClient(transport=ASGITransport(app))`, real SQLite,
-  FakeLlmClient: full flow vacancy → extract → upload → evaluate → edit requirements → evaluate the missing ratings → results → CSV),
-  `ui_client_api_test.py` (ApiClient ↔ FastAPI app via `TestClient`).
+  FakeLlmClient: full flow vacancy → extract → upload → evaluate → edit requirements → evaluate the missing ratings → results → CSV).
 
+### 13.1 CI
+
+Workflows in `.github/workflows/`, on pull requests to `master`. The backend and the frontend are kept apart: each has its own workflows, and the name of
+a workflow and its jobs begins with the part. What concerns the whole repository has no prefix.
+
+| Workflow | Jobs | Checks |
+|---|---|---|
+| `backend-tests.yaml` | `backend-unit-tests`, `backend-integration-tests`, `backend-coverage` | pytest; each test job uploads its coverage |
+| `frontend-tests.yaml` | `frontend-unit-tests`, `frontend-coverage` | 11.10 |
+| `frontend-lint.yaml` | `frontend-lint`, `frontend-api-types` | 11.10; not a pre-commit hook, so that a backend commit needs no Node |
+| `e2e-playwright.yaml` | `e2e-playwright` | 11.11 |
+| `pre-commit-checks.yaml`, `commit-msg-checks.yaml` | the same names | the hooks on all files; the commit messages |
+| `backend-coverage-check.yaml`, `frontend-coverage-check.yaml` | `backend`; `frontend` | only called by the test workflow of the part |
+
+**Coverage:** the thresholds are only in the two coverage workflows; their values are read there and not repeated in the documents. Each is a reusable workflow
+called by the tests of its part, because reports are shared only within one run. They are two files, not one with a job for each part: a call would show the job
+of the other part as skipped.
+
+| Threshold | Report (artifact, kept for 1 day) |
+|---|---|
+| `BACKEND_UNIT_COVERAGE_THRESHOLD` | `backend-coverage-unit` |
+| `BACKEND_INTEGRATION_COVERAGE_THRESHOLD` | `backend-coverage-integration` |
+| `BACKEND_COMBINED_COVERAGE_THRESHOLD` | both, combined |
+| `FRONTEND_UNIT_COVERAGE_THRESHOLD` | `frontend-coverage-unit`: statements, branches, functions and lines, read from `coverage-summary.json` |
+
+A local run only shows the coverage and does not fail below a threshold.

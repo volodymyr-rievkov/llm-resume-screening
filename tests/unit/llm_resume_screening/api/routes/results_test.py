@@ -16,6 +16,7 @@ def _results() -> Results:
             CandidateResult(
                 resume_id=1,
                 filename="a.txt",
+                shortened=True,
                 model="m",
                 rank=1,
                 group=Group.ALL_CRITICAL_MET,
@@ -25,7 +26,11 @@ def _results() -> Results:
                 ratings=[],
             )
         ],
-        not_evaluated=[PendingCandidate(resume_id=2, filename="Іван.txt", status=ResumeStatus.FAILED, error="boom")],
+        not_evaluated=[
+            PendingCandidate(
+                resume_id=2, filename="Іван.txt", shortened=False, status=ResumeStatus.FAILED, error="boom"
+            )
+        ],
     )
 
 

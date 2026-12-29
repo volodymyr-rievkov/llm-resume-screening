@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response
 
 from llm_resume_screening.api.dependencies import get_active_session, get_repository, get_runner, get_session_locks
-from llm_resume_screening.api.schemas import EvaluationStatusOut
+from llm_resume_screening.api.schemas import EvaluationStart, EvaluationStatusOut
 from llm_resume_screening.domain.models import ResumeStatus, Session
 from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
@@ -23,10 +23,14 @@ async def start_evaluation(
     repo: Annotated[Repository, Depends(get_repository)],
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
+    body: EvaluationStart | None = None,
 ) -> Response:
     async with locks.hold(repo, session.id) as fresh:
         if not any(r.included for r in await repo.list_requirements(fresh.id)):
             raise AppError(ErrorCode.NO_INCLUDED_REQUIREMENTS)
+        if body and body.restart:
+            await runner.cancel(fresh.id)
+            await repo.clear_ratings(fresh.id)
         await repo.requeue_failed(fresh.id)
         runner.start(fresh.id)
     return Response(status_code=HTTPStatus.ACCEPTED)

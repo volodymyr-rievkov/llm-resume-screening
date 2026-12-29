@@ -11,6 +11,7 @@ from llm_resume_screening.domain.models import Session
 from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.services.evaluation_runner import EvaluationRunner
+from llm_resume_screening.services.extraction_registry import ExtractionRegistry
 from llm_resume_screening.services.session_locks import SessionLocks
 from llm_resume_screening.storage.repository import Repository
 
@@ -27,6 +28,10 @@ def get_runner(request: Request) -> EvaluationRunner:
 
 def get_session_locks(request: Request) -> SessionLocks:
     return cast("SessionLocks", request.app.state.session_locks)
+
+
+def get_extraction_registry(request: Request) -> ExtractionRegistry:
+    return cast("ExtractionRegistry", request.app.state.extraction_registry)
 
 
 def get_app_settings(request: Request) -> Settings:

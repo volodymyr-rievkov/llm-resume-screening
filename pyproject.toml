@@ -14,27 +14,28 @@ requires-python = ">=3.13"
 dependencies = [
     "aiosqlite>=0.22.1",
     "fastapi>=0.168.4",
-    "httpx>=0.29.0",
     "httpx2>=2.18.1",
     "openai>=3.74.1",
     "pydantic-settings>=2.16.4",
     "pypdf[crypto]>=7.4.2",
     "python-docx>=1.2.0",
     "python-multipart>=0.0.37",
-    "streamlit>=1.69.0",
     "uvicorn>=0.58.0",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "mypy",
     "polyfactory>=3.5.0",
     "pre-commit",
+    "psutil>=7.2.2",
     "pytest",
     "pytest-asyncio>=1.5.0",
     "pytest-cov",
     "pytest-mock",
     "ruff",
+    "types-psutil>=7.2.2.20261223",
 ]
 
 [tool.pytest.ini_options]
@@ -150,6 +151,9 @@ ignore = [
 "scripts/*" = [
     "INP001",  # standalone scripts are not modules
     "T201",    # scripts print to the console
+]
+"frontend/e2e/*" = [
+    "INP001",  # standalone scripts are not modules
 ]
 
 [tool.ruff.lint.mccabe]

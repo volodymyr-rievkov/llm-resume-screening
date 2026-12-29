@@ -24,4 +24,4 @@ async def read_file_text(file: UploadFile, settings: Annotated[Settings, Depends
     data = await file.read(settings.max_file_bytes + 1)
     text = await asyncio.to_thread(_clean_file_text, file.filename or "", data, settings.max_file_bytes)
     check_min_length(text, settings, "file")
-    return FileTextOut(text=text, char_count=len(text), max_chars=settings.max_text_chars)
+    return FileTextOut(text=text, char_count=len(text))

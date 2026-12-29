@@ -32,12 +32,21 @@ CASES = [
         id="put_vacancy",
     ),
     pytest.param(
+        "PATCH",
+        "/vacancy",
+        {"name": "Backend"},
+        {"vacancy_text": VACANCY_TEXT},
+        lambda repo, _r, _m: repo.set_vacancy_name,
+        None,
+        id="patch_vacancy",
+    ),
+    pytest.param(
         "POST",
         "/requirements/extract",
         None,
         {},
         _service(requirements_service, "run_extraction"),
-        [],
+        None,
         id="extract_requirements",
     ),
     pytest.param(
@@ -46,17 +55,26 @@ CASES = [
         REQUIREMENT_BODY,
         {},
         _service(requirements_service, "add_requirement"),
-        RequirementFactory.build(),
+        None,
         id="add_requirement",
     ),
     pytest.param(
         "PATCH",
         "/requirements/5",
-        {"included": False},
+        {"text": "Go"},
         {},
         _service(requirements_service, "update_requirement"),
-        RequirementFactory.build(),
+        None,
         id="update_requirement",
+    ),
+    pytest.param(
+        "PUT",
+        "/requirements/order",
+        {"critical": [5], "must_have": [], "nice_to_have": []},
+        {},
+        _service(requirements_service, "reorder_requirements"),
+        None,
+        id="reorder_requirements",
     ),
     pytest.param(
         "DELETE",
@@ -97,6 +115,7 @@ async def test_route_does_its_work_while_holding_the_session_lock(  # noqa: PLR0
 ):
     session = use_session(**session_kwargs)
     repo.list_requirements.return_value = [RequirementFactory.build(included=True)]
+    repo.list_unrated_requirement_ids.return_value = set()
     target = work(repo, runner, mocker)
 
     def record(*_args: Any, **_kwargs: Any) -> Any:
@@ -137,5 +156,5 @@ async def test_put_vacancy_compares_with_the_fresh_vacancy(http, repo, locks, us
 
     response = await http.put(f"/api/sessions/{session.id}/vacancy", json={"text": stored})
 
-    assert response.json() == {"char_count": len(stored), "changed": False}
+    assert response.json() == {"name": "", "char_count": len(stored), "changed": False}
     repo.set_vacancy.assert_not_called()

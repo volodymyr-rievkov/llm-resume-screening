@@ -23,6 +23,8 @@ def clean_text(raw: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = "".join(c for c in text if not _is_removable_control(c))
     text = _INVISIBLE_CHARS.sub("", text)
+    # A removed character may have kept a letter from its accent.
+    text = unicodedata.normalize("NFKC", text)
     text = _HORIZONTAL_SPACE_RUN.sub(" ", text)
     text = "\n".join(line.strip(" ") for line in text.split("\n"))
     text = _NEWLINE_RUN.sub("\n\n", text)

@@ -65,6 +65,7 @@ async def test_add_resume_stores_cleaned_text_with_hash(free_repo, small_setting
             status=ResumeStatus.PENDING,
             error=None,
             model=None,
+            shortened=False,
         ),
     )
 
@@ -165,3 +166,10 @@ async def test_delete_resume_claimed_after_the_check_is_processing(repo):
 
     assert await _code(service.delete_resume(repo, session, 7)) == ErrorCode.RESUME_PROCESSING
     repo.delete_resume.assert_awaited_once_with(session.id, 7)
+
+
+@pytest.mark.parametrize("shortened", [True, False])
+async def test_add_resume_stores_the_shortened_flag(free_repo, small_settings, shortened):
+    await service.add_resume(free_repo, _session(), "cv.pdf", "x" * 20, small_settings, shortened=shortened)
+
+    assert free_repo.add_resume.await_args.args[1].shortened is shortened

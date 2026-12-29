@@ -9,6 +9,7 @@ from llm_resume_screening.api import app as app_module
 from llm_resume_screening.api.app import CLEANUP_INTERVAL_SECONDS, create_app, utc_now
 from llm_resume_screening.config import Settings
 from llm_resume_screening.llm.retry import Sleep
+from llm_resume_screening.services.extraction_registry import ExtractionRegistry
 from llm_resume_screening.services.session_locks import SessionLocks
 from tests.shared.fake_llm import FakeLlmClient
 
@@ -38,6 +39,13 @@ def test_create_app_creates_one_session_locks_object(settings, forever):
 
     assert isinstance(app.state.session_locks, SessionLocks)
     assert _build(settings, forever).state.session_locks is not app.state.session_locks
+
+
+def test_create_app_creates_one_extraction_registry(settings, forever):
+    app = _build(settings, forever)
+
+    assert isinstance(app.state.extraction_registry, ExtractionRegistry)
+    assert _build(settings, forever).state.extraction_registry is not app.state.extraction_registry
 
 
 def test_create_app_defaults_to_cached_settings_and_utc_clock(mocker, settings, forever):

@@ -70,6 +70,7 @@ async def test_active_session_is_touched_and_returned(repo, ttl_settings, offset
         (dependencies.get_repository, "repository"),
         (dependencies.get_runner, "runner"),
         (dependencies.get_session_locks, "session_locks"),
+        (dependencies.get_extraction_registry, "extraction_registry"),
         (dependencies.get_app_settings, "settings"),
         (dependencies.get_clock, "clock"),
         (dependencies.get_extraction_client, "extraction_client"),

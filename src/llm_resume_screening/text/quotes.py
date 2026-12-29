@@ -20,3 +20,12 @@ def normalize_for_match(text: str) -> str:
 def quote_exists(quote: str, source: str) -> bool:
     normalized = normalize_for_match(quote)
     return bool(normalized) and normalized in normalize_for_match(source)
+
+
+def find_quote(quote: str, source: str) -> tuple[int, int] | None:
+    """Start and end of the first match in a stored text, or None; the map keeps the offsets."""
+    words = normalize_for_match(quote).split()
+    if not words:
+        return None
+    match = re.search(r"\s+".join(map(re.escape, words)), source.translate(_QUOTE_MAP))
+    return match.span() if match else None

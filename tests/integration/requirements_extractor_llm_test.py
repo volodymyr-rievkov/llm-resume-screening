@@ -210,6 +210,19 @@ async def test_length_tolerance_boundary(
         assert result[0].quote == quote
 
 
+async def test_unrepaired_long_quote_from_the_vacancy_is_confirmed(settings: Settings, sleep: Sleep) -> None:
+    quote = "ж" * 158
+    item = (CRITICAL, "Python", quote)
+    attempts = 1 + settings.extraction_llm_validation_retries
+    client = FakeLlmClient([extraction_json(item), *[repair_json(("R1", "Python", quote))] * (attempts - 1)])
+
+    (result,) = await _run(client, settings, sleep, vacancy=f"Потрібен {quote} досвід")
+
+    assert len(client.requests) == attempts
+    assert QUOTE_LONG_REASON in client.requests[1].user
+    assert (result.quote, result.quote_confirmed) == (quote, True)
+
+
 async def test_unrepaired_quote_is_kept_unconfirmed(settings: Settings, sleep: Sleep) -> None:
     attempts = 1 + settings.extraction_llm_validation_retries
     client = FakeLlmClient(

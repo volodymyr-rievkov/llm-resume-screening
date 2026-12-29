@@ -15,3 +15,11 @@ htmlcov/
 
 data/
 samples/
+
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/openapi.json
+frontend/playwright-report/
+frontend/test-results/
+frontend/blob-report/

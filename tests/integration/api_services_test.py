@@ -25,7 +25,7 @@ from llm_resume_screening.services.resume_evaluator import RATINGS_SCHEMA_NAME
 from tests.integration.conftest import Clock
 from tests.shared.constants import EXTRACTION_FAILED_MESSAGE
 from tests.shared.factories.files import compact_docx_bytes
-from tests.shared.fake_llm import FakeLlmClient
+from tests.shared.fake_llm import FakeLlmClient, GatedLlmClient
 from tests.shared.llm_responses import extraction_json, ratings_json, schema_ids
 
 WAIT_SECONDS = 10
@@ -97,14 +97,17 @@ async def test_full_flow_from_vacancy_to_ranked_results_and_csv(api_settings: Se
         base = f"/api/sessions/{session_id}"
 
         assert (await http.put(f"{base}/vacancy", json={"text": VACANCY})).status_code == 200
+        assert (await http.patch(f"{base}/vacancy", json={"name": " Backend "})).json() == {"name": "Backend"}
+        assert (await http.get(f"{base}/vacancy")).json() == {"name": "Backend", "text": VACANCY}
         extracted = (await http.post(f"{base}/requirements/extract")).json()
         assert [item["category"] for item in extracted["items"]] == ["critical", "must_have", "nice_to_have"]
         critical_id, must_have_id, nice_id = (item["id"] for item in extracted["items"])
 
         edited = await http.patch(f"{base}/requirements/{must_have_id}", json={"text": "Python experience"})
-        assert edited.json()["text"] == "Python experience"
-        excluded = await http.patch(f"{base}/requirements/{nice_id}", json={"included": False})
-        assert excluded.json()["included"] is False
+        assert [item["text"] for item in edited.json()["items"]][1] == "Python experience"
+        assert [item["source"] for item in edited.json()["items"]] == ["llm", "manual", "llm"]
+        removed = await http.delete(f"{base}/requirements/{nice_id}")
+        assert [item["id"] for item in removed.json()["items"]] == [critical_id, must_have_id]
 
         first = await _post_resume(http, base, "a.txt", RESUME_A)
         second = await _post_resume(http, base, "b.txt", RESUME_B)
@@ -130,7 +133,7 @@ async def test_full_flow_from_vacancy_to_ranked_results_and_csv(api_settings: Se
         csv_response = await http.get(f"{base}/results.csv")
         assert csv_response.headers["content-disposition"] == 'attachment; filename="results.csv"'
         rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
-        assert [(row[0], row[1], row[5], row[7]) for row in rows[1:]] == [
+        assert [(row[0], row[1], row[6], row[8]) for row in rows[1:]] == [
             ("1", "a.txt", "critical", "2"),
             ("1", "a.txt", "must_have", "2"),
             ("2", "b.txt", "critical", "1"),
@@ -144,9 +147,9 @@ async def test_full_flow_from_vacancy_to_ranked_results_and_csv(api_settings: Se
     assert RESUME_B in evaluation_client.requests[1].user
 
 
-async def _exclude_and_evaluate(http: httpx.AsyncClient, runner: EvaluationRunner, base: str) -> None:
+async def _drop_last_and_evaluate(http: httpx.AsyncClient, runner: EvaluationRunner, base: str) -> None:
     extracted = (await http.get(f"{base}/requirements")).json()["items"]
-    await http.patch(f"{base}/requirements/{extracted[2]['id']}", json={"included": False})
+    await http.delete(f"{base}/requirements/{extracted[2]['id']}")
     await _evaluate(http, runner, base)
 
 
@@ -164,7 +167,7 @@ async def test_reextraction_resets_scores_and_vacancy_resave_is_noop(api_setting
         await http.post(f"{base}/requirements/extract")
         await _post_resume(http, base, "a.txt", RESUME_A)
         await _post_resume(http, base, "b.txt", RESUME_B)
-        await _exclude_and_evaluate(http, runner, base)
+        await _drop_last_and_evaluate(http, runner, base)
         assert len((await http.get(f"{base}/results")).json()["evaluated"]) == 2
         stored = (await http.get(f"{base}/requirements")).json()
 
@@ -183,7 +186,7 @@ async def test_reextraction_resets_scores_and_vacancy_resave_is_noop(api_setting
         listed = (await http.get(f"{base}/resumes")).json()
         assert {resume["status"] for resume in listed} == {"pending"}
 
-        await _exclude_and_evaluate(http, runner, base)
+        await _drop_last_and_evaluate(http, runner, base)
         ranked = (await http.get(f"{base}/results")).json()
         assert [(c["rank"], c["filename"]) for c in ranked["evaluated"]] == [(1, "a.txt"), (2, "b.txt")]
 
@@ -196,7 +199,7 @@ async def test_reextraction_with_zero_items_keeps_requirements_and_ratings(api_s
         base = await _new_session(http)
         await http.post(f"{base}/requirements/extract")
         await _post_resume(http, base, "a.txt", RESUME_A)
-        await _exclude_and_evaluate(http, runner, base)
+        await _drop_last_and_evaluate(http, runner, base)
         requirements = (await http.get(f"{base}/requirements")).json()
         results = (await http.get(f"{base}/results")).json()
 
@@ -211,7 +214,21 @@ async def test_reextraction_with_zero_items_keeps_requirements_and_ratings(api_s
     assert len(extraction_client.requests) == 1 + attempts
 
 
-async def test_over_long_extracted_requirement_can_be_excluded_with_unchanged_text(api_settings: Settings) -> None:
+async def test_failed_reextraction_is_reported_next_to_the_old_requirements(api_settings: Settings) -> None:
+    extraction_client = FakeLlmClient([EXTRACTION, LlmProviderError("Provider error"), EXTRACTION])
+
+    async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _):
+        base = await _new_session(http)
+        reported = []
+        for _attempt in range(3):
+            await http.post(f"{base}/requirements/extract", json={"replace": True})
+            session = (await http.get(base)).json()
+            reported.append((session["extraction_failed"], session["requirement_count"]))
+
+    assert reported == [(False, 3), (True, 3), (False, 3)]
+
+
+async def test_over_long_extracted_requirement_accepts_its_unchanged_text(api_settings: Settings) -> None:
     long_text = "x" * 500
     settings = api_settings.model_copy(update={"extraction_llm_validation_retries": 0})
     extraction_client = FakeLlmClient([extraction_json((Category.CRITICAL.value, long_text, DJANGO_QUOTE))])
@@ -221,12 +238,27 @@ async def test_over_long_extracted_requirement_can_be_excluded_with_unchanged_te
         (item,) = (await http.post(f"{base}/requirements/extract")).json()["items"]
         url = f"{base}/requirements/{item['id']}"
 
-        changed = await http.patch(url, json={"text": f"{long_text}y", "included": False})
-        unchanged = await http.patch(url, json={"text": long_text, "included": False})
+        changed = await http.patch(url, json={"text": f"{long_text}y"})
+        unchanged = await http.patch(url, json={"text": long_text})
 
     assert _code(changed) == (422, "invalid_requirement")
     assert unchanged.status_code == 200
-    assert (unchanged.json()["text"], unchanged.json()["included"]) == (long_text, False)
+    (kept,) = unchanged.json()["items"]
+    assert (kept["text"], kept["source"], kept["text_too_long"]) == (long_text, "llm", True)
+
+
+async def test_requirement_says_where_its_quote_is_in_the_vacancy_also_after_an_edit(api_settings: Settings) -> None:
+    extraction_client = FakeLlmClient([extraction_json((Category.CRITICAL.value, "Django", DJANGO_QUOTE))])
+
+    async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
+        base = await _new_session(http)
+        (item,) = (await http.post(f"{base}/requirements/extract")).json()["items"]
+        text = (await http.get(f"{base}/vacancy")).json()["text"]
+        (edited,) = (await http.patch(f"{base}/requirements/{item['id']}", json={"text": "Edited"})).json()["items"]
+
+    place = item["quote_place"]
+    assert text[place["start"] : place["end"]] == DJANGO_QUOTE
+    assert (edited["source"], edited["quote_place"]) == ("manual", place)
 
 
 async def test_results_and_csv_show_the_model_each_candidate_was_rated_with(api_settings: Settings) -> None:
@@ -236,7 +268,7 @@ async def test_results_and_csv_show_the_model_each_candidate_was_rated_with(api_
         base = await _new_session(http)
         await http.post(f"{base}/requirements/extract")
         await _post_resume(http, base, "a.txt", RESUME_A)
-        await _exclude_and_evaluate(http, runner, base)
+        await _drop_last_and_evaluate(http, runner, base)
         first_model = evaluation_client.model
         evaluation_client.model = "switched-model"
         await _post_resume(http, base, "b.txt", RESUME_B)
@@ -251,7 +283,7 @@ async def test_results_and_csv_show_the_model_each_candidate_was_rated_with(api_
         "b.txt": "switched-model",
     }
     rows = list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
-    assert {(row[1], row[11]) for row in rows[1:]} == {("a.txt", first_model), ("b.txt", "switched-model")}
+    assert {(row[1], row[12]) for row in rows[1:]} == {("a.txt", first_model), ("b.txt", "switched-model")}
 
 
 async def _new_session(http: httpx.AsyncClient, vacancy: str | None = VACANCY) -> str:
@@ -324,10 +356,11 @@ async def test_vacancy_extract_upload_and_session_management(api_settings: Setti
         assert _code(await _post_resume(http, base, "a.txt", RESUME_A)) == (409, "no_vacancy")
 
         assert (await http.put(f"{base}/vacancy", json={"text": VACANCY})).json() == {
+            "name": "",
             "char_count": len(VACANCY),
             "changed": True,
         }
-        assert (await http.get(f"{base}/vacancy")).json() == {"text": VACANCY}
+        assert (await http.get(f"{base}/vacancy")).json() == {"name": "", "text": VACANCY}
         unchanged = await http.put(f"{base}/vacancy", json={"text": VACANCY})
         assert (unchanged.status_code, unchanged.json()["changed"]) == (200, False)
         assert _code(await http.put(f"{base}/vacancy", json={"text": VACANCY + " Ще."})) == (409, "vacancy_exists")
@@ -369,21 +402,24 @@ async def test_requirement_editing_rules(api_settings: Settings) -> None:
         assert _code(await http.post(f"{base}/evaluation")) == (409, "no_included_requirements")
 
         added = await http.post(f"{base}/requirements", json={"category": "critical", "text": "  Django  "})
-        assert (added.status_code, added.json()["text"], added.json()["source"]) == (201, "Django", "manual")
-        requirement_id = added.json()["id"]
+        (item,) = added.json()["items"]
+        assert (added.status_code, item["text"], item["source"]) == (201, "Django", "manual")
+        requirement_id = item["id"]
         too_long = await http.post(f"{base}/requirements", json={"category": "critical", "text": "x" * 500})
         assert _code(too_long) == (422, "invalid_requirement")
-        for number in range(4):
-            await http.post(f"{base}/requirements", json={"category": "critical", "text": f"Skill {number}"})
-        assert _code(await http.post(f"{base}/requirements", json={"category": "critical", "text": "One more"})) == (
-            409,
-            "category_full",
-        )
-        assert _code(await http.patch(f"{base}/requirements/999", json={"included": False})) == (
+        assert _code(await http.delete(f"{base}/requirements/{requirement_id}")) == (409, "last_requirement")
+        for number in range(5):
+            full = await http.post(f"{base}/requirements", json={"category": "critical", "text": f"Skill {number}"})
+        assert [r["included"] for r in full.json()["items"]] == [True] * 5 + [False]
+        assert _code(await http.patch(f"{base}/requirements/999", json={"text": "Go"})) == (
             404,
             "requirement_not_found",
         )
-        assert (await http.delete(f"{base}/requirements/{requirement_id}")).status_code == 204
+        stale = {"critical": [requirement_id], "must_have": [], "nice_to_have": []}
+        assert _code(await http.put(f"{base}/requirements/order", json=stale)) == (409, "requirements_changed")
+        deleted = await http.delete(f"{base}/requirements/{requirement_id}")
+        assert deleted.status_code == 200
+        assert [r["included"] for r in deleted.json()["items"]] == [True] * 5
 
         assert _code(await http.delete(f"{base}/requirements/{requirement_id}")) == (404, "requirement_not_found")
         assert _code(await http.post(f"{base}/requirements/extract")) == (409, "requirements_exist")
@@ -413,7 +449,7 @@ async def test_resume_rules_text_delete_and_failed_resume_flow(api_settings: Set
         pending_row = list(
             csv.reader(io.StringIO((await http.get(f"{base}/results.csv")).content.decode("utf-8-sig")))
         )[-1]
-        assert pending_row[1:3] == ["a.txt", "failed"]
+        assert pending_row[1:4] == ["a.txt", "no", "failed"]
         assert pending_row[-1] == "Provider error: down"
 
         assert (await http.post(f"{base}/evaluation")).status_code == 202
@@ -428,20 +464,6 @@ async def test_resume_rules_text_delete_and_failed_resume_flow(api_settings: Set
 
 
 # ---- concurrent changes of one session (SPEC section 8.8) ----
-
-
-class _GatedClient(FakeLlmClient):
-    """Holds every call until `release` is set, so a request can be kept inside its LLM call."""
-
-    def __init__(self, responses: list[str | LlmError]) -> None:
-        super().__init__(responses)
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
-
-    async def complete_json(self, request: LlmRequest) -> str:
-        self.started.set()
-        await asyncio.wait_for(self.release.wait(), WAIT_SECONDS)
-        return await super().complete_json(request)
 
 
 class _Gate:
@@ -475,7 +497,7 @@ async def _still_waiting(task: asyncio.Task[httpx.Response]) -> bool:
 async def test_requirement_added_during_a_running_extraction_waits_for_it(
     api_settings: Settings,
 ) -> None:
-    extraction_client = _GatedClient([EXTRACTION, EXTRACTION])
+    extraction_client = GatedLlmClient([EXTRACTION, EXTRACTION])
 
     async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
         base = await _new_session(http)
@@ -495,7 +517,7 @@ async def test_requirement_added_during_a_running_extraction_waits_for_it(
         assert (extracted.status_code, added.status_code) == (200, 201)
         listed = (await http.get(f"{base}/requirements")).json()
         new_ids = [item["id"] for item in extracted.json()["items"]]
-        assert [item["id"] for item in listed["items"]] == [*new_ids, added.json()["id"]]
+        assert [item["id"] for item in listed["items"]] == [*new_ids, added.json()["items"][-1]["id"]]
         assert set(new_ids).isdisjoint(item["id"] for item in first["items"])
         assert (await http.get(f"{base}/results")).status_code == 200
 
@@ -503,7 +525,7 @@ async def test_requirement_added_during_a_running_extraction_waits_for_it(
 async def test_vacancy_replaced_during_an_extraction_leaves_no_requirements_of_the_old_vacancy(
     api_settings: Settings,
 ) -> None:
-    extraction_client = _GatedClient([EXTRACTION])
+    extraction_client = GatedLlmClient([EXTRACTION])
 
     async with _serve(api_settings, extraction_client, FakeLlmClient([])) as (http, _runner):
         base = await _new_session(http)
@@ -518,7 +540,7 @@ async def test_vacancy_replaced_during_an_extraction_leaves_no_requirements_of_t
 
         assert (extracted.status_code, replaced.status_code, replaced.json()["changed"]) == (200, 200, True)
         assert (await http.get(f"{base}/requirements")).json()["items"] == []
-        assert (await http.get(f"{base}/vacancy")).json() == {"text": new_vacancy}
+        assert (await http.get(f"{base}/vacancy")).json() == {"name": "", "text": new_vacancy}
 
 
 async def test_simultaneous_uploads_of_the_same_text_give_one_created_and_one_duplicate(
@@ -610,27 +632,26 @@ async def test_simultaneous_evaluation_starts_evaluate_each_failed_resume_once(
         assert len(evaluation_client.requests) == 4  # two failed runs and one per resume after them
 
 
-async def test_exclusion_racing_an_evaluation_start_waits_and_stops_the_evaluation(
+async def test_edit_racing_an_evaluation_start_waits_and_stops_the_evaluation(
     api_settings: Settings, mocker: MockerFixture
 ) -> None:
     async with _serve_app(api_settings, FakeLlmClient([]), _StallingClient([])) as (http, app):
         base = await _new_session(http)
         body = {"category": "critical", "text": "Django"}
-        requirement_id = (await http.post(f"{base}/requirements", json=body)).json()["id"]
+        requirement_id = (await http.post(f"{base}/requirements", json=body)).json()["items"][0]["id"]
         await _post_resume(http, base, "a.txt", RESUME_A)
         gate = _gate_first_call(mocker, app.state.repository, "list_requirements")
         start = asyncio.create_task(http.post(f"{base}/evaluation"))
         await asyncio.wait_for(gate.reached.wait(), WAIT_SECONDS)
-        exclude = asyncio.create_task(http.patch(f"{base}/requirements/{requirement_id}", json={"included": False}))
+        edit = asyncio.create_task(http.patch(f"{base}/requirements/{requirement_id}", json={"text": "Flask"}))
 
-        assert await _still_waiting(exclude)
+        assert await _still_waiting(edit)
         gate.release.set()
-        started, excluded = await asyncio.wait_for(asyncio.gather(start, exclude), WAIT_SECONDS)
+        started, edited = await asyncio.wait_for(asyncio.gather(start, edit), WAIT_SECONDS)
 
-        assert (started.status_code, excluded.status_code) == (202, 200)
+        assert (started.status_code, edited.status_code) == (202, 200)
         status = (await http.get(f"{base}/evaluation")).json()
         assert (status["running"], status["pending"], status["processing"]) == (False, 1, 0)
-        assert _code(await http.post(f"{base}/evaluation")) == (409, "no_included_requirements")
 
 
 async def test_delete_of_a_resume_claimed_after_the_check_is_refused(
@@ -662,7 +683,7 @@ async def test_vacancy_with_a_lone_surrogate_is_stored_with_a_replacement_char(a
         )
 
         assert response.status_code == 200
-        assert (await http.get(f"{base}/vacancy")).json() == {"text": f"{VACANCY} \ufffd"}
+        assert (await http.get(f"{base}/vacancy")).json() == {"name": "", "text": f"{VACANCY} \ufffd"}
 
 
 async def test_extract_rejects_a_docx_that_unpacks_over_the_limit(api_settings: Settings) -> None:
@@ -716,9 +737,18 @@ class _Evaluated:
     async def ranked(self) -> dict[str, dict[str, Any]]:
         return {c["filename"]: c for c in (await self.results())["evaluated"]}
 
-    async def patch(self, index: int, **changes: Any) -> None:
+    async def patch(self, index: int, text: str) -> None:
         url = f"{self.base}/requirements/{self.requirement_ids[index]}"
-        assert (await self.http.patch(url, json=changes)).status_code == 200
+        assert (await self.http.patch(url, json={"text": text})).status_code == 200
+
+    async def delete(self, index: int) -> httpx.Response:
+        return await self.http.delete(f"{self.base}/requirements/{self.requirement_ids[index]}")
+
+    async def reorder(self, critical: list[int], must_have: list[int], nice_to_have: list[int]) -> None:
+        """Reorder by requirement index."""
+        lists = {"critical": critical, "must_have": must_have, "nice_to_have": nice_to_have}
+        body = {category: [self.requirement_ids[i] for i in indexes] for category, indexes in lists.items()}
+        assert (await self.http.put(f"{self.base}/requirements/order", json=body)).status_code == 200
 
     async def evaluate(self) -> None:
         await _evaluate(self.http, self.app.state.runner, self.base)
@@ -747,11 +777,11 @@ def _rated(ranked: dict[str, dict[str, Any]]) -> dict[str, list[int]]:
     return {name: sorted(r["requirement_id"] for r in c["ratings"]) for name, c in ranked.items()}
 
 
-async def test_excluding_a_requirement_recalculates_without_the_llm(api_settings: Settings) -> None:
+async def test_deleting_a_requirement_recalculates_without_the_llm(api_settings: Settings) -> None:
     async with _evaluated(api_settings) as session:
         before = _scores(await session.ranked())
 
-        await session.patch(2, included=False)
+        assert (await session.delete(2)).status_code == 200
 
         after = await session.ranked()
         assert len(session.client.requests) == 2
@@ -764,7 +794,7 @@ async def test_changing_a_category_gives_a_new_score_and_group_without_the_llm(a
         before = await session.ranked()
         assert before["b.txt"]["group"] == "critical_partly_met"
 
-        await session.patch(1, category="critical")
+        await session.reorder([0, 1], [], [2])
 
         after = await session.ranked()
         assert len(session.client.requests) == 2
@@ -810,27 +840,21 @@ async def test_added_requirement_is_the_only_one_requested(api_settings: Setting
 async def test_changed_text_is_the_only_one_requested(api_settings: Settings) -> None:
     async with _evaluated(api_settings, NEW_RATING, NEW_RATING) as session:
         # the middle requirement, so the changed text is not the first of the sent ones
-        await session.patch(1, text="Kubernetes")
+        await session.patch(1, "Kubernetes")
 
         await _assert_only_requirement_is_requested(session, "Kubernetes")
 
 
-async def test_excluding_everything_ranks_nobody_until_included_again(api_settings: Settings) -> None:
+async def test_the_last_requirement_cannot_be_deleted_and_keeps_the_ranking(api_settings: Settings) -> None:
     async with _evaluated(api_settings) as session:
+        for index in (2, 1):
+            assert (await session.delete(index)).status_code == 200
         before = await session.results()
-        for index in range(3):
-            await session.patch(index, included=False)
 
-        results = await session.results()
-        assert results["evaluated"] == []
-        assert [c["status"] for c in results["not_evaluated"]] == ["pending", "pending"]
-        assert (await session.http.get(f"{session.base}/results.csv")).status_code == 200
-        assert _code(await session.http.post(f"{session.base}/evaluation")) == (409, "no_included_requirements")
-
-        for index in range(3):
-            await session.patch(index, included=True)
+        assert _code(await session.delete(0)) == (409, "last_requirement")
 
         assert await session.results() == before
+        assert [c["filename"] for c in before["evaluated"]] == ["a.txt", "b.txt"]
         assert len(session.client.requests) == 2
 
 
@@ -845,8 +869,9 @@ async def test_edit_during_an_evaluation_stops_it_and_keeps_the_stored_ratings(a
         assert (await http.post(f"{base}/evaluation")).status_code == 202
         await asyncio.wait_for(client.stalled.wait(), WAIT_SECONDS)
 
-        url = f"{base}/requirements/{items[1]['id']}"
-        edited = await asyncio.wait_for(http.patch(url, json={"category": "critical"}), WAIT_SECONDS)
+        ids = [item["id"] for item in items]
+        order = {"critical": ids[:2], "must_have": [], "nice_to_have": ids[2:]}
+        edited = await asyncio.wait_for(http.put(f"{base}/requirements/order", json=order), WAIT_SECONDS)
 
         assert edited.status_code == 200
         status = (await http.get(f"{base}/evaluation")).json()
@@ -889,3 +914,48 @@ async def test_replacement_keeps_the_resumes_without_ratings(
         ]
         session_id = session.base.rsplit("/", 1)[1]
         assert await session.app.state.repository.list_ratings(session_id) == []
+
+
+async def test_delete_during_an_extraction_answers_at_once_and_leaves_nothing(api_settings: Settings) -> None:
+    client = GatedLlmClient([EXTRACTION])
+
+    async with _serve_app(api_settings, client, FakeLlmClient([])) as (http, app):
+        base = await _new_session(http)
+        session_id = base.rsplit("/", 1)[1]
+        extraction = asyncio.create_task(http.post(f"{base}/requirements/extract"))
+        await asyncio.wait_for(client.started.wait(), WAIT_SECONDS)
+        assert (await http.get(base)).json()["extracting"] is True
+
+        deleted = await asyncio.wait_for(http.delete(base), WAIT_SECONDS)
+
+        assert deleted.status_code == 204
+        assert _code(await asyncio.wait_for(extraction, WAIT_SECONDS)) == (404, "session_not_found")
+        assert await app.state.repository.get_session(session_id) is None
+        assert await app.state.repository.list_requirements(session_id) == []
+
+
+async def test_delete_during_an_evaluation_stops_it(api_settings: Settings) -> None:
+    client = _StallingClient([])
+
+    async with _serve(api_settings, FakeLlmClient([EXTRACTION]), client) as (http, runner):
+        base = await _new_session(http)
+        await http.post(f"{base}/requirements/extract")
+        await _post_resume(http, base, "a.txt", RESUME_A)
+        await http.post(f"{base}/evaluation")
+        await asyncio.wait_for(client.stalled.wait(), WAIT_SECONDS)
+
+        deleted = await asyncio.wait_for(http.delete(base), WAIT_SECONDS)
+
+        assert deleted.status_code == 204
+        assert not runner.is_running(base.rsplit("/", 1)[1])
+        assert _code(await http.get(base)) == (404, "session_not_found")
+
+
+async def test_restart_evaluates_every_resume_from_scratch(api_settings: Settings) -> None:
+    async with _evaluated(api_settings, RATINGS_A_ALL, RATINGS_B_ALL) as context:
+        started = await context.http.post(f"{context.base}/evaluation", json={"restart": True})
+        await context.app.state.runner.wait(context.base.rsplit("/", 1)[1])
+
+        assert started.status_code == 202
+        assert len(context.client.requests) == 4
+        assert [len(c["ratings"]) for c in (await context.results())["evaluated"]] == [3, 3]

@@ -1,0 +1,23 @@
+name: Frontend coverage check
+on:
+  workflow_call:
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    env:
+      FRONTEND_UNIT_COVERAGE_THRESHOLD: 100
+
+    steps:
+      - name: Download unit coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-coverage-unit
+          path: frontend-coverage-unit
+
+      - name: Unit coverage check
+        run: |
+          echo "=== Frontend Unit Tests Coverage (threshold: ${FRONTEND_UNIT_COVERAGE_THRESHOLD}%) ==="
+          jq -e --argjson min "${FRONTEND_UNIT_COVERAGE_THRESHOLD}" \
+            '.total | {statements, branches, functions, lines} | map_values(.pct) | ., all(.[]; type == "number" and . >= $min)' \
+            frontend-coverage-unit/coverage-summary.json

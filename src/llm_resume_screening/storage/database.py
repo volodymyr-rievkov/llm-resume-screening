@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
     last_activity_at TEXT NOT NULL,
+    vacancy_name TEXT,
     vacancy_text TEXT
 );
 CREATE TABLE IF NOT EXISTS requirements (
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS resumes (
     status TEXT NOT NULL,
     error TEXT,
     model TEXT,
+    shortened INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     UNIQUE(session_id, text_hash)
 );
