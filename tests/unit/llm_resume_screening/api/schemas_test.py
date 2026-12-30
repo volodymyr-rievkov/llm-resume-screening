@@ -14,9 +14,8 @@ from llm_resume_screening.api.schemas import (
     VacancyNameIn,
 )
 from llm_resume_screening.domain.models import Category, ResumeStatus
-from llm_resume_screening.domain.rules import allowed_chars
+from llm_resume_screening.domain.rules import MAX_REQUIREMENT_CHARS, allowed_chars
 from tests.shared.factories.domain import RequirementFactory, ResumeFactory
-from tests.shared.factories.settings import SettingsFactory
 
 RAW = "a\ud800b"
 CLEAN = "a\ufffdb"
@@ -47,18 +46,17 @@ def test_requirement_patch_requires_the_text() -> None:
 
 @pytest.mark.parametrize("rated", [True, False])
 def test_requirement_out_from_domain_carries_rated(rated: bool) -> None:
-    out = RequirementOut.from_domain(RequirementFactory.build(), SettingsFactory.build(), "", rated=rated)
+    out = RequirementOut.from_domain(RequirementFactory.build(), "", rated=rated)
 
     assert out.rated is rated
 
 
 @pytest.mark.parametrize(("extra", "too_long"), [(0, False), (1, True)])
 def test_requirement_out_from_domain_drops_session_and_flags_over_long_text(extra: int, too_long: bool) -> None:
-    settings = SettingsFactory.build()
-    limit = allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
+    limit = allowed_chars(MAX_REQUIREMENT_CHARS)
     requirement = RequirementFactory.build(text="x" * (limit + extra))
 
-    out = RequirementOut.from_domain(requirement, settings, "", rated=True)
+    out = RequirementOut.from_domain(requirement, "", rated=True)
 
     assert out.model_dump() == {
         **requirement.model_dump(exclude={"session_id"}),
@@ -82,22 +80,19 @@ def test_requirement_out_has_the_place_of_a_confirmed_quote(
 ) -> None:
     requirement = RequirementFactory.build(quote=quote, quote_confirmed=confirmed)
 
-    out = RequirementOut.from_domain(
-        requirement, SettingsFactory.build(), "\U0001f600 Need:\nPython\nexperience", rated=True
-    )
+    out = RequirementOut.from_domain(requirement, "\U0001f600 Need:\nPython\nexperience", rated=True)
 
     assert (out.quote_place and (out.quote_place.start, out.quote_place.end)) == place
 
 
 @pytest.mark.parametrize("count", [0, 2])
 def test_requirements_out_from_domain(count: int) -> None:
-    settings = SettingsFactory.build()
     vacancy_text = "We need Python"
     requirements = [RequirementFactory.build(id=i, quote="Python", quote_confirmed=True) for i in range(count)]
 
-    out = RequirementsOut.from_domain(requirements, {1}, settings, vacancy_text)
+    out = RequirementsOut.from_domain(requirements, {1}, vacancy_text)
 
-    assert out.items == [RequirementOut.from_domain(r, settings, vacancy_text, rated=r.id != 1) for r in requirements]
+    assert out.items == [RequirementOut.from_domain(r, vacancy_text, rated=r.id != 1) for r in requirements]
     assert all(item.quote_place for item in out.items)
     assert out.model_dump().keys() == {"items"}
 

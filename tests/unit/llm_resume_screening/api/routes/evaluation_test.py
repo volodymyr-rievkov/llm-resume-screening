@@ -1,7 +1,7 @@
 import pytest
 
 from llm_resume_screening.domain.models import ResumeStatus
-from llm_resume_screening.domain.rules import allowed_chars
+from llm_resume_screening.domain.rules import MAX_REQUIREMENT_CHARS, allowed_chars
 from tests.shared.factories.domain import RequirementFactory, ResumeFactory
 
 
@@ -26,9 +26,9 @@ async def test_start_requires_an_included_requirement(http, repo, runner, use_se
     runner.start.assert_not_called()
 
 
-async def test_start_with_an_over_long_included_requirement(http, repo, runner, settings, use_session):
+async def test_start_with_an_over_long_included_requirement(http, repo, runner, use_session):
     session = use_session()
-    limit = allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
+    limit = allowed_chars(MAX_REQUIREMENT_CHARS)
     repo.list_requirements.return_value = [RequirementFactory.build(included=True, text="x" * (limit + 10))]
 
     assert (await http.post(_url(session))).status_code == 202

@@ -21,16 +21,18 @@ PROFILE_FIELDS = (
 )
 DEFAULTS = {
     "extraction_llm_max_output_tokens": 4096,
-    "evaluation_llm_max_output_tokens": 8192,
-    "evaluation_llm_max_concurrency": 2,
+    "evaluation_llm_max_output_tokens": 4096,
+    "extraction_llm_reasoning_effort": "medium",
+    "evaluation_llm_reasoning_effort": "low",
+    "extraction_llm_max_retries": 2,
+    "evaluation_llm_max_retries": 3,
+    "extraction_llm_retry_wait_seconds": 5,
+    "evaluation_llm_retry_wait_seconds": 30,
+    "evaluation_llm_max_concurrency": 1,
     "max_file_bytes": 5242880,
     "max_text_chars": 10000,
     "min_text_chars": 50,
-    "max_resumes_per_session": 50,
-    "max_requirement_chars": 100,
-    "max_quote_chars": 150,
-    "max_explanation_chars": 200,
-    "length_tolerance_percent": 5,
+    "max_resumes_per_session": 10,
     "session_ttl_hours": 24,
     "database_path": Path("data/app.db"),
 }
@@ -39,11 +41,8 @@ DEFAULTS = {
 PROFILE_DEFAULTS = {
     "base_url": "https://api.groq.com/openai/v1",
     "model": "openai/gpt-oss-120b",
-    "reasoning_effort": "low",
-    "timeout_seconds": 30,
+    "timeout_seconds": 15,
     "validation_retries": 2,
-    "max_retries": 2,
-    "retry_wait_seconds": 5,
 }
 
 
@@ -97,9 +96,6 @@ def test_old_unprefixed_env_var_is_ignored(api_key_env):
         ],
         ("MAX_TEXT_CHARS", "0"),
         ("MIN_TEXT_CHARS", "0"),
-        ("MAX_QUOTE_CHARS", "9"),
-        ("LENGTH_TOLERANCE_PERCENT", "-1"),
-        ("LENGTH_TOLERANCE_PERCENT", "51"),
         ("SESSION_TTL_HOURS", "0"),
     ],
 )
@@ -122,9 +118,6 @@ def test_invalid_values_rejected(api_key_env, name, value):
                 ("MAX_RETRIES", "0"),
             ]
         ],
-        ("MAX_QUOTE_CHARS", "10"),
-        ("LENGTH_TOLERANCE_PERCENT", "0"),
-        ("LENGTH_TOLERANCE_PERCENT", "50"),
     ],
 )
 def test_boundary_values_accepted(api_key_env, name, value):
@@ -147,7 +140,16 @@ def test_old_rate_limit_env_vars_are_ignored(api_key_env, prefix):
     settings = Settings(_env_file=None)
 
     assert not hasattr(settings, f"{prefix}_llm_rate_limit_max_waits")
-    assert getattr(settings, f"{prefix}_llm_max_retries") == PROFILE_DEFAULTS["max_retries"]
+    assert getattr(settings, f"{prefix}_llm_max_retries") == DEFAULTS[f"{prefix}_llm_max_retries"]
+
+
+@pytest.mark.parametrize(
+    "name", ["MAX_REQUIREMENT_CHARS", "MAX_QUOTE_CHARS", "MAX_EXPLANATION_CHARS", "LENGTH_TOLERANCE_PERCENT"]
+)
+def test_length_rules_are_not_settings(api_key_env, name):
+    api_key_env.setenv(name, "7")
+
+    assert not hasattr(Settings(_env_file=None), name.lower())
 
 
 def test_settings_factory_builds_valid_settings():
@@ -155,7 +157,7 @@ def test_settings_factory_builds_valid_settings():
 
     assert settings.extraction_llm_api_key.get_secret_value() == "test-key"
     assert settings.evaluation_llm_api_key.get_secret_value() == "test-key"
-    assert settings.max_quote_chars == DEFAULTS["max_quote_chars"]
+    assert settings.max_text_chars == DEFAULTS["max_text_chars"]
 
 
 @pytest.mark.parametrize("prefix", PREFIXES)

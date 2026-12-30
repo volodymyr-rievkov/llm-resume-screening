@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category
-from llm_resume_screening.domain.rules import allowed_chars
+from llm_resume_screening.domain.rules import MAX_QUOTE_CHARS, MAX_REQUIREMENT_CHARS, allowed_chars
 from llm_resume_screening.llm.client import LlmError, LlmProviderClient, LlmRequest
 from llm_resume_screening.llm.prompts import (
     ExtractionProblem,
@@ -53,22 +53,20 @@ class _Candidate:
     problems: tuple[ExtractionProblem, ...]
 
 
-def _classify(text: str, quote: str, vacancy_text: str, settings: Settings) -> tuple[ExtractionProblem, ...]:
+def _classify(text: str, quote: str, vacancy_text: str) -> tuple[ExtractionProblem, ...]:
     problems: list[ExtractionProblem] = []
-    if not text or len(text) > allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent):
+    if not text or len(text) > allowed_chars(MAX_REQUIREMENT_CHARS):
         problems.append(ExtractionProblem.TEXT_INVALID)
-    if len(quote) > allowed_chars(settings.max_quote_chars, settings.length_tolerance_percent):
+    if len(quote) > allowed_chars(MAX_QUOTE_CHARS):
         problems.append(ExtractionProblem.QUOTE_TOO_LONG)
     elif not quote_exists(quote, vacancy_text):
         problems.append(ExtractionProblem.QUOTE_NOT_FOUND)
     return tuple(problems)
 
 
-def _candidate(
-    identity: tuple[str, Category], text: str, quote: str, vacancy_text: str, settings: Settings
-) -> _Candidate:
+def _candidate(identity: tuple[str, Category], text: str, quote: str, vacancy_text: str) -> _Candidate:
     text, quote = text.strip(), quote.strip()
-    return _Candidate(*identity, text, quote, _classify(text, quote, vacancy_text, settings))
+    return _Candidate(*identity, text, quote, _classify(text, quote, vacancy_text))
 
 
 async def _extract_once(
@@ -76,7 +74,7 @@ async def _extract_once(
 ) -> tuple[list[_Candidate], int]:
     """Request until a structurally valid response arrives; return the items and the attempts used."""
     request = LlmRequest(
-        system=build_extraction_system(settings),
+        system=build_extraction_system(),
         user=build_extraction_user(vacancy_text),
         schema_name=EXTRACTION_SCHEMA_NAME,
         schema=requirements_schema(),
@@ -91,7 +89,7 @@ async def _extract_once(
         if not flattened:
             continue
         items = [
-            _candidate((f"R{index}", category), item.text, item.quote, vacancy_text, settings)
+            _candidate((f"R{index}", category), item.text, item.quote, vacancy_text)
             for index, (category, item) in enumerate(flattened, start=1)
         ]
         return items, used
@@ -108,8 +106,8 @@ async def _repair_once(
     """One repair request; return the usable fixes keyed by id (empty if the response is invalid)."""
     prompt_items = [RepairPromptItem(c.llm_id, c.category, c.text, c.quote, c.problems) for c in broken]
     request = LlmRequest(
-        system=build_extraction_system(settings),
-        user=build_repair_user(prompt_items, vacancy_text, settings),
+        system=build_extraction_system(),
+        user=build_repair_user(prompt_items, vacancy_text),
         schema_name=REPAIR_SCHEMA_NAME,
         schema=repair_schema([c.llm_id for c in broken]),
     )
@@ -124,7 +122,7 @@ async def _repair_once(
         if fix.requirement_id in by_id and fix.requirement_id not in fixed and fix.text.strip():
             original = by_id[fix.requirement_id]
             fixed[fix.requirement_id] = _candidate(
-                (original.llm_id, original.category), fix.text, fix.quote, vacancy_text, settings
+                (original.llm_id, original.category), fix.text, fix.quote, vacancy_text
             )
     return fixed
 

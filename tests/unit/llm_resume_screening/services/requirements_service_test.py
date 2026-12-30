@@ -3,24 +3,18 @@ from typing import Any
 
 import pytest
 
-from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, Requirement, RequirementSource, Session
-from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
+from llm_resume_screening.domain.rules import CATEGORY_LIMITS, MAX_REQUIREMENT_CHARS, allowed_chars
 from llm_resume_screening.services import requirements_service as service
 from llm_resume_screening.services.errors import AppError, ErrorCode
 from llm_resume_screening.services.requirements_extractor import ExtractedRequirement, ExtractionFailedError
 from llm_resume_screening.storage.repository import NewRequirement
 from tests.shared.factories.domain import RequirementFactory, SessionFactory
-from tests.shared.factories.settings import SettingsFactory
 
 
 def _session(**kwargs: Any) -> Session:
     kwargs.setdefault("vacancy_text", "vacancy")
     return SessionFactory.build(**kwargs)
-
-
-def _allowed(settings: Settings) -> int:
-    return allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
 
 
 def _extracted(category: Category, text: str = "text", **kwargs: Any) -> ExtractedRequirement:
@@ -138,10 +132,10 @@ async def test_run_extraction_keeps_missing_quote_unconfirmed(repo, runner, mock
 # ---- add_requirement ----
 
 
-async def test_add_requirement_strips_text_and_stores_manual(repo, runner, settings):
+async def test_add_requirement_strips_text_and_stores_manual(repo, runner):
     session = _session()
 
-    await service.add_requirement(repo, runner, session, Category.CRITICAL, "  Python  ", settings)
+    await service.add_requirement(repo, runner, session, Category.CRITICAL, "  Python  ")
 
     repo.add_requirement.assert_awaited_once_with(
         session.id,
@@ -156,37 +150,36 @@ async def test_add_requirement_strips_text_and_stores_manual(repo, runner, setti
 
 
 @pytest.mark.parametrize("offset", [None, "plain", "tolerance"])
-async def test_add_requirement_length_boundaries(repo, runner, settings, offset):
-    settings = SettingsFactory.build(max_requirement_chars=100, length_tolerance_percent=5)
-    length = {None: 1, "plain": settings.max_requirement_chars + 1, "tolerance": _allowed(settings)}[offset]
+async def test_add_requirement_length_boundaries(repo, runner, offset):
+    length = {None: 1, "plain": MAX_REQUIREMENT_CHARS + 1, "tolerance": allowed_chars(MAX_REQUIREMENT_CHARS)}[offset]
 
-    await service.add_requirement(repo, runner, _session(), Category.MUST_HAVE, "x" * length, settings)
+    await service.add_requirement(repo, runner, _session(), Category.MUST_HAVE, "x" * length)
 
     repo.add_requirement.assert_awaited_once()
 
 
 @pytest.mark.parametrize("text", ["", "   "])
-async def test_add_requirement_empty_text_invalid(repo, runner, settings, text):
+async def test_add_requirement_empty_text_invalid(repo, runner, text):
     assert (
-        await _code(service.add_requirement(repo, runner, _session(), Category.CRITICAL, text, settings))
+        await _code(service.add_requirement(repo, runner, _session(), Category.CRITICAL, text))
         == ErrorCode.INVALID_REQUIREMENT
     )
 
 
-async def test_add_requirement_over_allowed_length_invalid(repo, runner, settings):
-    text = "x" * (_allowed(settings) + 1)
+async def test_add_requirement_over_allowed_length_invalid(repo, runner):
+    text = "x" * (allowed_chars(MAX_REQUIREMENT_CHARS) + 1)
 
     assert (
-        await _code(service.add_requirement(repo, runner, _session(), Category.CRITICAL, text, settings))
+        await _code(service.add_requirement(repo, runner, _session(), Category.CRITICAL, text))
         == ErrorCode.INVALID_REQUIREMENT
     )
     repo.add_requirement.assert_not_called()
 
 
-async def test_add_requirement_to_a_full_category_is_stored(repo, runner, settings):
+async def test_add_requirement_to_a_full_category_is_stored(repo, runner):
     repo.list_requirements.return_value = _full(Category.CRITICAL)
 
-    await service.add_requirement(repo, runner, _session(), Category.CRITICAL, "t", settings)
+    await service.add_requirement(repo, runner, _session(), Category.CRITICAL, "t")
 
     repo.add_requirement.assert_awaited_once()
 
@@ -194,32 +187,26 @@ async def test_add_requirement_to_a_full_category_is_stored(repo, runner, settin
 # ---- update_requirement ----
 
 
-async def test_update_requirement_not_found(repo, runner, settings):
+async def test_update_requirement_not_found(repo, runner):
     repo.get_requirement.return_value = None
 
-    assert (
-        await _code(service.update_requirement(repo, runner, _session(), 1, "t", settings))
-        == ErrorCode.REQUIREMENT_NOT_FOUND
-    )
+    assert await _code(service.update_requirement(repo, runner, _session(), 1, "t")) == ErrorCode.REQUIREMENT_NOT_FOUND
 
 
-async def test_update_requirement_writes_the_stripped_text(repo, runner, settings):
+async def test_update_requirement_writes_the_stripped_text(repo, runner):
     session, current = _session(), _stored()
     repo.get_requirement.return_value = current
 
-    await service.update_requirement(repo, runner, session, current.id, "  new  ", settings)
+    await service.update_requirement(repo, runner, session, current.id, "  new  ")
 
     repo.update_requirement_text.assert_awaited_once_with(session.id, current.id, "new")
 
 
 @pytest.mark.parametrize("text", ["", "   ", "x" * 1000])
-async def test_update_requirement_invalid_text(repo, runner, settings, text):
+async def test_update_requirement_invalid_text(repo, runner, text):
     repo.get_requirement.return_value = RequirementFactory.build()
 
-    assert (
-        await _code(service.update_requirement(repo, runner, _session(), 1, text, settings))
-        == ErrorCode.INVALID_REQUIREMENT
-    )
+    assert await _code(service.update_requirement(repo, runner, _session(), 1, text)) == ErrorCode.INVALID_REQUIREMENT
     repo.update_requirement_text.assert_not_called()
 
 
@@ -232,21 +219,21 @@ async def test_update_requirement_invalid_text(repo, runner, settings, text):
         pytest.param("x" * 1000, f" {'x' * 1000} ", id="over_long_padded"),
     ],
 )
-async def test_update_with_the_same_text_changes_nothing(repo, runner, settings, stored, sent):
+async def test_update_with_the_same_text_changes_nothing(repo, runner, stored, sent):
     repo.get_requirement.return_value = _stored(text=stored)
 
-    await service.update_requirement(repo, runner, _session(), 1, sent, settings)
+    await service.update_requirement(repo, runner, _session(), 1, sent)
 
     runner.cancel.assert_not_awaited()
     repo.update_requirement_text.assert_not_awaited()
 
 
-async def test_update_requirement_changed_over_long_text_is_invalid(repo, runner, settings):
-    current = _stored(text="x" * (_allowed(settings) + 1))
+async def test_update_requirement_changed_over_long_text_is_invalid(repo, runner):
+    current = _stored(text="x" * (allowed_chars(MAX_REQUIREMENT_CHARS) + 1))
     repo.get_requirement.return_value = current
 
     assert (
-        await _code(service.update_requirement(repo, runner, _session(), 1, f"{current.text}y", settings))
+        await _code(service.update_requirement(repo, runner, _session(), 1, f"{current.text}y"))
         == ErrorCode.INVALID_REQUIREMENT
     )
     repo.update_requirement_text.assert_not_called()
@@ -367,9 +354,7 @@ def _full(category: Category) -> list[Requirement]:
         pytest.param("delete", "delete_requirement", ["list", "cancel", "write"], id="delete"),
     ],
 )
-async def test_change_cancels_the_runner_after_the_checks_and_before_the_write(  # noqa: PLR0913, PLR0917 - fixtures + params
-    repo, runner, settings, change, write, expected
-):
+async def test_change_cancels_the_runner_after_the_checks_and_before_the_write(repo, runner, change, write, expected):
     calls: list[str] = []
     session = _session()
     stored = _three()
@@ -378,8 +363,8 @@ async def test_change_cancels_the_runner_after_the_checks_and_before_the_write( 
     runner.cancel.side_effect = _recorder(calls, "cancel")
     getattr(repo, write).side_effect = _recorder(calls, "write")
     work: dict[str, Callable[[], Awaitable[Any]]] = {
-        "add": lambda: service.add_requirement(repo, runner, session, Category.CRITICAL, "t", settings),
-        "update": lambda: service.update_requirement(repo, runner, session, 1, "new", settings),
+        "add": lambda: service.add_requirement(repo, runner, session, Category.CRITICAL, "t"),
+        "update": lambda: service.update_requirement(repo, runner, session, 1, "new"),
         "reorder": lambda: service.reorder_requirements(repo, runner, session, _lists([1], [3, 2], [])),
         "delete": lambda: service.delete_requirement(repo, runner, session, 1),
     }
@@ -402,13 +387,13 @@ async def test_change_cancels_the_runner_after_the_checks_and_before_the_write( 
     ],
 )
 async def test_refused_change_neither_cancels_nor_writes(  # noqa: PLR0913, PLR0917 - fixtures + params
-    repo, runner, settings, change, current, text, code
+    repo, runner, change, current, text, code
 ):
     repo.get_requirement.return_value = current
     repo.list_requirements.return_value = [_stored(id=1)]
     work: dict[str, Callable[[], Awaitable[Any]]] = {
-        "add": lambda: service.add_requirement(repo, runner, _session(), Category.CRITICAL, text, settings),
-        "update": lambda: service.update_requirement(repo, runner, _session(), 1, text, settings),
+        "add": lambda: service.add_requirement(repo, runner, _session(), Category.CRITICAL, text),
+        "update": lambda: service.update_requirement(repo, runner, _session(), 1, text),
         "reorder": lambda: service.reorder_requirements(repo, runner, _session(), _lists([2], [], [])),
         "delete": lambda: service.delete_requirement(repo, runner, _session(), 2),
         "delete_only": lambda: service.delete_requirement(repo, runner, _session(), 1),

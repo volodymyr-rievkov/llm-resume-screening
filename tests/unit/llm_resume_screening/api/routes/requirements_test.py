@@ -4,7 +4,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from llm_resume_screening.domain.models import Category, Requirement
-from llm_resume_screening.domain.rules import allowed_chars
+from llm_resume_screening.domain.rules import MAX_REQUIREMENT_CHARS, allowed_chars
 from llm_resume_screening.llm.client import LlmProviderError, LlmRateLimitError, LlmTransientError
 from llm_resume_screening.services import requirements_service
 from llm_resume_screening.services.errors import AppError, ErrorCode
@@ -65,9 +65,9 @@ async def test_get_says_where_a_quote_is_in_the_vacancy(http, repo, use_session,
     assert item["quote_place"] == place
 
 
-async def test_text_too_long_flag_flips_one_char_over_the_allowed_length(http, repo, settings, use_session):
+async def test_text_too_long_flag_flips_one_char_over_the_allowed_length(http, repo, use_session):
     session = use_session()
-    limit = allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
+    limit = allowed_chars(MAX_REQUIREMENT_CHARS)
     at_limit = _requirement(session, text="x" * limit)
     over = _requirement(session, text="x" * (limit + 1))
     repo.list_requirements.return_value = [at_limit, over]
@@ -118,9 +118,7 @@ async def test_extract_maps_errors(http, mocker: MockerFixture, use_session, err
     assert response.headers.get("Retry-After") == retry_after
 
 
-async def test_post_adds_and_answers_201_with_the_list(  # noqa: PLR0913, PLR0917 - one fixture per collaborator
-    http, mocker: MockerFixture, repo, runner, settings, use_session
-):
+async def test_post_adds_and_answers_201_with_the_list(http, mocker: MockerFixture, repo, runner, use_session):
     session = use_session()
     items = _store(repo, session)
     add = mocker.patch.object(requirements_service, "add_requirement")
@@ -128,7 +126,7 @@ async def test_post_adds_and_answers_201_with_the_list(  # noqa: PLR0913, PLR091
     response = await http.post(_url(session), json={"category": "must_have", "text": "Python"})
 
     assert (response.status_code, response.json()) == (201, _listing(items))
-    add.assert_awaited_once_with(repo, runner, session, Category.MUST_HAVE, "Python", settings)
+    add.assert_awaited_once_with(repo, runner, session, Category.MUST_HAVE, "Python")
 
 
 async def test_post_rejects_unknown_category_with_default_422(http, use_session):
@@ -149,9 +147,7 @@ async def test_post_passes_service_error_through(http, mocker: MockerFixture, us
     assert (response.status_code, response.json()["detail"]["code"]) == (422, "invalid_requirement")
 
 
-async def test_patch_changes_the_text_and_answers_with_the_list(  # noqa: PLR0913, PLR0917 - one fixture per collaborator
-    http, mocker: MockerFixture, repo, runner, settings, use_session
-):
+async def test_patch_changes_the_text_and_answers_with_the_list(http, mocker: MockerFixture, repo, runner, use_session):
     session = use_session()
     items = _store(repo, session)
     update = mocker.patch.object(requirements_service, "update_requirement")
@@ -159,7 +155,7 @@ async def test_patch_changes_the_text_and_answers_with_the_list(  # noqa: PLR091
     response = await http.patch(_url(session, "/7"), json={"text": "new"})
 
     assert (response.status_code, response.json()) == (200, _listing(items))
-    update.assert_awaited_once_with(repo, runner, session, 7, "new", settings)
+    update.assert_awaited_once_with(repo, runner, session, 7, "new")
 
 
 @pytest.mark.parametrize("body", [{}, {"text": None}, {"category": "critical"}, {"included": False}])
@@ -171,9 +167,9 @@ async def test_patch_without_a_text_is_rejected(http, mocker: MockerFixture, use
     update.assert_not_awaited()
 
 
-async def test_patch_flags_too_long_text(http, mocker: MockerFixture, repo, settings, use_session):
+async def test_patch_flags_too_long_text(http, mocker: MockerFixture, repo, use_session):
     session = use_session()
-    limit = allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
+    limit = allowed_chars(MAX_REQUIREMENT_CHARS)
     repo.list_requirements.return_value = [_requirement(session, text="x" * (limit + 1))]
     repo.list_unrated_requirement_ids.return_value = set()
     mocker.patch.object(requirements_service, "update_requirement")

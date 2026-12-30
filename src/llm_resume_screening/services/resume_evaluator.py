@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from llm_resume_screening.config import LlmProfile, Settings
 from llm_resume_screening.domain.models import Category, FrozenModel, RatingDraft, Requirement
-from llm_resume_screening.domain.rules import allowed_chars
+from llm_resume_screening.domain.rules import MAX_EXPLANATION_CHARS, MAX_QUOTE_CHARS, allowed_chars
 from llm_resume_screening.llm.client import LlmError, LlmProviderClient, LlmRateLimitError, LlmRequest
 from llm_resume_screening.llm.prompts import EvaluationProblem, build_evaluation_system, build_evaluation_user
 from llm_resume_screening.llm.retry import Sleep, call_with_retries
@@ -36,25 +36,25 @@ def send_order(requirements: Sequence[Requirement]) -> list[tuple[str, Requireme
     return [(f"R{index}", requirement) for index, requirement in enumerate(ordered, start=1)]
 
 
-def _explanation_problems(item: RatingItem, settings: Settings) -> Problems:
-    limit = allowed_chars(settings.max_explanation_chars, settings.length_tolerance_percent)
+def _explanation_problems(item: RatingItem) -> Problems:
+    limit = allowed_chars(MAX_EXPLANATION_CHARS)
     return (EvaluationProblem.EXPLANATION_INVALID,) if not item.explanation or len(item.explanation) > limit else ()
 
 
-def _quote_problems(item: RatingItem, resume_text: str, settings: Settings) -> Problems:
+def _quote_problems(item: RatingItem, resume_text: str) -> Problems:
     if item.rating == 0:
         return ()
     if not item.quote:
         return (EvaluationProblem.QUOTE_MISSING,)
-    if len(item.quote) > allowed_chars(settings.max_quote_chars, settings.length_tolerance_percent):
+    if len(item.quote) > allowed_chars(MAX_QUOTE_CHARS):
         return (EvaluationProblem.QUOTE_TOO_LONG,)
     return () if quote_exists(item.quote, resume_text) else (EvaluationProblem.QUOTE_NOT_FOUND,)
 
 
-def _classify(item: RatingItem | None, resume_text: str, settings: Settings) -> Problems:
+def _classify(item: RatingItem | None, resume_text: str) -> Problems:
     if item is None:
         return (EvaluationProblem.MISSING,)
-    return (*_explanation_problems(item, settings), *_quote_problems(item, resume_text, settings))
+    return (*_explanation_problems(item), *_quote_problems(item, resume_text))
 
 
 def _first_items(response: RatingsResponse) -> dict[str, RatingItem]:
@@ -71,7 +71,6 @@ def _first_items(response: RatingsResponse) -> dict[str, RatingItem]:
 class _Context:
     client: LlmProviderClient
     resume_text: str
-    settings: Settings
     profile: LlmProfile
     sleep: Sleep
 
@@ -91,7 +90,7 @@ class _Progress:
             item = items.get(llm_id)
             if item is not None and item.explanation:
                 self.last_item[llm_id] = item
-            if found := _classify(item, ctx.resume_text, ctx.settings):
+            if found := _classify(item, ctx.resume_text):
                 self.problems[llm_id] = found
             else:
                 self.accepted[llm_id] = items[llm_id]
@@ -102,8 +101,8 @@ async def _request_ratings(
 ) -> dict[str, RatingItem] | None:
     """One request for the pending ids; None when the response is structurally invalid."""
     request = LlmRequest(
-        system=build_evaluation_system(ctx.settings),
-        user=build_evaluation_user(pending, ctx.resume_text, ctx.settings, problems),
+        system=build_evaluation_system(),
+        user=build_evaluation_user(pending, ctx.resume_text, problems),
         schema_name=RATINGS_SCHEMA_NAME,
         schema=ratings_schema([llm_id for llm_id, _ in pending]),
     )
@@ -179,5 +178,5 @@ async def evaluate_resume(
     sleep: Sleep = asyncio.sleep,
 ) -> EvaluationOutcome:
     ordered = send_order(requirements)
-    ctx = _Context(client, resume_text, settings, settings.evaluation_llm, sleep)
+    ctx = _Context(client, resume_text, settings.evaluation_llm, sleep)
     return _assemble(ordered, await _collect(ctx, ordered), ctx)

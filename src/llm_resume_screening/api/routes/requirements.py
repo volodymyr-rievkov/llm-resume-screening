@@ -33,11 +33,11 @@ from llm_resume_screening.storage.repository import Repository
 router = APIRouter(prefix="/sessions/{session_id}/requirements")
 
 
-async def _current(repo: Repository, session: Session, settings: Settings) -> RequirementsOut:
+async def _current(repo: Repository, session: Session) -> RequirementsOut:
     """The whole list: one change can alter other requirements."""
     requirements = await repo.list_requirements(session.id)
     unrated_ids = await repo.list_unrated_requirement_ids(session.id)
-    return RequirementsOut.from_domain(requirements, unrated_ids, settings, session.vacancy_text or "")
+    return RequirementsOut.from_domain(requirements, unrated_ids, session.vacancy_text or "")
 
 
 @router.post("/extract")
@@ -56,7 +56,7 @@ async def extract_requirements(  # noqa: PLR0913, PLR0917 - one dependency per c
     async def extract() -> RequirementsOut:
         async with locks.hold(repo, session.id) as fresh:
             await requirements_service.run_extraction(repo, client, runner, fresh, settings, replace=replace)
-            return await _current(repo, fresh, settings)
+            return await _current(repo, fresh)
 
     return await registry.run(session.id, extract())
 
@@ -65,37 +65,34 @@ async def extract_requirements(  # noqa: PLR0913, PLR0917 - one dependency per c
 async def list_requirements(
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
-    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> RequirementsOut:
-    return await _current(repo, session, settings)
+    return await _current(repo, session)
 
 
 @router.post("", status_code=HTTPStatus.CREATED)
-async def add_requirement(  # noqa: PLR0913, PLR0917 - one dependency per collaborator
+async def add_requirement(
     body: RequirementIn,
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
-    settings: Annotated[Settings, Depends(get_app_settings)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> RequirementsOut:
     async with locks.hold(repo, session.id) as fresh:
-        await requirements_service.add_requirement(repo, runner, fresh, body.category, body.text, settings)
-        return await _current(repo, fresh, settings)
+        await requirements_service.add_requirement(repo, runner, fresh, body.category, body.text)
+        return await _current(repo, fresh)
 
 
 @router.put("/order")
-async def reorder_requirements(  # noqa: PLR0913, PLR0917 - one dependency per collaborator
+async def reorder_requirements(
     body: RequirementsOrder,
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
-    settings: Annotated[Settings, Depends(get_app_settings)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> RequirementsOut:
     async with locks.hold(repo, session.id) as fresh:
         await requirements_service.reorder_requirements(repo, runner, fresh, body)
-        return await _current(repo, fresh, settings)
+        return await _current(repo, fresh)
 
 
 @router.patch("/{requirement_id}")
@@ -105,23 +102,21 @@ async def update_requirement(  # noqa: PLR0913, PLR0917 - one dependency per col
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
-    settings: Annotated[Settings, Depends(get_app_settings)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> RequirementsOut:
     async with locks.hold(repo, session.id) as fresh:
-        await requirements_service.update_requirement(repo, runner, fresh, requirement_id, body.text, settings)
-        return await _current(repo, fresh, settings)
+        await requirements_service.update_requirement(repo, runner, fresh, requirement_id, body.text)
+        return await _current(repo, fresh)
 
 
 @router.delete("/{requirement_id}")
-async def delete_requirement(  # noqa: PLR0913, PLR0917 - one dependency per collaborator
+async def delete_requirement(
     requirement_id: int,
     session: Annotated[Session, Depends(get_active_session)],
     repo: Annotated[Repository, Depends(get_repository)],
     runner: Annotated[EvaluationRunner, Depends(get_runner)],
-    settings: Annotated[Settings, Depends(get_app_settings)],
     locks: Annotated[SessionLocks, Depends(get_session_locks)],
 ) -> RequirementsOut:
     async with locks.hold(repo, session.id) as fresh:
         await requirements_service.delete_requirement(repo, runner, fresh, requirement_id)
-        return await _current(repo, fresh, settings)
+        return await _current(repo, fresh)

@@ -51,9 +51,7 @@ Each item needs its own spec later.
 9. Rate-limit pause in the UI and a resumable queue (§8).
 10. A message when a resume exceeds the model's context window (§8).
 11. A separate list of not-analyzed candidates ordered by preliminary score (§7); depends on 1 and 3.
-12. Tune the per-task LLM values on real provider calls before the defense: `<T>_LLM_MAX_OUTPUT_TOKENS` (start
-    values in 3.1), the retry settings and the reasoning effort; record the chosen values and why in 7.4 (the
-    timeout and prompt texts are recorded there already).
+12. Tuning the per-task LLM values on real provider calls: delivered, values in 3.1, measurements in 7.4.
 13. Logging: the project has no logging yet. At least log the raw provider error (7.1 keeps it as `__cause__` of
     the `LlmProviderError`) for operators, since the user only sees a fixed message.
 14. Upload size before parsing: the multipart parser writes the whole request body to a temporary file before
@@ -66,6 +64,12 @@ Each item needs its own spec later.
     although the prompt (7.3) asks to list each once; nothing in the code checks it. A duplicate takes a category slot
     and counts twice in the score; in the prototype the recruiter excludes or deletes it. Decided: the full system
     detects duplicates with a semantic check. Open there: whether to merge the items or only flag them.
+17. Rating quality, found in the real calls of 7.4:
+    - The extraction shortens lists: "SQL, NoSQL, search engines, …" became "various data storage technologies", and
+      the evaluation, which sees only that text, gave 2 for SQL databases alone. Open: keep the list in the requirement
+      text (preferred: the recruiter sees and edits exactly what is rated) or send the vacancy quote to the evaluation too.
+    - Years of experience are summed inaccurately from dates (about 2.6 years accepted as "3+").
+    - Ratings vary between runs (2 of 32 in a repeat). Open: whether `temperature=0` reduces it.
 
 Dropped: flags for results from mixed models (§9); recruiter-added masks (§6); a page limit for files (§4).
 

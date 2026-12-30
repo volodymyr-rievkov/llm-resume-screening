@@ -362,14 +362,14 @@ announcements name the requirement and the column.
     | {state: "reading"} | {state: "too_long"; text: string; over: number}
     | {state: "duplicate"; of: string} | {state: "rejected"; reason: string})
   ```
-- List: heading "Resumes" with "9 of 50", local rows first, then the server's resumes.
+- List: heading "Resumes" with "9 of 10", local rows first, then the server's resumes.
 
   | Row | Shown | Actions |
   |---|---|---|
   | reading | "Reading" with a spinner | – |
   | too long | "2,634 characters over", "1 character over" (warning) | "Shorten"; ✕ "Do not add" |
   | duplicate | "Same text as {filename}" (neutral) | ✕ "Dismiss" |
-  | rejected | the reason (error): "Format not supported", "Larger than 5 MB", "No text found", "Limit of 50 resumes reached", else the server's message | ✕ "Dismiss" |
+  | rejected | the reason (error): "Format not supported", "Larger than 5 MB", "No text found", "Limit of 10 resumes reached", else the server's message | ✕ "Dismiss" |
   | pending / processing / done / failed | "Ready" / "Evaluating" / "Evaluated" / "Evaluation failed" (`title` = the error); also "Shortened to 10,000 characters" when `shortened` | click on the name: panel with the text (11.9); ✕ "Remove", disabled while processing |
 
 - **Too long:** nothing is cut without consent. Notice above the list: "{n} resumes over the 10,000 character limit. Shortening

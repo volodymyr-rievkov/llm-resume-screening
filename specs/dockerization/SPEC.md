@@ -137,7 +137,7 @@ server {
 - `client_max_body_size 0`: no limit here; the backend answers `file_too_large`.
 - `resolver` (Docker's DNS) with a variable: the address is looked up while running. A fixed name is resolved only once, so a recreated
   backend with a new address would give 502 until nginx restarts. The path is passed on unchanged because `proxy_pass` has no URI.
-- `proxy_read_timeout`: one extraction may take 3 attempts × (3 calls × 30 s + 2 waits × 5 s) = 300 s with the default settings; the default of 60 s would cut it.
+- `proxy_read_timeout`: one extraction may take 3 attempts × (3 calls × 15 s + 2 waits × 5 s) = 165 s with the default settings; the default of 60 s would cut it.
 - `try_files` answers links such as `/s/{id}/requirements` with the page.
 - `no-cache` makes the browser revalidate, so a rebuilt page never refers to old file names.
 

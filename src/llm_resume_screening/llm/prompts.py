@@ -6,9 +6,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, Requirement
-from llm_resume_screening.domain.rules import CATEGORY_LIMITS
+from llm_resume_screening.domain.rules import (
+    CATEGORY_LIMITS,
+    MAX_EXPLANATION_CHARS,
+    MAX_QUOTE_CHARS,
+    MAX_REQUIREMENT_CHARS,
+)
 
 
 class ExtractionProblem(StrEnum):
@@ -93,56 +97,55 @@ def _without_delimiters(text: str) -> str:
     return text
 
 
-def _limits(settings: Settings) -> dict[str, int]:
+def _limits() -> dict[str, int]:
     return {
-        "max_requirement_chars": settings.max_requirement_chars,
-        "max_quote_chars": settings.max_quote_chars,
-        "max_explanation_chars": settings.max_explanation_chars,
+        "max_requirement_chars": MAX_REQUIREMENT_CHARS,
+        "max_quote_chars": MAX_QUOTE_CHARS,
+        "max_explanation_chars": MAX_EXPLANATION_CHARS,
         "max_critical": CATEGORY_LIMITS[Category.CRITICAL],
         "max_must_have": CATEGORY_LIMITS[Category.MUST_HAVE],
         "max_nice_to_have": CATEGORY_LIMITS[Category.NICE_TO_HAVE],
     }
 
 
-def _reasons[P: StrEnum](texts: Mapping[P, str], problems: Sequence[P], settings: Settings) -> list[str]:
+def _reasons[P: StrEnum](texts: Mapping[P, str], problems: Sequence[P]) -> list[str]:
     """Reason texts in enum declaration order, whatever order `problems` came in."""
-    return [text.format(**_limits(settings)) for problem, text in texts.items() if problem in problems]
+    return [text.format(**_limits()) for problem, text in texts.items() if problem in problems]
 
 
 def _dump(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def build_extraction_system(settings: Settings) -> str:
-    return EXTRACTION_SYSTEM.format(**_limits(settings))
+def build_extraction_system() -> str:
+    return EXTRACTION_SYSTEM.format(**_limits())
 
 
 def build_extraction_user(vacancy_text: str) -> str:
     return f"<vacancy>\n{_without_delimiters(vacancy_text)}\n</vacancy>"
 
 
-def build_repair_user(items: Sequence[RepairPromptItem], vacancy_text: str, settings: Settings) -> str:
+def build_repair_user(items: Sequence[RepairPromptItem], vacancy_text: str) -> str:
     payload = [
         {
             "id": item.llm_id,
             "category": item.category.value,
             "text": item.text,
             "quote": item.quote,
-            "problems": _reasons(EXTRACTION_REASONS, item.problems, settings),
+            "problems": _reasons(EXTRACTION_REASONS, item.problems),
         }
         for item in items
     ]
     return f"{REPAIR_HEADER}\nProblems:\n{_dump(payload)}\n\n<vacancy>\n{_without_delimiters(vacancy_text)}\n</vacancy>"
 
 
-def build_evaluation_system(settings: Settings) -> str:
-    return EVALUATION_SYSTEM.format(**_limits(settings))
+def build_evaluation_system() -> str:
+    return EVALUATION_SYSTEM.format(**_limits())
 
 
 def build_evaluation_user(
     requirements: Sequence[tuple[str, Requirement]],
     resume_text: str,
-    settings: Settings,
     problems: Mapping[str, Sequence[EvaluationProblem]] | None = None,
 ) -> str:
     payload = [{"id": llm_id, "text": requirement.text} for llm_id, requirement in requirements]
@@ -150,7 +153,7 @@ def build_evaluation_user(
     if not problems:
         return body
     parts = [
-        f"{llm_id}: {', '.join(_reasons(EVALUATION_REASONS, problems[llm_id], settings))}"
+        f"{llm_id}: {', '.join(_reasons(EVALUATION_REASONS, problems[llm_id]))}"
         for llm_id, _ in requirements
         if llm_id in problems
     ]
