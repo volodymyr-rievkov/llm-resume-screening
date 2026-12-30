@@ -60,6 +60,51 @@ a workflow and its jobs begins with the part. What concerns the whole repository
 | `pre-commit-checks.yaml`, `commit-msg-checks.yaml` | the same names | the hooks on all files; the commit messages |
 | `backend-coverage-check.yaml`, `frontend-coverage-check.yaml` | `backend`; `frontend` | only called by the test workflow of the part |
 
+**When they run:** only on pull requests to `master`, whose required checks are the gate before a merge. No run after the merge: a pull request is
+already tested merged with `master`. A new push to a pull request cancels the runs of the push before it; every workflow with the
+`pull_request` trigger has
+
+```yaml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+```
+
+The two coverage workflows have none: a called workflow would get the group of its caller and cancel it.
+
+**Time limits:** every job has `timeout-minutes`, about three times its longest successful run, rounded up to a minute and at least 2, because
+GitHub itself is sometimes slow. Measured on 2026-12-30 over 62 runs:
+
+| Job | Runs | Median | Longest | Limit |
+|---|---|---|---|---|
+| `backend-unit-tests` | 5 | 35 s | 41 s | 3 min |
+| `backend-integration-tests` | 5 | 20 s | 24 s | 2 min |
+| `backend` (coverage) | 5 | 12 s | 14 s | 2 min |
+| `frontend` (coverage) | 5 | 5 s | 9 s | 2 min |
+| `pre-commit-checks` | 15 | 31 s | 37 s | 2 min |
+| `commit-msg-checks` | 15 | 24 s | 31 s | 2 min |
+| `frontend-lint` | 5 | 18 s | 20 s | 2 min |
+| `e2e-playwright` | 4 | 38 s | 48 s | 3 min |
+| `backend-docker-build` | 1 | 27 s | 27 s | 3 min |
+| `frontend-docker-build` | 1 | 21 s | 21 s | 3 min |
+| `frontend-unit-tests` | 5 | 68 s | 78 s | 3 min |
+
+The Docker builds have only one run, so they get more room. `frontend-unit-tests` keeps the 3 minutes it had, more than twice its longest run.
+
+**Caches:** `uv` and npm packages through their setup actions. `pre-commit-checks` and `commit-msg-checks` also cache the hook environments, in a step before
+the hooks run:
+
+```yaml
+      - name: Cache the hook environments
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: ${{ github.job }}-${{ env.pythonLocation }}-${{ hashFiles('.pre-commit-config.yaml') }}
+```
+
+The job is in the key because each installs other hooks, the Python location because the environments depend on it. Docker layers are not cached:
+the images build in 15–20 s without it.
+
 **Coverage:** the thresholds are only in the two coverage workflows; their values are read there and not repeated in the documents. Each is a reusable workflow
 called by the tests of its part, because reports are shared only within one run. They are two files, not one with a job for each part: a call would show the job
 of the other part as skipped.

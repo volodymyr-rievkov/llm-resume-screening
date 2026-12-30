@@ -7,11 +7,16 @@ permissions:
   contents: read
   pull-requests: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   commit-msg-checks:
     name: commit-msg-checks
     if: ${{ !github.event.repository.is_template }}
     runs-on: ubuntu-latest
+    timeout-minutes: 2
 
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +33,12 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --locked
+
+      - name: Cache the hook environments
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: ${{ github.job }}-${{ env.pythonLocation }}-${{ hashFiles('.pre-commit-config.yaml') }}
 
       - name: Check commit messages
         run: |

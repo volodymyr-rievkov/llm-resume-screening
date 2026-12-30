@@ -265,7 +265,7 @@ Only the notes of the two frontend variables change; names and values stay:
 
 ## 8. CI
 
-Two workflows on pull requests to `master`, with `permissions: contents: read`, `timeout-minutes: 5`, the `is_template` condition of the
+Two workflows on pull requests to `master`, with `permissions: contents: read`, `timeout-minutes: 3`, the `is_template` condition of the
 others and `actions/checkout@v4`. No image is pushed.
 
 | Workflow and job | Steps |

@@ -513,7 +513,7 @@ The integration tests of the backend keep `FakeLlmClient`: it runs in the same p
 - No retries, so that an unstable test is seen. A trace is kept only for a failed test.
 
 **CI:** a separate workflow `.github/workflows/e2e-playwright.yaml` on pull requests to `master`: Node, `npm ci`, the browser, `npm run e2e`; no Python and no uv. The test run stops after 2 minutes
-(`globalTimeout`, so that the report is still written), the job after 5. Only on failure it uploads the HTML report, which holds the traces, for 3 days.
+(`globalTimeout`, so that the report is still written), the job after 3 (13.1). Only on failure it uploads the HTML report, which holds the traces, for 3 days.
 
 ## 12. Running the services
 

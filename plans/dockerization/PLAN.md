@@ -9,7 +9,7 @@ silent, stop and report.
 - Follow CLAUDE.md. Docker files have no unit tests: their "red" is the named command failing before the change, with its output in the report.
 - Gate before every commit: `uv run pre-commit run --all-files`, `uv run pytest -m unit`, `uv run pytest -m integration`; after a change under
   `frontend/` also `npm run check` and `npm run build` there.
-- Sessions 2–6 need a running Docker Desktop. If `docker info` fails, stop and report.
+- Sessions 2–7 need a running Docker Desktop. If `docker info` fails, stop and report.
 - Compose reads the user's `.env`. Never open or print it, never run `docker compose config` without `--quiet`, and make no request that calls the LLM.
 - Stop only containers of this project. Run `docker compose down -v` only on a volume this work created, never after the user has begun to use the application in it.
 - Commit headers follow `commitlint.config.js` (types `ci`, `docs`, `feature`, `fix`, `refactor`, `revert`, `test`; a scope and a body are required).
@@ -181,8 +181,26 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 - [x] Done
 - [ ] Approved
 
+### Session 8: Faster and safer CI
+- Goal: `specs/resume-screening-prototype/testing.md` §13.1 "When they run", "Time limits", "Caches"; `ui.md` §11.11; SPEC §8.
+- Files to touch, all in `.github/workflows/`:
+  - `concurrency` before `jobs` in the eight workflows with the `pull_request` trigger; not in `backend-coverage-check.yaml` and `frontend-coverage-check.yaml`.
+  - `timeout-minutes` after `runs-on` in all eleven jobs, with the values of the table.
+  - The cache step in `pre-commit-checks.yaml` and `commit-msg-checks.yaml`, before the step that runs the hooks.
+- Before the change, from the run of commit `140f617`: "Run all pre-commit checks" 14 s, "Check commit messages" 10 s.
+- Checks:
+  1. `actionlint` (its Docker image) reports nothing for the workflows.
+  2. Push. All eleven required checks are green, the coverage jobs among them.
+  3. Run `pre-commit-checks` and `commit-msg-checks` again (`gh run rerun`): the cache is restored. Compare the whole jobs, not only the hook step, because
+     restoring takes time too. If neither job gets faster, remove the cache step and its text in the spec, and say so.
+  4. Cancelling: the push of the "Done" mark comes while the runs of an earlier push still go; those end as `cancelled`, the new ones are green.
+- Out of scope: runs on `master`, path filters, Docker layer caches, the speed of Vitest.
+- Commit: `ci(workflows): cancel old runs, limit every job and cache the hooks`
+- [ ] Done
+- [ ] Approved
+
 ## Pull request
 
 1. All gates and `npm run e2e` locally, then push and open the PR from `.github/pull_request_template.md`. Say in it that the tests of the removed script went with it.
 2. `gh pr checks <number> --watch` until green. The new workflows run on GitHub for the first time here.
-3. After the first green run, and only with the user's approval: add `backend-docker-build` and `frontend-docker-build` to the required checks of `master`.
+3. Done on 2026-12-30: `backend-docker-build` and `frontend-docker-build` are required checks of `master`, `frontend-api-types` is not any more.
