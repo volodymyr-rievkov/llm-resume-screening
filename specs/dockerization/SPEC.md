@@ -11,6 +11,7 @@ In scope:
 3. Removal of `scripts/services.py` and of `make status`; `make start` and `make stop` now run Docker Compose.
 4. New Makefile targets, README, two CI workflows.
 5. End-to-end tests against the backend's image instead of a Python script: the prototype's [`ui.md`](../resume-screening-prototype/ui.md) 11.11.
+6. A committed `openapi.json` as the only link between backend and frontend: `ui.md` 11.2.
 
 Out of scope: publishing images, deployment, TLS, authentication, hot reload in containers, end-to-end tests against the frontend's container, Compose in CI.
 
@@ -26,6 +27,9 @@ Decisions agreed with the user on 2026-12-29 and, after the review, on 2026-12-3
 | `make start` and `make stop` act on both services, `start-*` and `stop-*` on one; no `build-*` | starting already builds |
 | CI has one workflow per image; each builds, starts and checks its own image, without Compose | Compose is a local tool |
 | End-to-end tests replace the LLM provider (a Node server), not the backend | the frontend's tests need no Python; the real image and the real provider client are tested too |
+| `openapi.json` is in the root and committed; the backend writes it, the frontend reads it | neither part writes into the other's folder or needs its tools |
+| A pre-commit hook updates `openapi.json`; `schema.d.ts` is not in git, npm scripts generate it | no step to remember, no second generated file in git |
+| The frontend image is built without a type check | its build context has no `openapi.json`, and types are dropped in a build anyway; CI checks them |
 | Integration tests keep `FakeLlmClient` | same process and language; each test scripts its answers |
 
 ## 2. Health endpoint
@@ -35,7 +39,7 @@ Decisions agreed with the user on 2026-12-29 and, after the review, on 2026-12-3
 - `api/schemas.py`: `class HealthOut(BaseModel)` with `status: Literal["ok"]`.
 - `api/app.py`: `health` joins the modules that are included with `API_PREFIX`.
 - Response: 200 `{"status": "ok"}`. No error answer of its own: before the lifespan is ready the port does not accept connections.
-- The OpenAPI schema changes, so `frontend/src/api/schema.d.ts` is regenerated with `npm run api:types`.
+- The OpenAPI schema changes, so `openapi.json` is regenerated (`ui.md` 11.2).
 - `frontend/playwright.config.ts`: the backend's `webServer.url` becomes `${BACKEND_URL}/api/health`.
 
 ## 3. Backend image
@@ -94,7 +98,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-RUN npm run build
+RUN npx vite build
 
 FROM nginx:1.30-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
@@ -103,6 +107,7 @@ RUN nginx -t
 EXPOSE 80
 ```
 
+`npx vite build` and not `npm run build`: that one also checks types and needs `../openapi.json`, which is outside the build context.
 `nginx -t` makes the build fail on a broken configuration. The image's own command starts nginx. The nginx image already has `curl` for the health check of Compose (section 5).
 
 ### 4.2 `frontend/nginx.conf`
@@ -142,7 +147,6 @@ server {
 node_modules
 dist
 coverage
-openapi.json
 playwright-report
 test-results
 blob-report
@@ -216,7 +220,7 @@ volumes:
 
 ### 6.1 Makefile
 
-`SERVICES` and `status` are removed. `start`, `stop` and the targets for one service run Docker Compose, the `dev-*` targets are new; all others stay. Every line
+`SERVICES`, `status` and `api-types` are removed. `start`, `stop` and the targets for one service run Docker Compose, the `dev-*` targets and `api-schema` are new; all others stay. Every line
 still works in `cmd` and in `sh`. `.PHONY` and `help` list the new set.
 
 | Target | Runs | Help text |
@@ -229,6 +233,7 @@ still works in `cmd` and in `sh`. `.PHONY` and `help` list the new set.
 | `stop-frontend` | `docker compose stop frontend` | stop the frontend container |
 | `dev-backend` | `uv run uvicorn llm_resume_screening.api.app:create_app --factory --reload --reload-dir src --port 8000` | run the backend locally with reload |
 | `dev-frontend` | `npm --prefix frontend run dev` | run the frontend locally with reload |
+| `api-schema` | `uv run python scripts/export_openapi.py openapi.json` | regenerate the API schema |
 
 Each `start-*` and `stop-*` target acts on its own service only: `--no-deps` keeps `start-frontend` from starting the backend. Without a backend the page opens and
 `/api` answers 502 until one runs; the frontend needs no restart then (4.2).
@@ -320,4 +325,5 @@ CI does not check `docker-compose.yml` or the proxy of nginx. Section 9 does, on
 8. The Makefile targets work from PowerShell and Git Bash; nothing refers to the removed script, except the history in the prototype's plans.
 9. No Dockerfile has a `HEALTHCHECK`. `up --wait` fails within 30 s when the backend process hangs.
 10. `npm run e2e` passes without Python and uv, and leaves no container behind; after a killed run the next one passes.
-11. All local gates and all checks of the pull request are green.
+11. After a change of the API one repeated commit is enough to update `openapi.json`; no frontend script and no frontend workflow uses Python or uv.
+12. All local gates and all checks of the pull request are green.

@@ -35,7 +35,7 @@ frontend/
     index.css                   Tailwind import and design tokens (11.3)
     app/App.tsx                 routes (11.4)
     app/query-client.ts         createQueryClient()
-    api/schema.d.ts             generated, never edited
+    api/schema.d.ts             generated, never edited, not in git
     api/client.ts               openapi-fetch client, request()
     api/errors.ts               ApiError, toApiError
     api/types.ts                short names for generated types
@@ -59,7 +59,7 @@ Tests sit next to the file they test (`board.ts` → `board.test.ts`). Path alia
 
 `npm run` scripts: `dev` (`vite`), `build` (`tsc -b && vite build`), `lint` (`biome check .`), `format` (`biome check
 --write .`), `typecheck` (`tsc -b --noEmit`), `test` (`vitest run --coverage`), `test:unit` (`vitest run`), `test:watch` (`vitest`), `check` (lint,
-typecheck, test), `api:types` (11.2), `e2e` (`playwright test`), `e2e:install` (its browser).
+typecheck, test), `api:types` (11.2; also run by `predev`, `pretypecheck`, `prebuild`), `e2e` (`playwright test`), `e2e:install` (its browser).
 
 `dev-server.ts`: `devServer(env: Record<string, string>)` returns Vite's `server` options `{host: "127.0.0.1", port, strictPort: true, proxy:
 {"/api": backend}}` from `FRONTEND_PORT` and `BACKEND_URL` with the defaults of 3.2 (`||`, so an empty value counts as missing).
@@ -71,11 +71,15 @@ white document with a check mark in `#5b2bd9`. Drawn by hand, no dependency.
 
 ### 11.2 API access
 
-- **Generated types.** `scripts/export_openapi.py <output path>` builds `create_app(Settings(_env_file=None,
+- **The contract** between the two parts is `openapi.json` in the root of the repository, committed. The backend writes it, the frontend only reads
+  it; neither writes into the other's folder or runs the other's tools.
+- **Backend side.** `scripts/export_openapi.py <output path>` builds `create_app(Settings(_env_file=None,
   extraction_llm_api_key="unused", evaluation_llm_api_key="unused"))` and writes `app.openapi()` as JSON (indent 2,
-  UTF-8). It starts nothing and reads no `.env`. `npm run api:types` = `uv run ../scripts/export_openapi.py openapi.json
-  && openapi-typescript openapi.json -o src/api/schema.d.ts`; `frontend/openapi.json` is gitignored. CI regenerates the
-  file and fails when it differs from the committed one.
+  UTF-8). It starts nothing and reads no `.env`. The pre-commit hook `api-schema` runs it with `openapi.json` when a commit changes a Python file in
+  `api/` or `domain/`; if the schema changed, the commit stops, and the file has to be added. By hand: `make api-schema`. A unit test compares the
+  committed file with the app's schema, for a change from elsewhere or a skipped hook.
+- **Frontend side.** `npm run api:types` = `openapi-typescript ../openapi.json -o src/api/schema.d.ts`. `predev`, `pretypecheck` and `prebuild` run it, so
+  nobody has to remember it. `schema.d.ts` is gitignored. An API change that breaks the frontend fails its type check.
 - `api/client.ts`: `createClient<paths>({baseUrl: window.location.origin})` (an absolute base: `fetch` in the tests
   rejects relative URLs). A middleware calls `markActivity()` (11.4) for every response to a path with
   `/sessions/{session_id}` whose status is neither 404 nor 5xx: the proxy itself answers 5xx while the backend is down, and then nothing
@@ -450,7 +454,6 @@ failed"; else "All resumes evaluated".
   | Workflow in `.github/workflows/` | Job | Runs |
   |---|---|---|
   | `frontend-lint.yaml` | `frontend-lint` | `npm run lint`, `npm run typecheck` |
-  | | `frontend-api-types` | `npm run api:types`, `git diff --exit-code src/api/schema.d.ts` (needs Python) |
   | `frontend-tests.yaml` | `frontend-unit-tests` | `npm run test`; uploads the coverage report, kept for 1 day |
   | | `frontend-coverage` | `frontend-coverage-check.yaml` |
   | `e2e-playwright.yaml` | `e2e-playwright` | 11.11; it also builds the frontend, so there is no separate build |
@@ -529,7 +532,7 @@ The containers, the local commands and the health endpoint: [`dockerization`](..
 | `test-ui-e2e` | `npm --prefix frontend run e2e` |
 | `pre-commit` | `uv run pre-commit run --all-files` |
 | `lint-ui` | `npm --prefix frontend run lint`; `npm --prefix frontend run typecheck` |
-| `api-types` | `npm --prefix frontend run api:types` |
+| `api-schema` | `uv run python scripts/export_openapi.py openapi.json` |
 
 `README.md`: what the application does, requirements, `.env` with the two keys, run with Docker, local development, tests and checks, the
 test-data-only warning. Every `make` target is also given as a plain command.

@@ -92,7 +92,8 @@ Use uv exclusively for all Python actions in this project.
 - **npm only** (no yarn, pnpm or bun), run inside `frontend/`; `package-lock.json` is committed.
 - **TDD applies** as above. Tests sit next to the file they test (`board.ts` → `board.test.ts`).
 - Test data comes from the builders in `src/test/factories.ts`. Answer requests with MSW instead of mocking hooks.
-- **Never edit generated files.** After an API change run `npm run api:types` and commit the result.
+- **Never edit generated files.** After an API change the pre-commit hook updates `openapi.json` (by hand: `make api-schema`); commit it.
+  The npm scripts generate `src/api/schema.d.ts` from it; that file is not in git.
 - **Don't write a backend limit in the frontend;** read it from the API.
 - **Gate:** `npm run check` and `npm run build`.
 

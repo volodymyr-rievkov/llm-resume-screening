@@ -4,7 +4,7 @@
 .PHONY: help install start stop start-backend stop-backend start-frontend stop-frontend \
 	dev-backend dev-frontend \
 	test-unit test-unit-cov test-integration test-integration-cov test-ui test-ui-cov test-ui-e2e \
-	pre-commit lint-ui api-types
+	pre-commit lint-ui api-schema
 
 help:
 	$(info install                 install dependencies, git hooks and the test browser)
@@ -25,7 +25,7 @@ help:
 	$(info test-ui-e2e             end-to-end tests in a browser)
 	$(info pre-commit              all pre-commit checks)
 	$(info lint-ui                 frontend lint and type check)
-	$(info api-types               regenerate the frontend API types)
+	$(info api-schema              regenerate the API schema)
 	@cd .
 
 install:
@@ -86,5 +86,5 @@ lint-ui:
 	npm --prefix frontend run lint
 	npm --prefix frontend run typecheck
 
-api-types:
-	npm --prefix frontend run api:types
+api-schema:
+	uv run python scripts/export_openapi.py openapi.json

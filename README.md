@@ -93,7 +93,7 @@ No test calls the LLM provider or needs the keys.
 | End-to-end tests (Docker must be running) | `make test-ui-e2e` | `npm --prefix frontend run e2e` |
 | All pre-commit checks | `make pre-commit` | `uv run pre-commit run --all-files` |
 | Frontend lint and types | `make lint-ui` | `npm --prefix frontend run lint`<br>`npm --prefix frontend run typecheck` |
-| Regenerate the API types | `make api-types` | `npm --prefix frontend run api:types` |
+| Regenerate the API schema | `make api-schema` | `uv run python scripts/export_openapi.py openapi.json` |
 
 `make` without a target lists all commands.
 

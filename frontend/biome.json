@@ -8,7 +8,6 @@
       "!**/coverage",
       "!**/playwright-report",
       "!**/test-results",
-      "!openapi.json",
       "!src/api/schema.d.ts",
       "!src/components/ui"
     ]
