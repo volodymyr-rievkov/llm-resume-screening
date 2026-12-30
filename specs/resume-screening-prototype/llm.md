@@ -138,7 +138,7 @@ Schema names sent as `LlmRequest.schema_name`: `"requirements"` (extraction), `"
 
 ### 7.3 Prompts (`llm/prompts.py`)
 
-Exact texts; `{…}` are `str.format` fields filled from settings (base limits, never `allowed(...)`) and, for
+Exact texts; `{…}` are `str.format` fields filled from the rules (4.2; base limits, never `allowed(...)`) and, for
 `{max_critical}`, `{max_must_have}`, `{max_nice_to_have}`, from `CATEGORY_LIMITS` (4.2). Every JSON embedded in a
 user message is `json.dumps(value, ensure_ascii=False, separators=(",", ":"))` (compact, one line). The texts were
 compared with the previous ones on real calls (7.4).
@@ -148,11 +148,11 @@ Problem kinds and builders (prompts own every text sent to the LLM; services pas
 class ExtractionProblem(StrEnum): TEXT_INVALID = "text_invalid"; QUOTE_TOO_LONG = "quote_too_long"; QUOTE_NOT_FOUND = "quote_not_found"
 class EvaluationProblem(StrEnum): MISSING = "missing"; EXPLANATION_INVALID = "explanation_invalid"; QUOTE_MISSING = "quote_missing"; QUOTE_TOO_LONG = "quote_too_long"; QUOTE_NOT_FOUND = "quote_not_found"
 
-def build_extraction_system(settings: Settings) -> str
+def build_extraction_system() -> str
 def build_extraction_user(vacancy_text: str) -> str
-def build_repair_user(items: Sequence[RepairPromptItem], vacancy_text: str, settings: Settings) -> str
-def build_evaluation_system(settings: Settings) -> str
-def build_evaluation_user(requirements: Sequence[tuple[str, Requirement]], resume_text: str, settings: Settings,
+def build_repair_user(items: Sequence[RepairPromptItem], vacancy_text: str) -> str
+def build_evaluation_system() -> str
+def build_evaluation_user(requirements: Sequence[tuple[str, Requirement]], resume_text: str,
                           problems: Mapping[str, Sequence[EvaluationProblem]] | None = None) -> str
 
 @dataclass(frozen=True, slots=True)
@@ -193,7 +193,7 @@ Fields:
 ```
 User message: `"<vacancy>\n" + vacancy_text + "\n</vacancy>"`.
 
-Repair request (`build_repair_user(items, vacancy_text, settings)`): system is `EXTRACTION_SYSTEM`; user message:
+Repair request (`build_repair_user(items, vacancy_text)`): system is `EXTRACTION_SYSTEM`; user message:
 ```
 Some requirements you extracted are invalid. Fix only these. Keep each category and meaning.
 Problems:
@@ -224,7 +224,7 @@ Fields, in this order:
 - explanation: in English, at most {max_explanation_chars} characters, why the quote does or does not meet the requirement.
 - rating: 0, 1 or 2.
 ```
-User message (`build_evaluation_user(requirements, resume_text, settings, problems=None)`); the category is not
+User message (`build_evaluation_user(requirements, resume_text, problems=None)`); the category is not
 sent (the model needs only the id and the text):
 ```
 Requirements:

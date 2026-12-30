@@ -31,12 +31,8 @@ def env_example_path() -> Path:
 
 @pytest.fixture
 def settings() -> Settings:
-    """Explicit limits so boundary tests do not depend on defaults."""
+    """Explicit retry values, so tests do not depend on the defaults."""
     return SettingsFactory.build(
-        max_requirement_chars=100,
-        max_quote_chars=150,
-        max_explanation_chars=200,
-        length_tolerance_percent=5,
         extraction_llm_validation_retries=2,
         extraction_llm_max_retries=2,
         extraction_llm_retry_wait_seconds=30,

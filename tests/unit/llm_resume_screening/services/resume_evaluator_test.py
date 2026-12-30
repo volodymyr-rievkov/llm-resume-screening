@@ -4,8 +4,9 @@ from typing import Any
 
 import pytest
 
+from llm_resume_screening.domain import rules
 from llm_resume_screening.domain.models import Category, RatingDraft
-from llm_resume_screening.domain.rules import allowed_chars
+from llm_resume_screening.domain.rules import MAX_EXPLANATION_CHARS, MAX_QUOTE_CHARS, allowed_chars
 from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateLimitError, LlmTransientError
 from llm_resume_screening.llm.prompts import build_evaluation_system, build_evaluation_user
 from llm_resume_screening.llm.retry import Sleep
@@ -112,13 +113,12 @@ async def test_all_valid_one_call_maps_ids_back(sleep):
 
 
 async def test_first_request_uses_prompts_and_schema(sleep):
-    settings = SettingsFactory.build()
     _, client = await _run([_response(GOOD_1, GOOD_2)], sleep)
 
     request = client.requests[0]
     assert request.schema_name == "ratings"
-    assert request.system == build_evaluation_system(settings)
-    assert request.user == build_evaluation_user(list(zip(["R1", "R2"], REQUIREMENTS, strict=True)), RESUME, settings)
+    assert request.system == build_evaluation_system()
+    assert request.user == build_evaluation_user(list(zip(["R1", "R2"], REQUIREMENTS, strict=True)), RESUME)
     assert schema_ids(request.schema, "ratings") == ["R1", "R2"]
 
 
@@ -398,16 +398,15 @@ async def test_unknown_id_does_not_stand_in_for_missing_one(sleep):
 
 
 @pytest.mark.parametrize("tolerance", [0, 5, 20])
-async def test_length_boundary_accepted_without_retry(sleep, tolerance):
-    settings = SettingsFactory.build(length_tolerance_percent=tolerance)
-    explanation = "e" * allowed_chars(settings.max_explanation_chars, tolerance)
-    quote = "q" * allowed_chars(settings.max_quote_chars, tolerance)
+async def test_length_boundary_accepted_without_retry(mocker, sleep, tolerance):
+    mocker.patch.object(rules, "LENGTH_TOLERANCE_PERCENT", tolerance)
+    explanation = "e" * allowed_chars(MAX_EXPLANATION_CHARS)
+    quote = "q" * allowed_chars(MAX_QUOTE_CHARS)
 
     result, client = await _run(
         [_response(("R1", 2, explanation, quote), GOOD_2)],
         sleep,
         resume=f"{RESUME} {quote}",
-        length_tolerance_percent=tolerance,
     )
 
     assert len(client.requests) == 1
@@ -423,17 +422,16 @@ async def test_length_boundary_accepted_without_retry(sleep, tolerance):
         (5, "quote", QUOTE_LONG_REASON),
     ],
 )
-async def test_one_char_over_boundary_is_retried(sleep, tolerance, field, reason):
-    settings = SettingsFactory.build(length_tolerance_percent=tolerance)
-    limit = settings.max_explanation_chars if field == "explanation" else settings.max_quote_chars
-    over = "x" * (allowed_chars(limit, tolerance) + 1)
+async def test_one_char_over_boundary_is_retried(mocker, sleep, tolerance, field, reason):
+    mocker.patch.object(rules, "LENGTH_TOLERANCE_PERCENT", tolerance)
+    limit = MAX_EXPLANATION_CHARS if field == "explanation" else MAX_QUOTE_CHARS
+    over = "x" * (allowed_chars(limit) + 1)
     bad = ("R1", 2, over, "Python") if field == "explanation" else ("R1", 2, "ok", over)
 
     _, client = await _run(
         [_response(bad, GOOD_2), _response(("R1", 2, "ok", "Python"))],
         sleep,
         resume=f"{RESUME} {over}",
-        length_tolerance_percent=tolerance,
     )
 
     assert len(client.requests) == 2
@@ -448,7 +446,6 @@ async def test_length_between_base_limit_and_allowed_is_confirmed(sleep):
         [_response(("R1", 2, explanation, quote), GOOD_2)],
         sleep,
         resume=f"{RESUME} {quote}",
-        length_tolerance_percent=5,
     )
 
     assert len(client.requests) == 1

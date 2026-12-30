@@ -49,7 +49,7 @@ async def test_happy_extraction_with_cyrillic_quotes(settings: Settings, sleep: 
         ),
     ]
     (request,) = client.requests
-    assert request.system == build_extraction_system(settings)
+    assert request.system == build_extraction_system()
     assert request.user == build_extraction_user(VACANCY)
     assert request.schema_name == "requirements"
     assert request.schema == requirements_schema()

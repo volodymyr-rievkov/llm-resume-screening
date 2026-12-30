@@ -4,7 +4,7 @@ import asyncio
 
 from llm_resume_screening.config import Settings
 from llm_resume_screening.domain.models import Category, FrozenModel, RequirementSource, Session
-from llm_resume_screening.domain.rules import allowed_chars
+from llm_resume_screening.domain.rules import MAX_REQUIREMENT_CHARS, allowed_chars
 from llm_resume_screening.llm.client import LlmProviderClient
 from llm_resume_screening.llm.retry import Sleep
 from llm_resume_screening.services.errors import AppError, ErrorCode
@@ -13,9 +13,9 @@ from llm_resume_screening.services.requirements_extractor import extract_require
 from llm_resume_screening.storage.repository import NewRequirement, Repository
 
 
-def _clean_requirement_text(text: str, settings: Settings) -> str:
+def _clean_requirement_text(text: str) -> str:
     stripped = text.strip()
-    limit = allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
+    limit = allowed_chars(MAX_REQUIREMENT_CHARS)
     if not 1 <= len(stripped) <= limit:
         raise AppError(ErrorCode.INVALID_REQUIREMENT, f"Requirement text must be 1 to {limit} characters.")
     return stripped
@@ -58,17 +58,16 @@ async def run_extraction(  # noqa: PLR0913 - signature fixed by SPEC 8.2
     await repo.replace_requirements(session.id, items)
 
 
-async def add_requirement(  # noqa: PLR0913, PLR0917 - signature fixed by SPEC 8.2
+async def add_requirement(
     repo: Repository,
     runner: EvaluationRunner,
     session: Session,
     category: Category,
     text: str,
-    settings: Settings,
 ) -> None:
     item = NewRequirement(
         category=category,
-        text=_clean_requirement_text(text, settings),
+        text=_clean_requirement_text(text),
         quote=None,
         quote_confirmed=None,
         source=RequirementSource.MANUAL,
@@ -77,20 +76,19 @@ async def add_requirement(  # noqa: PLR0913, PLR0917 - signature fixed by SPEC 8
     await repo.add_requirement(session.id, item)
 
 
-async def update_requirement(  # noqa: PLR0913, PLR0917 - signature fixed by SPEC 8.2
+async def update_requirement(
     repo: Repository,
     runner: EvaluationRunner,
     session: Session,
     requirement_id: int,
     text: str,
-    settings: Settings,
 ) -> None:
     current = await repo.get_requirement(session.id, requirement_id)
     if current is None:
         raise AppError(ErrorCode.REQUIREMENT_NOT_FOUND)
     if text.strip() == current.text:
         return
-    cleaned = _clean_requirement_text(text, settings)
+    cleaned = _clean_requirement_text(text)
     await runner.cancel(session.id)
     await repo.update_requirement_text(session.id, requirement_id, cleaned)
 

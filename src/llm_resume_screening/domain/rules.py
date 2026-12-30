@@ -1,4 +1,4 @@
-"""Category limits and weights; see specs/resume-screening-prototype/SPEC.md section 4.2."""
+"""Category limits and weights, and length limits; see specs/resume-screening-prototype/SPEC.md section 4.2."""
 
 from collections.abc import Mapping
 from typing import Final
@@ -16,7 +16,12 @@ CATEGORY_WEIGHTS: Final[Mapping[Category, float]] = {
     Category.NICE_TO_HAVE: 0.15,
 }
 MAX_VACANCY_NAME_CHARS: Final = 100
+MAX_REQUIREMENT_CHARS: Final = 100
+MAX_QUOTE_CHARS: Final = 150
+MAX_EXPLANATION_CHARS: Final = 200
+LENGTH_TOLERANCE_PERCENT: Final = 5
 
 
-def allowed_chars(limit: int, tolerance_percent: int) -> int:
-    return limit * (100 + tolerance_percent) // 100
+def allowed_chars(limit: int) -> int:
+    """The longest accepted text for a limit stated to the LLM."""
+    return limit * (100 + LENGTH_TOLERANCE_PERCENT) // 100

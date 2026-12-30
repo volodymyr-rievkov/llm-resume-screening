@@ -50,10 +50,6 @@ class Settings(BaseSettings):
     max_text_chars: int = Field(10000, gt=0)
     min_text_chars: int = Field(50, ge=1)
     max_resumes_per_session: int = Field(10, ge=1)
-    max_requirement_chars: int = Field(100, ge=10)
-    max_quote_chars: int = Field(150, ge=10)
-    max_explanation_chars: int = Field(200, ge=10)
-    length_tolerance_percent: int = Field(5, ge=0, le=50)
     session_ttl_hours: float = Field(24, gt=0)
     database_path: Path = Path("data/app.db")
 

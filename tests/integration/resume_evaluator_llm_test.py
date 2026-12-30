@@ -99,7 +99,7 @@ async def test_requirements_are_sent_by_category_then_position_and_mapped_back(
     ]
     assert all(d.evidence_confirmed for d in drafts)
     (request,) = client.requests
-    assert request.system == build_evaluation_system(settings)
+    assert request.system == build_evaluation_system()
     assert request.schema_name == "ratings"
     assert request.schema == ratings_schema(["R1", "R2", "R3", "R4"])
     assert [(p["id"], p["text"]) for p in _sent_payload(request)] == [

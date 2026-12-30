@@ -11,6 +11,7 @@ from llm_resume_screening.domain.models import Category, Requirement, Requiremen
 from llm_resume_screening.domain.rules import (
     CATEGORY_LIMITS,
     CATEGORY_WEIGHTS,
+    MAX_REQUIREMENT_CHARS,
     MAX_VACANCY_NAME_CHARS,
     allowed_chars,
 )
@@ -67,7 +68,7 @@ class ConfigOut(BaseModel):
             max_file_bytes=settings.max_file_bytes,
             min_text_chars=settings.min_text_chars,
             max_text_chars=settings.max_text_chars,
-            max_requirement_chars=settings.max_requirement_chars,
+            max_requirement_chars=MAX_REQUIREMENT_CHARS,
             max_vacancy_name_chars=MAX_VACANCY_NAME_CHARS,
             max_resumes_per_session=settings.max_resumes_per_session,
             session_ttl_seconds=settings.session_ttl_hours * 3600,
@@ -131,8 +132,8 @@ class RequirementOut(BaseModel):
     quote_place: QuotePlaceOut | None
 
     @classmethod
-    def from_domain(cls, requirement: Requirement, settings: Settings, vacancy_text: str, *, rated: bool) -> Self:
-        limit = allowed_chars(settings.max_requirement_chars, settings.length_tolerance_percent)
+    def from_domain(cls, requirement: Requirement, vacancy_text: str, *, rated: bool) -> Self:
+        limit = allowed_chars(MAX_REQUIREMENT_CHARS)
         return cls(
             **requirement.model_dump(exclude={"session_id"}),
             text_too_long=len(requirement.text) > limit,
@@ -145,14 +146,9 @@ class RequirementsOut(BaseModel):
     items: list[RequirementOut]
 
     @classmethod
-    def from_domain(
-        cls, requirements: Sequence[Requirement], unrated_ids: AbstractSet[int], settings: Settings, vacancy_text: str
-    ) -> Self:
+    def from_domain(cls, requirements: Sequence[Requirement], unrated_ids: AbstractSet[int], vacancy_text: str) -> Self:
         return cls(
-            items=[
-                RequirementOut.from_domain(r, settings, vacancy_text, rated=r.id not in unrated_ids)
-                for r in requirements
-            ]
+            items=[RequirementOut.from_domain(r, vacancy_text, rated=r.id not in unrated_ids) for r in requirements]
         )
 
 

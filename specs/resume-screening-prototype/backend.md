@@ -46,8 +46,8 @@ repair requests. An `LlmError` during the extraction request (step 1) propagates
 class RequirementsOrder(FrozenModel): critical: list[int]; must_have: list[int]; nice_to_have: list[int]   # requirement ids
 
 async def run_extraction(repo, client, runner: EvaluationRunner, session: Session, settings, *, replace: bool = False, sleep=asyncio.sleep) -> None   # client = extraction client
-async def add_requirement(repo, runner, session, category: Category, text: str, settings) -> None
-async def update_requirement(repo, runner, session, requirement_id: int, text: str, settings) -> None
+async def add_requirement(repo, runner, session, category: Category, text: str) -> None
+async def update_requirement(repo, runner, session, requirement_id: int, text: str) -> None
 async def reorder_requirements(repo, runner, session, order: RequirementsOrder) -> None
 async def delete_requirement(repo, runner, session, requirement_id: int) -> None
 ```
@@ -486,8 +486,8 @@ be out of date: another vacancy text deletes the requirements (9.2). `QuotePlace
 points, `end` exclusive. `RequirementsOut = {items: [RequirementOut]}`, by position. `ResumeOut = {id,
 filename, char_count, shortened, status, error}`. All in `api/schemas.py`,
 which also builds them from domain objects (routers keep no mapping helpers):
-`RequirementOut.from_domain(requirement: Requirement, settings: Settings, vacancy_text: str, *, rated: bool) -> RequirementOut`,
-`RequirementsOut.from_domain(requirements: Sequence[Requirement], unrated_ids: Set[int], settings: Settings, vacancy_text: str) -> RequirementsOut`
+`RequirementOut.from_domain(requirement: Requirement, vacancy_text: str, *, rated: bool) -> RequirementOut`,
+`RequirementsOut.from_domain(requirements: Sequence[Requirement], unrated_ids: Set[int], vacancy_text: str) -> RequirementsOut`
 (the routes pass `session.vacancy_text or ""`),
 `ConfigOut.from_settings(settings: Settings) -> ConfigOut`, `ResumeOut.from_domain(resume: Resume) -> ResumeOut`
 (`char_count = len(resume.text)`); all `classmethod`s.

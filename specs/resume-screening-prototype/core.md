@@ -101,10 +101,6 @@ names are the lower-cased env vars (e.g. `extraction_llm_model`).
 | `MAX_TEXT_CHARS` | int > 0 | `10000` | vacancy and resume text |
 | `MIN_TEXT_CHARS` | int ≥ 1 | `50` | fewer non-whitespace chars = empty/scan |
 | `MAX_RESUMES_PER_SESSION` | int ≥ 1 | `10` | |
-| `MAX_REQUIREMENT_CHARS` | int ≥ 10 | `100` | requirement text |
-| `MAX_QUOTE_CHARS` | int ≥ 10 | `150` | vacancy and resume quotes |
-| `MAX_EXPLANATION_CHARS` | int ≥ 10 | `200` | rating explanation |
-| `LENGTH_TOLERANCE_PERCENT` | int 0..50 | `5` | extra % over the three limits above that checks accept (4.2) |
 | `SESSION_TTL_HOURS` | float > 0 | `24` | sliding inactivity TTL |
 | `DATABASE_PATH` | Path | `data/app.db` | parent dir created on startup |
 
@@ -218,12 +214,21 @@ CATEGORY_WEIGHTS: Final[Mapping[Category, float]] = {CRITICAL: 0.50, MUST_HAVE: 
 ```
 Limits apply to **included** requirements only.
 
+Length limits, here and not in `.env`: they are part of the LLM contract (the prompts of 7.3 were tested with them).
 ```python
-def allowed_chars(limit: int, tolerance_percent: int) -> int:   # limit * (100 + tolerance_percent) // 100
+MAX_VACANCY_NAME_CHARS: Final = 100      # request validation only, no tolerance (10)
+MAX_REQUIREMENT_CHARS: Final = 100
+MAX_QUOTE_CHARS: Final = 150             # vacancy and resume quotes
+MAX_EXPLANATION_CHARS: Final = 200
+LENGTH_TOLERANCE_PERCENT: Final = 5      # extra % that checks accept
+```
+
+```python
+def allowed_chars(limit: int) -> int:   # limit * (100 + LENGTH_TOLERANCE_PERCENT) // 100
 ```
 Length tolerance: every length check of requirement text, quote and explanation (8.1, 8.2, 8.4, 10) accepts
-`len(x) <= allowed_chars(MAX_<X>_CHARS, LENGTH_TOLERANCE_PERCENT)`, written **`allowed(MAX_<X>_CHARS)`** below
-(defaults: 100 → 105, 150 → 157, 200 → 210). Prompts and reason texts (7.3) always name the base limit. The
+`len(x) <= allowed_chars(MAX_<X>_CHARS)`, written **`allowed(MAX_<X>_CHARS)`** below
+(100 → 105, 150 → 157, 200 → 210). Prompts and reason texts (7.3) always name the base limit. The
 tolerance never applies to `MAX_TEXT_CHARS`, `MIN_TEXT_CHARS`, file sizes or quote matching (`quote_exists` stays
 exact).
 

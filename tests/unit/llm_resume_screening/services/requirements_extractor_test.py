@@ -4,8 +4,9 @@ from typing import Any
 
 import pytest
 
+from llm_resume_screening.domain import rules
 from llm_resume_screening.domain.models import Category
-from llm_resume_screening.domain.rules import CATEGORY_LIMITS, allowed_chars
+from llm_resume_screening.domain.rules import CATEGORY_LIMITS, MAX_QUOTE_CHARS, MAX_REQUIREMENT_CHARS, allowed_chars
 from llm_resume_screening.llm.client import LlmError, LlmProviderError, LlmRateLimitError
 from llm_resume_screening.services.requirements_extractor import (
     ExtractedRequirement,
@@ -239,15 +240,14 @@ async def test_empty_text_never_fixed_is_dropped(sleep):
 
 
 @pytest.mark.parametrize("tolerance", [0, 5, 20])
-async def test_length_boundary_accepted_without_repair(sleep, tolerance):
-    settings = SettingsFactory.build(length_tolerance_percent=tolerance)
-    text = "t" * allowed_chars(settings.max_requirement_chars, tolerance)
-    quote = "q" * allowed_chars(settings.max_quote_chars, tolerance)
+async def test_length_boundary_accepted_without_repair(mocker, sleep, tolerance):
+    mocker.patch.object(rules, "LENGTH_TOLERANCE_PERCENT", tolerance)
+    text = "t" * allowed_chars(MAX_REQUIREMENT_CHARS)
+    quote = "q" * allowed_chars(MAX_QUOTE_CHARS)
     result, client = await _run(
         [extraction_json((CRITICAL, text, quote))],
         sleep,
         vacancy=f"Need {quote} here",
-        length_tolerance_percent=tolerance,
     )
 
     assert len(client.requests) == 1
@@ -263,17 +263,18 @@ async def test_length_boundary_accepted_without_repair(sleep, tolerance):
         (0, False, True, "quote is longer than 150 characters"),
     ],
 )
-async def test_one_char_over_boundary_is_repaired(sleep, tolerance, over_text, over_quote, reason):
-    settings = SettingsFactory.build(length_tolerance_percent=tolerance)
-    text_limit = allowed_chars(settings.max_requirement_chars, tolerance)
-    quote_limit = allowed_chars(settings.max_quote_chars, tolerance)
+async def test_one_char_over_boundary_is_repaired(  # noqa: PLR0913, PLR0917 - fixtures + params
+    mocker, sleep, tolerance, over_text, over_quote, reason
+):
+    mocker.patch.object(rules, "LENGTH_TOLERANCE_PERCENT", tolerance)
+    text_limit = allowed_chars(MAX_REQUIREMENT_CHARS)
+    quote_limit = allowed_chars(MAX_QUOTE_CHARS)
     text = "t" * (text_limit + (1 if over_text else 0))
     quote = "q" * (quote_limit + (1 if over_quote else 0))
     result, client = await _run(
         [extraction_json((CRITICAL, text, quote)), repair_json(("R1", "ok", "Python"))],
         sleep,
         vacancy=f"Need {quote} Python",
-        length_tolerance_percent=tolerance,
     )
 
     assert len(client.requests) == 2
