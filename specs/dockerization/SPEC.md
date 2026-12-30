@@ -6,22 +6,24 @@ section 12 of the prototype's [`ui.md`](../resume-screening-prototype/ui.md). Te
 ## 1. Goal and scope
 
 In scope:
-1. `GET /api/health`, used by the backend's image, Compose, CI and Playwright.
+1. `GET /api/health`, used by Compose, CI and Playwright.
 2. `Dockerfile` (backend), `frontend/Dockerfile` (static build served by nginx), `docker-compose.yml`.
-3. Removal of `scripts/services.py` and of `make start`, `make stop`, `make status`.
+3. Removal of `scripts/services.py` and of `make status`; `make start` and `make stop` now run Docker Compose.
 4. New Makefile targets, README, two CI workflows.
 
 Out of scope: publishing images, deployment, TLS, authentication, hot reload in containers, end-to-end tests against containers, Compose in CI.
 
-Decisions agreed with the user on 2026-12-29:
+Decisions agreed with the user on 2026-12-29 and, after the review, on 2026-12-30:
 
 | Decision | Reason |
 |---|---|
 | nginx serves the frontend in the container | the build is static files; Vite's servers are not meant for production |
 | nginx sets no body limit | `MAX_FILE_BYTES` in the backend stays the only limit |
 | Health does not query the database or the LLM | the server answers only after the lifespan has opened the database; a check must not cost provider calls |
-| No `make` target for both services | `docker compose` is used directly |
-| CI builds each image on its own; only the backend is also started | Compose is a local tool |
+| Health checks are in `docker-compose.yml`, not in a Dockerfile | a Dockerfile only describes the build |
+| The checks use `curl`, which is installed in the backend image | readable; costs 19 MB (298 → 317 MB) |
+| `make start` and `make stop` act on both services, `start-*` and `stop-*` on one; no `build-*` | starting already builds |
+| CI has one workflow per image; each builds, starts and checks its own image, without Compose | Compose is a local tool |
 
 ## 2. Health endpoint
 
@@ -51,18 +53,17 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-editable
 
 FROM python:3.13-slim
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 RUN useradd --system app && install -d -o app data
 COPY --from=builder /app/.venv ./.venv
 ENV PATH="/app/.venv/bin:$PATH"
 USER app
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=3s --retries=3 --start-period=30s --start-interval=1s \
-    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
 CMD ["uvicorn", "llm_resume_screening.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
 - `README.md` is copied because `pyproject.toml` names it as the package's readme and the build fails without it.
-- The check uses Python: the slim image has no `curl`. `urlopen` raises on an error status, so the exit code is not 0.
+- `curl` is there for the health check of Compose (section 5); the slim image has none. There is no `HEALTHCHECK` here.
 - One uvicorn process, never `--workers`: session locks, running extractions and the evaluation runner live in its memory.
 - No setting and no key is in the image. A named volume mounted on `/app/data` takes over that directory's owner, so `app` can write to it.
 
@@ -99,7 +100,7 @@ RUN nginx -t
 EXPOSE 80
 ```
 
-`nginx -t` makes the build fail on a broken configuration. The image's own command starts nginx.
+`nginx -t` makes the build fail on a broken configuration. The image's own command starts nginx. The nginx image already has `curl` for the health check of Compose (section 5).
 
 ### 4.2 `frontend/nginx.conf`
 
@@ -160,6 +161,13 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - backend-data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 10s
+      start_interval: 500ms
 
   frontend:
     build: ./frontend
@@ -168,11 +176,30 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 10s
+      start_interval: 500ms
 
 volumes:
   backend-data:
 ```
 
+- Health checks run inside the container; exit code 0 means healthy. `depends_on` and `--wait` use them. The frontend checks only its own page,
+  so it is healthy without a backend.
+- Their values were measured on 2026-12-30 (Docker Desktop, engine 28.4):
+
+  | Value | Reason |
+  |---|---|
+  | `start_interval: 500ms` | the backend answers 3.2–3.6 s after its start, the frontend after about 1 s |
+  | `start_period: 10s` | with half a CPU core the backend needs 6.0–6.3 s |
+  | `timeout: 2s` | one check takes 0.10–0.14 s |
+  | `interval: 5s`, `retries: 3` | one failed check does not make a service unhealthy; a real failure was reported after 13.9 s |
+
+  `up --wait` took 5.1 s when all is well, and failed after 2.6 s for a process that exits and 21.8 s for one that hangs.
 - `.env` is required; without it Compose stops with an error that names the file. It gives the backend its settings when the container
   starts, and Compose reads `FRONTEND_PORT` from it.
 - `DATABASE_PATH` is fixed, so a local path in `.env` cannot move the database out of the volume.
@@ -186,13 +213,13 @@ volumes:
 
 ### 6.1 Makefile
 
-`SERVICES`, `start`, `stop` and `status` are removed. The targets for one service change and new ones are added; all others stay. Every line
+`SERVICES` and `status` are removed. `start`, `stop` and the targets for one service run Docker Compose, the `dev-*` targets are new; all others stay. Every line
 still works in `cmd` and in `sh`. `.PHONY` and `help` list the new set.
 
 | Target | Runs | Help text |
 |---|---|---|
-| `build-backend` | `docker compose build backend` | build the backend image |
-| `build-frontend` | `docker compose build frontend` | build the frontend image |
+| `start` | `docker compose up -d --build --wait` | build and start both containers |
+| `stop` | `docker compose down` | stop both containers, the data stays |
 | `start-backend` | `docker compose up -d --build --wait backend` | build and start the backend container |
 | `stop-backend` | `docker compose stop backend` | stop the backend container |
 | `start-frontend` | `docker compose up -d --build --wait --no-deps frontend` | build and start the frontend container |
@@ -200,21 +227,19 @@ still works in `cmd` and in `sh`. `.PHONY` and `help` list the new set.
 | `dev-backend` | `uv run uvicorn llm_resume_screening.api.app:create_app --factory --reload --reload-dir src --port 8000` | run the backend locally with reload |
 | `dev-frontend` | `npm --prefix frontend run dev` | run the frontend locally with reload |
 
-Each target acts on its own service only: `--no-deps` keeps `start-frontend` from starting the backend. Without a backend the page opens and
+Each `start-*` and `stop-*` target acts on its own service only: `--no-deps` keeps `start-frontend` from starting the backend. Without a backend the page opens and
 `/api` answers 502 until one runs; the frontend needs no restart then (4.2).
-
-Both at once, without a target: `docker compose up -d --build --wait` and `docker compose down`.
 
 ### 6.2 README
 
 - **Requirements:** Docker with Compose (Docker Engine 25 or newer) to run the application; uv, Node.js and `make` for development.
 - **Order:** copy `.env.example` to `.env` and set the keys; run with Docker; local development; tests and checks.
-- **Run with Docker:** both at once, a table of the per-service commands with and without `make`, `docker compose ps`,
+- **Run with Docker:** a table of the commands for both services and for one, with and without `make`, `docker compose ps`,
   `docker compose logs -f backend`, the addresses, where the data is and how to delete it (6.1, 5).
 - **Local development:** `make install` and its plain commands, the two `dev-*` targets with their plain commands, stop with Ctrl+C. It uses the
   same ports as the containers, so only one of the two can run. `BACKEND_URL` applies only here; `FRONTEND_PORT` to both.
 - After a change of the database schema: `docker compose down -v` for containers, delete `data/app.db` for local development. Both delete all sessions.
-- Every mention of `scripts/services.py`, `make start`, `make stop`, `make status` and `data/run/` goes.
+- Every mention of `scripts/services.py`, `make status` and `data/run/` goes.
 
 ### 6.3 `.env.example`
 
@@ -232,13 +257,13 @@ Only the notes of the two frontend variables change; names and values stay:
 
 ## 8. CI
 
-Two workflows on pull requests to `master`, with `permissions: contents: read`, `timeout-minutes: 10`, the `is_template` condition of the
+Two workflows on pull requests to `master`, with `permissions: contents: read`, `timeout-minutes: 5`, the `is_template` condition of the
 others and `actions/checkout@v4`. No image is pushed.
 
 | Workflow and job | Steps |
 |---|---|
-| `backend-docker-build.yaml`, `backend-docker-build` | build, start with dummy keys, wait for healthy, on failure show the logs |
-| `frontend-docker-build.yaml`, `frontend-docker-build` | `docker build -t frontend frontend` |
+| `backend-docker-build.yaml`, `backend-docker-build` | build, start with dummy keys, check health, on failure show the logs |
+| `frontend-docker-build.yaml`, `frontend-docker-build` | build, start, check that the page answers, on failure show the logs |
 
 Steps of the backend job after the checkout:
 
@@ -247,26 +272,48 @@ Steps of the backend job after the checkout:
         run: docker build -t backend .
 
       - name: Start the container
-        run: docker run -d --name backend -e EXTRACTION_LLM_API_KEY=unused -e EVALUATION_LLM_API_KEY=unused backend
+        run: docker run -d --name backend -p 8000:8000 -e EXTRACTION_LLM_API_KEY=unused -e EVALUATION_LLM_API_KEY=unused backend
 
-      - name: Wait until it is healthy
-        run: timeout 60 sh -c 'until [ "$(docker inspect -f "{{.State.Health.Status}}" backend)" = healthy ]; do sleep 1; done'
+      - name: Check health
+        run: curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-max-time 20 --retry-all-errors --max-time 2 http://127.0.0.1:8000/api/health
 
       - name: Show the logs
         if: failure()
         run: docker logs backend
 ```
 
+Steps of the frontend job after the checkout:
+
+```yaml
+      - name: Build the image
+        run: docker build -t frontend frontend
+
+      - name: Start the container
+        run: docker run -d --name frontend -p 8080:80 frontend
+
+      - name: Check health
+        run: curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-max-time 20 --retry-all-errors --max-time 2 --output /dev/null http://127.0.0.1:8080/
+
+      - name: Show the logs
+        if: failure()
+        run: docker logs frontend
+```
+
+The server needs a moment to start, so `curl` repeats the request. `--retry-all-errors` is needed because Docker accepts the connection before
+the server listens. `--retry-max-time 20` limits the retries when each attempt times out. Measured locally: the backend passes after 4.4 s, the
+frontend after 1.4 s, a broken backend fails after about 22 s.
+
 CI does not check `docker-compose.yml` or the proxy of nginx. Section 9 does, once, by hand.
 
 ## 9. Acceptance criteria
 
 1. `GET /api/health` answers 200 `{"status": "ok"}`.
-2. From a clean state `docker compose up -d --build --wait` exits 0 and the backend is `healthy`.
+2. From a clean state `docker compose up -d --build --wait` exits 0 and both services are `healthy`.
 3. Through `http://127.0.0.1:5173`: `/` and `/s/any/requirements` answer 200 with the page; `/api/health` answers as in 1.
 4. `POST /api/files/text` through nginx: a 2 MB TXT file gives 200, a 6 MB one 413 with the code `file_too_large` (JSON of the backend, not a page of nginx).
 5. A session created through the API is still there after `docker compose down` and `up`.
 6. After the backend container is recreated, `/api/health` through nginx works again without restarting the frontend.
 7. The backend process does not run as root; neither `.env` nor `data/` is in an image.
 8. The Makefile targets work from PowerShell and Git Bash; nothing refers to the removed script, except the history in the prototype's plans.
-9. All local gates and all checks of the pull request are green.
+9. No Dockerfile has a `HEALTHCHECK`. `up --wait` fails within 30 s when the backend process hangs.
+10. All local gates and all checks of the pull request are green.

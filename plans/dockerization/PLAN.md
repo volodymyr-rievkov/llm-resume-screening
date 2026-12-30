@@ -9,7 +9,7 @@ silent, stop and report.
 - Follow CLAUDE.md. Docker files have no unit tests: their "red" is the named command failing before the change, with its output in the report.
 - Gate before every commit: `uv run pre-commit run --all-files`, `uv run pytest -m unit`, `uv run pytest -m integration`; after a change under
   `frontend/` also `npm run check` and `npm run build` there.
-- Sessions 2–4 need a running Docker Desktop. If `docker info` fails, stop and report.
+- Sessions 2–5 need a running Docker Desktop. If `docker info` fails, stop and report.
 - Compose reads the user's `.env`. Never open or print it, never run `docker compose config` without `--quiet`, and make no request that calls the LLM.
 - Stop only containers of this project. Run `docker compose down -v` only on a volume this work created, never after the user has begun to use the application in it.
 - Commit headers follow `commitlint.config.js` (types `ci`, `docs`, `feature`, `fix`, `refactor`, `revert`, `test`; a scope and a body are required).
@@ -26,6 +26,8 @@ Session <N>: <title>
 ```
 
 ## Sessions
+
+Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ from session 5 or the SPEC, those two win.
 
 ### Session 1: Health endpoint
 - Goal: SPEC §2.
@@ -88,6 +90,35 @@ Session <N>: <title>
   3. With the containers stopped, `make dev-backend` and `make dev-frontend` start, answer and leave no process after Ctrl+C.
   4. `tests/unit/scripts/export_openapi_test.py` and `tests/integration/settings_env_example_test.py` pass.
 - Commit: `refactor(tooling): replace the service script with docker compose`
+- [x] Done
+- [ ] Approved
+
+### Session 5: Changes after the review
+- Goal: bring the files to the current SPEC §3.1, §5, §6.1, §6.2 and §8. The frontend image (§4) does not change.
+- Files to touch:
+  - `Dockerfile`: install `curl` (its own `RUN` before `useradd`), remove `HEALTHCHECK`.
+  - `docker-compose.yml`: a `healthcheck` for each service.
+  - `.github/workflows/backend-docker-build.yaml`, `.github/workflows/frontend-docker-build.yaml`: the steps of SPEC §8, `timeout-minutes: 5`.
+  - `Makefile`: remove `build-backend` and `build-frontend`, add `start` and `stop` (`.PHONY`, `help`, targets).
+  - `README.md`, "Run with Docker": one table with and without `make`; first both services (`make start`, `make stop`), then one; no build rows.
+  - `specs/resume-screening-prototype/testing.md` (13.1): the frontend workflow's row also says that the page answers; the backend's row says that
+    `/api/health` answers instead of "becomes healthy".
+  - `specs/resume-screening-prototype/ui.md` (section 12): the row `build-*`, `start-*`, … becomes `start`, `stop` for both services and
+    `start-*`, `stop-*`, `dev-*` for one.
+- Red first: `make -n start` is an unknown target; after `docker compose up -d --build --wait` the frontend container has no health status
+  (`docker inspect -f "{{.State.Health}}"` gives `<nil>`).
+- Checks:
+  1. `docker compose config --quiet`; `make start` exits 0 and `docker compose ps` shows both services as healthy; `/api/health` through nginx answers 200.
+  2. `make stop`, then `make start`: a session created before is still there (SPEC §9.5). Never `down -v`.
+  3. From a stopped state `make start-frontend` starts only the frontend, and it becomes healthy.
+  4. A hanging backend makes `up --wait` fail within 30 s (SPEC §9.9): use a temporary override file outside the repository with
+     `command: sleep infinity` and another project name (`-p`), without published ports; remove that project afterwards.
+  5. The steps of both workflows run locally in Git Bash and pass. The backend job started without the two keys fails at "Check health".
+     Remove both containers. Port 8000 must be free, so stop the Compose services first.
+  6. `make`, `make start` and `make stop` work from PowerShell and Git Bash; `make build-backend` is an unknown target.
+  7. `git grep -n -E "HEALTHCHECK|build-(backend|frontend)"` finds only `plans/` and `specs/dockerization/`.
+- Out of scope: `frontend/Dockerfile`, `frontend/nginx.conf`, Compose in CI, application code.
+- Commit: `refactor(docker): move health checks to compose and simplify commands`
 - [x] Done
 - [ ] Approved
 

@@ -1,15 +1,15 @@
 # Each line is one command that works in cmd and in sh. Plain commands are in README.md.
 
 .DEFAULT_GOAL := help
-.PHONY: help install build-backend build-frontend start-backend stop-backend start-frontend stop-frontend \
+.PHONY: help install start stop start-backend stop-backend start-frontend stop-frontend \
 	dev-backend dev-frontend \
 	test-unit test-unit-cov test-integration test-integration-cov test-ui test-ui-cov test-ui-e2e \
 	pre-commit lint-ui api-types
 
 help:
 	$(info install                 install dependencies, git hooks and the test browser)
-	$(info build-backend           build the backend image)
-	$(info build-frontend          build the frontend image)
+	$(info start                   build and start both containers)
+	$(info stop                    stop both containers, the data stays)
 	$(info start-backend           build and start the backend container)
 	$(info stop-backend            stop the backend container)
 	$(info start-frontend          build and start the frontend container)
@@ -34,11 +34,11 @@ install:
 	npm --prefix frontend ci
 	npm --prefix frontend run e2e:install
 
-build-backend:
-	docker compose build backend
+start:
+	docker compose up -d --build --wait
 
-build-frontend:
-	docker compose build frontend
+stop:
+	docker compose down
 
 start-backend:
 	docker compose up -d --build --wait backend

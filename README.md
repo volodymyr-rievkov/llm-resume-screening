@@ -33,28 +33,22 @@ EVALUATION_LLM_API_KEY=...
 ## Run with Docker
 
 ```
-docker compose up -d --build --wait
+make start
 ```
 
 This builds and starts both services: the frontend waits until the backend is healthy. Open <http://127.0.0.1:5173>. The backend is on
 <http://127.0.0.1:8000>, its API documentation on <http://127.0.0.1:8000/docs>.
 
-| Action | Command |
-|---|---|
-| Stop both (the data stays) | `docker compose down` |
-| What is running | `docker compose ps` |
-| Logs | `docker compose logs -f backend` (or `frontend`) |
-
-One service at a time:
-
 | Action | With make | Without make |
 |---|---|---|
-| Build the backend image | `make build-backend` | `docker compose build backend` |
+| Build and start both | `make start` | `docker compose up -d --build --wait` |
+| Stop both (the data stays) | `make stop` | `docker compose down` |
 | Build and start the backend | `make start-backend` | `docker compose up -d --build --wait backend` |
 | Stop the backend | `make stop-backend` | `docker compose stop backend` |
-| Build the frontend image | `make build-frontend` | `docker compose build frontend` |
 | Build and start the frontend | `make start-frontend` | `docker compose up -d --build --wait --no-deps frontend` |
 | Stop the frontend | `make stop-frontend` | `docker compose stop frontend` |
+
+`docker compose ps` shows what is running, `docker compose logs -f backend` (or `frontend`) the logs.
 
 - The frontend can run alone, but needs the backend to do anything.
 - The sessions are in a Docker volume. `docker compose down -v` deletes them all; do this after an update that changes the database schema.

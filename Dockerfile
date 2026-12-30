@@ -11,11 +11,10 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-editable
 
 FROM python:3.13-slim
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 RUN useradd --system app && install -d -o app data
 COPY --from=builder /app/.venv ./.venv
 ENV PATH="/app/.venv/bin:$PATH"
 USER app
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=3s --retries=3 --start-period=30s --start-interval=1s \
-    CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
 CMD ["uvicorn", "llm_resume_screening.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

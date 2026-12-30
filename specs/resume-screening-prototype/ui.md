@@ -502,7 +502,7 @@ The containers, the local commands and the health endpoint: [`dockerization`](..
 |---|---|
 | `help` (also without a target) | the list of targets |
 | `install` | `uv sync`; `uv run pre-commit install` for the two hook types; `npm --prefix frontend ci`; `npm --prefix frontend run e2e:install` |
-| `build-*`, `start-*`, `stop-*`, `dev-*` for one service | `dockerization` 6.1 |
+| `start`, `stop` for both services; `start-*`, `stop-*`, `dev-*` for one | `dockerization` 6.1 |
 | `test-unit`, `test-integration` | `uv run pytest -m unit`, `-m integration` |
 | `test-unit-cov`, `test-integration-cov` | the same with `--cov` |
 | `test-ui`, `test-ui-cov` | `npm --prefix frontend run test:unit`; `npm --prefix frontend run test` |

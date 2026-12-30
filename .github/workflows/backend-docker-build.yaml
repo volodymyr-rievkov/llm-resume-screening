@@ -10,7 +10,7 @@ jobs:
   backend-docker-build:
     if: ${{ !github.event.repository.is_template }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 
@@ -18,10 +18,10 @@ jobs:
         run: docker build -t backend .
 
       - name: Start the container
-        run: docker run -d --name backend -e EXTRACTION_LLM_API_KEY=unused -e EVALUATION_LLM_API_KEY=unused backend
+        run: docker run -d --name backend -p 8000:8000 -e EXTRACTION_LLM_API_KEY=unused -e EVALUATION_LLM_API_KEY=unused backend
 
-      - name: Wait until it is healthy
-        run: timeout 60 sh -c 'until [ "$(docker inspect -f "{{.State.Health.Status}}" backend)" = healthy ]; do sleep 1; done'
+      - name: Check health
+        run: curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-max-time 20 --retry-all-errors --max-time 2 http://127.0.0.1:8000/api/health
 
       - name: Show the logs
         if: failure()
