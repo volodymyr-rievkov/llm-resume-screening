@@ -32,6 +32,8 @@ How to use this file:
 **Open:** the embedding model (size, Ukrainian and English text), how a text is split into fragments, how key terms are taken from a
 requirement.
 **Needed by:** F3, F4. Shares the semantic model with F5 and Q1.
+**Idea, to discuss:** the score also marks resumes that are probably irrelevant and shows them to the recruiter before the evaluation.
+The recruiter decides; nothing is removed automatically.
 
 ### F2. Requirement synonyms
 
@@ -45,6 +47,7 @@ recruiter. Used by F1 and by the keyword part of F5.
 candidate; "Analyze all" with a warning about time and provider quota.
 **Now:** starting an evaluation takes every resume without complete ratings (prototype 8.5).
 **Depends on:** F1.
+**Idea, to discuss:** the recruiter sees and ticks which resumes will be evaluated.
 
 ### F4. List of candidates not analyzed
 
@@ -59,6 +62,7 @@ list: the two scores mean different things.
 "weak match". It never changes a rating. For the quotes from the vacancy and from resumes.
 **Why:** code checks that a quote exists in the source (prototype 5.3), not that it supports the rating.
 **Open:** the threshold, to be tuned on test data.
+**Idea:** for resumes, compare the quote with the explanation too, not only with the requirement.
 
 ### F6. Rating cache across sessions
 
@@ -109,6 +113,14 @@ the message when to try again, the rest stay pending, and the user starts the ev
 **What:** the target is 50 resumes per session. The default is 10 because of the token limit of the provider's free tier: 10 resumes
 take about 2 minutes (prototype 7.4).
 **Depends on:** a provider or tier with higher limits, or F1 with F3 and F9. Check the layout of the lists with 50 rows.
+**For the defense:** the final system, not the prototype, needs a provider and a model that handle about 50–100 resumes (a reference, not a
+fixed target) at a reasonable price.
+
+### F13. Keyword-stuffed resumes
+
+**What:** detect a resume that is filled with key words to get a high score.
+**Open:** everything, there is no strategy yet: how to detect it, and whether to flag it or to lower the preliminary score.
+**Related:** F1 (its keyword part is the easiest to trick), T6.
 
 ## 2. Quality of the LLM results
 
@@ -145,11 +157,18 @@ The model sums years from dates inaccurately: about 2.6 years were accepted as "
 It also gives the measure for Q1–Q4 and the thresholds of F5.
 **Open:** size of the sample, who labels it, the metrics.
 
+### Q6. Prompts and schemas of the extraction and the evaluation
+
+**What:** a review of both prompts and schemas to make the results more stable and accurate, and the instructions more explicit.
+**Seen in the extraction:** requirements are generalized (Q2), repeated (Q1), and `critical` is sometimes confused with `must_have`.
+**Ideas:** separate fields for the domain and for the experience (Q3); vacancy quotes in the evaluation request (Q2).
+**Measure:** Q5; a change of a prompt is checked on real calls (prototype 7.3).
+
 ## 3. Technical debt
 
 | Id | What | Now | Note |
 |---|---|---|---|
-| T1 | Logging | there is none; the user sees fixed messages | at least the raw provider error, kept as `__cause__` of `LlmProviderError` (prototype 7.1), failed passes of the hourly cleanup and unexpected errors of the evaluation runner, which are swallowed today. Never log keys or resume texts |
+| T1 | Logging | there is none in the backend or the frontend; the user sees fixed messages | at least the raw provider error, kept as `__cause__` of `LlmProviderError` (prototype 7.1), failed passes of the hourly cleanup and unexpected errors of the evaluation runner, which are swallowed today. Never log keys or resume texts |
 | T2 | Reject large uploads early | the multipart parser writes the whole body to a temporary file before `/files/text` answers 413 | check `Content-Length` and limit the body while it is read (a middleware). Needed before the server is open to others |
 | T3 | Time limit for reading a file | the unpacking limit (prototype 5.1) bounds memory, but a crafted PDF can keep a thread busy, e.g. many pages that draw one stream without text | a thread cannot be stopped from outside, so it probably needs a process |
 | T4 | Database migrations | after a schema change the database is deleted by hand (prototype 9.1) | acceptable while sessions live one day |
@@ -157,6 +176,11 @@ It also gives the measure for Q1–Q4 and the thresholds of F5.
 | T6 | Prompt injection | the system prompt says "data, not instructions", delimiter tags are removed (prototype 7.3) | a resume can still try to influence its rating; measure it with Q5 |
 | T7 | One backend process | session locks, running extractions and the evaluation runner live in memory (prototype 8.5, 8.8, 8.9) | more processes need shared state |
 | T8 | Access from other machines | no authentication, TLS, published images or deployment; ports are open on `127.0.0.1` only | only if the application is to be hosted; T2 and T3 come first |
+| T9 | Own file reader and text normalizer | `text/extraction.py` and `text/cleaning.py` are written by hand on top of pypdf and python-docx | research whether a library can replace them and make the backend simpler |
+| T10 | Backend as components | the LLM client is a component; the file reader, text normalizer, CSV export and scoring are functions that services call | idea: each one is a component that services use. To discuss first: what it gives compared with functions |
+| T11 | Validation in the models and schemas | constraints are on the fields, other checks are in the services | decide which checks belong in pydantic validators, and whether "before" or "after" ones |
+| T12 | Frontend structure | folders per step, tests next to the code | review it and make it easier to understand. To discuss: tests in a separate folder |
+| T13 | Observability | none | maybe telemetry, spans and monitoring, e.g. time and tokens of the LLM calls. Together with T1 |
 
 ## 4. Known limitations
 
@@ -172,12 +196,15 @@ Accepted for now; each can become a task.
   extraction had succeeded: `extraction_failed` is only in memory (prototype 8.9).
 - **L6.** CI does not check `docker-compose.yml` or the nginx proxy; the end-to-end tests run only in Chromium and not against the
   frontend's container.
+- **L7.** After "Download CSV" the message "Downloaded …" appears before the user confirms the browser's save window, and also when they cancel
+  it: the page starts the download and is not told how it ends. Other wording or another way of saving is to be decided.
 
 ## 5. Development process
 
 - **P1. Analysis of the backend:** code quality, behaviour and performance, and a comparison with what the application needs. Planned on
   2026-12-24, there is no record that it was done.
 - **P2. Analysis of the tests:** which cases are missing, which tests repeat each other. Planned with P1, no record either.
+  Goal: add the important missing cases, follow the test conventions where they are not followed, make the tests more stable.
 - **P3. Path filters in CI:** run only the checks of the changed part. A required check that is skipped must still count as passed.
 - **P4. Vitest speed:** the slowest CI job (prototype 13.1). Locally, tests can time out with the default number of workers;
   `--maxWorkers=6` helps and could be set in the configuration.
