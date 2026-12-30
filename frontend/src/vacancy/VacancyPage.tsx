@@ -1,7 +1,7 @@
 import { useParams } from "react-router";
 import { VacancyStep } from "./VacancyStep";
 
-/** The first step; see specs/resume-screening-prototype/ui.md section 11.5. */
+/** The first step; see docs/specs/resume-screening-prototype/ui.md section 11.5. */
 export function VacancyPage() {
   const { sessionId } = useParams() as { sessionId: string };
   return (

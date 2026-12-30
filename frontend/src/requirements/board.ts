@@ -1,6 +1,6 @@
 import type { Category, CategoryConfig, Config, Requirement, RequirementsOrder } from "@/api/types";
 
-/** The columns of the step, each in the order of its cards; see specs/resume-screening-prototype/ui.md section 11.6. */
+/** The columns of the step with their cards in order; see docs/specs/resume-screening-prototype/ui.md section 11.6. */
 export type Board = Record<Category, Requirement[]>;
 
 export const CATEGORIES: readonly Category[] = ["critical", "must_have", "nice_to_have"];

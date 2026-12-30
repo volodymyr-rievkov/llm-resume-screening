@@ -1,4 +1,4 @@
-/** A fake LLM provider; its rules are in specs/resume-screening-prototype/ui.md section 11.11. */
+/** A fake LLM provider; its rules are in docs/specs/resume-screening-prototype/ui.md section 11.11. */
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 

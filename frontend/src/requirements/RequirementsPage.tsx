@@ -179,7 +179,7 @@ function Requirements({ sessionId, onShowQuote }: RequirementsProps) {
   return <RetryNotice error={requirements.error} onRetry={() => requirements.refetch()} />;
 }
 
-/** The second step; see specs/resume-screening-prototype/ui.md section 11.6. */
+/** The second step; see docs/specs/resume-screening-prototype/ui.md section 11.6. */
 export function RequirementsPage() {
   const { sessionId } = useParams() as { sessionId: string };
   const navigate = useNavigate();

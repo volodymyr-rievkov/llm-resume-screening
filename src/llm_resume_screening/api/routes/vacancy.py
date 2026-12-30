@@ -1,4 +1,4 @@
-"""Vacancy routes; see specs/resume-screening-prototype/SPEC.md sections 6 and 10."""
+"""Vacancy routes; see docs/specs/resume-screening-prototype/SPEC.md sections 6 and 10."""
 
 from typing import Annotated
 

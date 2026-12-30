@@ -1,4 +1,4 @@
-"""Prompt texts, problem kinds and builders; see specs/resume-screening-prototype/SPEC.md section 7.3."""
+"""Prompt texts, problem kinds and builders; see docs/specs/resume-screening-prototype/SPEC.md section 7.3."""
 
 import json
 import re

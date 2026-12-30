@@ -1,4 +1,4 @@
-"""Error codes and the application error; see specs/resume-screening-prototype/SPEC.md section 10."""
+"""Error codes and the application error; see docs/specs/resume-screening-prototype/SPEC.md section 10."""
 
 from collections.abc import Mapping
 from enum import StrEnum

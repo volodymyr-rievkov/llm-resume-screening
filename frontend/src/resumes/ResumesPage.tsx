@@ -135,7 +135,7 @@ function Resumes({ sessionId }: { sessionId: string }) {
   );
 }
 
-/** The third step; see specs/resume-screening-prototype/ui.md section 11.7. */
+/** The third step; see docs/specs/resume-screening-prototype/ui.md section 11.7. */
 export function ResumesPage() {
   const { sessionId } = useParams() as { sessionId: string };
   return (

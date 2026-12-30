@@ -11,8 +11,8 @@ Architecture, configuration, domain, text processing and limits (sections 2–6)
 - **Storage:** one SQLite file via `aiosqlite`, one shared connection opened in the FastAPI lifespan.
 - **LLM:** `LlmProviderClient` protocol with one adapter, `OpenAiCompatibleClient` (`openai` SDK, `AsyncOpenAI`
   with a configurable `base_url`). Two clients, one per task (extraction, evaluation), each with its own provider
-  settings (3.1). Default provider Groq, model `openai/gpt-oss-120b` for both. Switching a task to Gemini is
-  env-only: `<T>_LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, key and model.
+  settings (3.1). Default provider Groq, model `openai/gpt-oss-120b` for both. Another OpenAI-compatible provider with
+  JSON-schema output needs only other values of base URL, key and model.
 - **Single user, local.** No auth. The session id is in the frontend URL, and the browser remembers the last one (11.4).
 
 Two services on `127.0.0.1`: the backend on port 8000, the frontend on port 5173, in containers or locally
@@ -21,12 +21,14 @@ on to the backend, so the browser sees one origin and no CORS setup is needed.
 
 ### 2.1 Dependencies
 
-Runtime (`uv add`): `fastapi`, `uvicorn`, `python-multipart`, `pydantic-settings`, `aiosqlite`, `openai`,
-`pypdf[crypto]` (the extra brings `cryptography`, needed to open AES-encrypted PDFs, 5.1), `python-docx`, `httpx2`. `httpx2` is the HTTP client the `openai` SDK is typed against and is
-used only for `OpenAiCompatibleClient` and its tests.
-Dev (`uv add --dev`): `pytest-asyncio`, `polyfactory`, `httpx` (API test transport). The frontend's dependencies are in 11.1.
-`pytest-asyncio` runs with `asyncio_mode = "auto"` in `[tool.pytest.ini_options]`. If a library has no type
-information, add a `[[tool.mypy.overrides]]` with `ignore_missing_imports = true` for that module only.
+The versions are in `pyproject.toml`; the frontend's dependencies are in 11.1. What is not obvious:
+
+- `pypdf[crypto]`: the extra brings `cryptography`, needed to open AES-encrypted PDFs (5.1).
+- `httpx2` is the HTTP client the `openai` SDK is typed against; used only for `OpenAiCompatibleClient` and its tests.
+  `httpx` (dev) is the transport of the API tests.
+- `pytest-asyncio` runs with `asyncio_mode = "auto"`.
+- A library without type information gets a `[[tool.mypy.overrides]]` with `ignore_missing_imports = true` for that
+  module only.
 
 ### 2.2 File layout
 
@@ -34,7 +36,7 @@ information, add a `[[tool.mypy.overrides]]` with `ignore_missing_imports = true
 src/llm_resume_screening/
   config.py                    Settings (backend)
   domain/models.py             enums and entities
-  domain/rules.py              category limits and weights
+  domain/rules.py              category limits and weights, length limits
   domain/scoring.py            share, score, group, counts, ranking
   text/extraction.py           file bytes -> raw text
   text/cleaning.py             raw text -> clean text
@@ -51,6 +53,7 @@ src/llm_resume_screening/
   services/resumes_service.py
   services/results_service.py
   services/csv_export.py
+  services/text_checks.py      length checks of submitted texts (6)
   services/session_locks.py    one lock per session
   services/extraction_registry.py   running extractions
   storage/database.py          connect, schema creation
@@ -104,26 +107,9 @@ names are the lower-cased env vars (e.g. `extraction_llm_model`).
 | `SESSION_TTL_HOURS` | float > 0 | `24` | sliding inactivity TTL |
 | `DATABASE_PATH` | Path | `data/app.db` | parent dir created on startup |
 
-The two sets are read through one frozen model, also in `config.py`:
-```python
-class LlmProfile(BaseModel):   # model_config = ConfigDict(frozen=True)
-    base_url: str
-    api_key: SecretStr
-    model: str
-    reasoning_effort: Literal["low", "medium", "high"]
-    max_output_tokens: int
-    timeout_seconds: float
-    validation_retries: int
-    max_retries: int
-    retry_wait_seconds: float
-
-# on Settings:
-@property
-def extraction_llm(self) -> LlmProfile    # built from the extraction_llm_* fields
-@property
-def evaluation_llm(self) -> LlmProfile    # built from the evaluation_llm_* fields
-```
-Validation stays on the `Settings` fields (the constraints in the table); `LlmProfile` adds none.
+The two sets are read through one frozen model, `LlmProfile`: `Settings.extraction_llm` and `Settings.evaluation_llm`
+build it from the fields of their prefix. Validation stays on the `Settings` fields (the constraints in the table);
+`LlmProfile` adds none.
 
 ### 3.2 Frontend
 
@@ -145,7 +131,7 @@ server only (11.1):
 - `.env.example`: two sections, each opened by its own comment line, in this order: `# === Backend ===` with every variable from
   3.1, `# === Frontend ===` with every variable from 3.2. Each variable has its default and a one-line note; both API keys are empty
   (`EXTRACTION_LLM_API_KEY=`, `EVALUATION_LLM_API_KEY=`). `Settings` ignores the frontend section (`extra="ignore"`).
-- `.gitignore`: add `data/` and `samples/`.
+- `data/` (the database) and `samples/` (local test data) are not in git.
 
 ## 4. Domain
 
@@ -169,7 +155,7 @@ class Session(BaseModel):
 class Requirement(BaseModel):
     id: int
     session_id: str
-    position: int                  # insertion order within the session, 1-based
+    position: int                  # place in the list of the session, 1-based; a new one is last (8.2)
     category: Category
     text: str
     quote: str | None              # None for manual
@@ -204,7 +190,6 @@ class Rating(RatingDraft):         # a stored rating: the draft plus its resume
 `Requirement.included`: extraction can return more items than a category limit (4.2). Items past the limit are
 stored with `included=False` instead of being dropped; the UI shows them below a line and the recruiter can
 drag them above it at any time (8.2). Only included requirements count toward limits and are sent for evaluation.
-`models.py` carries a one-line comment on `included` pointing here.
 
 ### 4.2 Rules (`domain/rules.py`)
 
@@ -250,7 +235,7 @@ def ranking_key(group: Group, score: float, position: int) -> tuple[int, float, 
     # (group order A=0,B=1,C=2, -score, position); ascending sort gives the ranked list
 ```
 
-Worked examples (must be unit tests):
+Worked examples (covered by unit tests):
 - Critical [2,2,1], Must [2,1,0,2], Nice [0,0] → shares 5/6, 5/8, 0 → score 100·(0.5·5/6 + 0.35·5/8) = 63.541666….
 - Critical [2,2], Must [1,1,0,0], Nice [] → weights 0.5/0.85, 0.35/0.85 → 100·(0.588235…·1 + 0.411764…·0.25) =
   69.117647…; group ALL_CRITICAL_MET.
@@ -279,8 +264,8 @@ def extract_text(filename: str, data: bytes, max_bytes: int) -> str
 - `.txt`/`.md`: bytes that start with a UTF-16 BOM (`codecs.BOM_UTF16_LE` or `codecs.BOM_UTF16_BE`) are decoded as
   `utf-16`; everything else as `utf-8-sig`, then on `UnicodeDecodeError` as `cp1251`. A failed last decode, or a
   decoded text that contains `"\0"` (UTF-16 without a BOM, UTF-32, a renamed binary file), → UnreadableFileError
-  "The text file cannot be decoded.": cp1251 accepts almost any byte, so without the NUL check such files became
-  unreadable text with no error.
+  "The text file cannot be decoded.": cp1251 accepts almost any byte, so without the NUL check such files would
+  become unreadable text with no error.
 - **Unpacking limit:** `max_bytes` also bounds what one PDF or DOCX may unpack to, because a small compressed file
   can expand to gigabytes (a "zip bomb") before any text length check runs. Over the limit →
   FileTooLargeError ("The PDF file is too large when unpacked." / "The DOCX file is too large when unpacked."),
@@ -305,19 +290,6 @@ def extract_text(filename: str, data: bytes, max_bytes: int) -> str
   `w:p` ancestor is that paragraph (a text box is a paragraph inside a run). Runs inside `mc:Fallback` or
   `w:moveFrom`, at any depth, are skipped: Word stores the same text a second time there (the fallback of `mc:Choice`,
   the old place of a tracked move). A skipped paragraph leaves an empty line. Headers and footers are not read.
-  ```python
-  _REPEATED: Final = ("{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback", qn("w:moveFrom"))
-
-  def _belongs_to(run, paragraph) -> bool:
-      nearest = next(run.iterancestors(qn("w:p")))
-      return nearest is paragraph and next(run.iterancestors(*_REPEATED), None) is None
-
-  def _paragraph_text(paragraph) -> str:
-      return "".join(run.text for run in paragraph.iter(qn("w:r")) if _belongs_to(run, paragraph))
-
-  # in _read_docx, body = document.element.body:
-  parts = [_paragraph_text(p) for p in body.iter(qn("w:p"))]
-  ```
 - Damaged files raise many exception types from the parsers (pypdf, python-docx, zipfile, lxml), so **any
   other `Exception` raised while reading a PDF or DOCX** → UnreadableFileError ("The PDF file cannot be read." /
   "The DOCX file cannot be read."). The FileTooLargeError cases above are not turned into UnreadableFileError.
@@ -327,7 +299,7 @@ def extract_text(filename: str, data: bytes, max_bytes: int) -> str
 
 `def replace_lone_surrogates(text: str) -> str` replaces every code point U+D800–U+DFFF with U+FFFD. Such code
 points come from JSON escapes like `"\ud800"` or from parsers; they cannot be encoded as UTF-8, so storing or
-returning them failed with a 500. Used by `clean_text` and by the API request text fields (10).
+returning them would fail. Used by `clean_text` and by the API request text fields (10).
 
 `def clean_text(raw: str) -> str`, applied in this order:
 0. `replace_lone_surrogates(raw)`.
@@ -342,7 +314,7 @@ returning them failed with a 500. Used by `clean_text` and by the API request te
 7. Strip the whole string.
 
 Punctuation is never removed (`C++`, `C#`, `.NET`, `Node.js` survive). Idempotent: `clean_text(clean_text(x)) ==
-clean_text(x)` must be a test.
+clean_text(x)`.
 
 `def count_meaningful_chars(text: str) -> int` returns the number of non-whitespace characters.
 

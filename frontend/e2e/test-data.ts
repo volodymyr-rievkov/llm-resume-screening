@@ -1,4 +1,4 @@
-/** The texts the fake LLM reads; its rules are in specs/resume-screening-prototype/ui.md section 11.11. */
+/** The texts the fake LLM reads; its rules are in docs/specs/resume-screening-prototype/ui.md section 11.11. */
 export const VACANCY = `Backend developer for a payments team
 
 Critical: Python

@@ -1,4 +1,4 @@
-"""CSV export of results; see specs/resume-screening-prototype/SPEC.md section 8.7."""
+"""CSV export of results; see docs/specs/resume-screening-prototype/SPEC.md section 8.7."""
 
 import csv
 import io

@@ -1,6 +1,6 @@
 import { attempt } from "@/lib/attempt";
 
-/** The vacancy as edited in the browser; see specs/resume-screening-prototype/ui.md sections 11.4 and 11.5. */
+/** The vacancy as edited in the browser; see docs/specs/resume-screening-prototype/ui.md sections 11.4 and 11.5. */
 export interface VacancyDraft {
   name: string;
   text: string;

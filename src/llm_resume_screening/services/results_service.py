@@ -1,4 +1,4 @@
-"""Ranked results; see specs/resume-screening-prototype/SPEC.md section 8.6."""
+"""Ranked results; see docs/specs/resume-screening-prototype/SPEC.md section 8.6."""
 
 from collections import defaultdict
 

@@ -1,7 +1,7 @@
 const UNEXPECTED_MESSAGE = "The server gave an unexpected answer. Check that the backend is running.";
 const NETWORK_MESSAGE = "Cannot reach the server. Check that the backend is running.";
 
-/** A failed API call; see specs/resume-screening-prototype/ui.md section 11.2. */
+/** A failed API call; see docs/specs/resume-screening-prototype/ui.md section 11.2. */
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number | null;

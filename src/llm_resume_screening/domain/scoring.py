@@ -1,4 +1,4 @@
-"""Scoring calculations; see specs/resume-screening-prototype/SPEC.md section 4.3."""
+"""Scoring calculations; see docs/specs/resume-screening-prototype/SPEC.md section 4.3."""
 
 from collections.abc import Mapping, Sequence
 

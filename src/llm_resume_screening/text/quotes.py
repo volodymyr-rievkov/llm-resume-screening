@@ -1,4 +1,4 @@
-"""Quote matching; see specs/resume-screening-prototype/SPEC.md section 5.3."""
+"""Quote matching; see docs/specs/resume-screening-prototype/SPEC.md section 5.3."""
 
 import re
 import unicodedata

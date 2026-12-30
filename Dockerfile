@@ -1,4 +1,4 @@
-# See specs/dockerization/SPEC.md section 3.
+# See docs/specs/dockerization/SPEC.md section 3.
 FROM python:3.13-slim AS builder
 COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /bin/
 ENV UV_PYTHON_DOWNLOADS=0 UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_NO_DEV=1

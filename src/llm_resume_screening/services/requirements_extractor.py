@@ -1,4 +1,4 @@
-"""Requirement extraction; see specs/resume-screening-prototype/SPEC.md section 8.1."""
+"""Requirement extraction; see docs/specs/resume-screening-prototype/SPEC.md section 8.1."""
 
 import asyncio
 import json

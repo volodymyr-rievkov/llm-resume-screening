@@ -21,7 +21,7 @@ const RUN_BACKEND = [
   "resume-screening-e2e",
 ].join(" ");
 
-/** See specs/resume-screening-prototype/ui.md section 11.11. */
+/** See docs/specs/resume-screening-prototype/ui.md section 11.11. */
 export default defineConfig({
   testDir: "e2e",
   globalTeardown: "./e2e/teardown.ts",

@@ -139,7 +139,7 @@ function Content({ sessionId, results, requirements, status, statusError }: Cont
   );
 }
 
-/** The last step; see specs/resume-screening-prototype/ui.md section 11.9. */
+/** The last step; see docs/specs/resume-screening-prototype/ui.md section 11.9. */
 export function ResultsPage() {
   const { sessionId } = useParams() as { sessionId: string };
   const results = useResults(sessionId);

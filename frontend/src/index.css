@@ -5,7 +5,7 @@
 /* Light theme only: the `dark:` classes of components/ui match nothing. */
 @custom-variant dark (&:is(.dark *));
 
-/* Design tokens: specs/resume-screening-prototype/ui.md section 11.3. */
+/* Design tokens: docs/specs/resume-screening-prototype/ui.md section 11.3. */
 @theme {
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 

@@ -1,6 +1,6 @@
 import type { ServerOptions } from "vite";
 
-/** The names read from the shared `.env`; see specs/resume-screening-prototype/core.md section 3.2. */
+/** The names read from the shared `.env`; see docs/specs/resume-screening-prototype/core.md section 3.2. */
 export const DEV_SERVER_VARIABLES = ["BACKEND_URL", "FRONTEND_PORT"];
 
 /** The address of the frontend's server and the backend it passes `/api` on to. */

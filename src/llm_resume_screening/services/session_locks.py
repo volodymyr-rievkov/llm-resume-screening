@@ -1,4 +1,4 @@
-"""Per-session lock for changes; see specs/resume-screening-prototype/SPEC.md section 8.8."""
+"""Per-session lock for changes; see docs/specs/resume-screening-prototype/SPEC.md section 8.8."""
 
 import asyncio
 import weakref

@@ -1,6 +1,10 @@
 # PLAN: Dockerization
 
-Spec: [`specs/dockerization/SPEC.md`](../../specs/dockerization/SPEC.md), cited as "SPEC §N". It is the source of truth; if it is wrong or
+> **Completed: every session is done and approved.** This file is history, not a source of truth. The current state is in
+> [the spec](../../specs/dockerization/SPEC.md); sections, texts and names cited here are those of the time of the work and may have changed since.
+> What was suggested or deferred along the way is in the [backlog](../../specs/backlog/SPEC.md).
+
+Spec: [`docs/specs/dockerization/SPEC.md`](../../specs/dockerization/SPEC.md), cited as "SPEC §N". It is the source of truth; if it is wrong or
 silent, stop and report.
 
 ## How to execute
@@ -33,8 +37,8 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 - Goal: SPEC §2.
 - Files to touch: `src/llm_resume_screening/api/routes/health.py` (new), `api/schemas.py`, `api/app.py`,
   `tests/unit/llm_resume_screening/api/routes/health_test.py` (new), `frontend/src/api/schema.d.ts` (generated), `frontend/playwright.config.ts`,
-  `specs/resume-screening-prototype/backend.md` (section 10: a table row after `/config`; the module list if it names the routes),
-  `specs/resume-screening-prototype/core.md` (2.2: `health.py` in the routes).
+  `docs/specs/resume-screening-prototype/backend.md` (section 10: a table row after `/config`; the module list if it names the routes),
+  `docs/specs/resume-screening-prototype/core.md` (2.2: `health.py` in the routes).
 - Test to write first (red: 404), with the fixtures `http` and `repo` as in `config_test.py`: `GET /api/health` → 200, body exactly
   `{"status": "ok"}`, `repo.mock_calls == []`.
 - Acceptance: SPEC §9.1; `npm run e2e` passes with the new address; a second `npm run api:types` changes nothing.
@@ -46,7 +50,7 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 ### Session 2: Backend image
 - Goal: SPEC §3, the `backend` service and the volume of §5, the backend workflow of §8.
 - Files to touch: `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `.github/workflows/backend-docker-build.yaml` (all new),
-  `specs/resume-screening-prototype/testing.md` (13.1: a row for the workflow).
+  `docs/specs/resume-screening-prototype/testing.md` (13.1: a row for the workflow).
 - Red first: `docker build -t backend .` fails because there is no Dockerfile.
 - Checks:
   1. The steps of the workflow run locally in Git Bash and end healthy. Without the two keys the container never becomes healthy (the check can fail). Remove both containers.
@@ -61,7 +65,7 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 ### Session 3: Frontend image
 - Goal: SPEC §4, the `frontend` service of §5, the frontend workflow of §8.
 - Files to touch: `frontend/Dockerfile`, `frontend/.dockerignore`, `frontend/nginx.conf`, `.github/workflows/frontend-docker-build.yaml` (all new),
-  `docker-compose.yml`, `specs/resume-screening-prototype/testing.md` (13.1: a row for the workflow).
+  `docker-compose.yml`, `docs/specs/resume-screening-prototype/testing.md` (13.1: a row for the workflow).
 - Red first: `docker build -t frontend frontend` fails because there is no Dockerfile.
 - Checks:
   1. `docker compose down`, then `docker compose up -d --build --wait` exits 0 (SPEC §9.2).
@@ -80,11 +84,11 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 - Before the removal: `uv run python scripts/services.py status`. If a service runs, ask the user before stopping it.
 - Files to touch: `Makefile`, `README.md`, `.env.example` (notes only), `pyproject.toml` and `uv.lock` (through `uv remove --dev psutil types-psutil`);
   deleted: `scripts/services.py`, `tests/unit/scripts/services_test.py`, `tests/unit/scripts/conftest.py`;
-  in `specs/resume-screening-prototype/`:
+  in `docs/specs/resume-screening-prototype/`:
   - `core.md`: section 2 (how the services run, link to this spec), 2.1 (without `psutil`), 2.2 (without `services.py`, with the Docker files), 3.2 (the notes of the two variables).
   - `ui.md` section 12: keep the heading and the Makefile rows that do not concern services; replace the rest with a link to SPEC §5 and §6.
 - Checks:
-  1. `git grep -n -E "services\.py|psutil|data/run|make (start|stop|status)([^-]|$)"` finds only `plans/` and `specs/dockerization/`.
+  1. `git grep -n -E "services\.py|psutil|data/run|make (start|stop|status)([^-]|$)"` finds only `docs/plans/` and `docs/specs/dockerization/`.
   2. `make`, `make build-backend`, `make start-frontend`, `make stop-frontend`, `make stop-backend` from PowerShell and Git Bash; `make start` is an unknown target.
      From a stopped state `make start-frontend` starts only the frontend: `/` answers 200 and `/api/health` 502; after `make start-backend` it answers 200.
   3. With the containers stopped, `make dev-backend` and `make dev-frontend` start, answer and leave no process after Ctrl+C.
@@ -101,9 +105,9 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
   - `.github/workflows/backend-docker-build.yaml`, `.github/workflows/frontend-docker-build.yaml`: the steps of SPEC §8, `timeout-minutes: 5`.
   - `Makefile`: remove `build-backend` and `build-frontend`, add `start` and `stop` (`.PHONY`, `help`, targets).
   - `README.md`, "Run with Docker": one table with and without `make`; first both services (`make start`, `make stop`), then one; no build rows.
-  - `specs/resume-screening-prototype/testing.md` (13.1): the frontend workflow's row also says that the page answers; the backend's row says that
+  - `docs/specs/resume-screening-prototype/testing.md` (13.1): the frontend workflow's row also says that the page answers; the backend's row says that
     `/api/health` answers instead of "becomes healthy".
-  - `specs/resume-screening-prototype/ui.md` (section 12): the row `build-*`, `start-*`, … becomes `start`, `stop` for both services and
+  - `docs/specs/resume-screening-prototype/ui.md` (section 12): the row `build-*`, `start-*`, … becomes `start`, `stop` for both services and
     `start-*`, `stop-*`, `dev-*` for one.
 - Red first: `make -n start` is an unknown target; after `docker compose up -d --build --wait` the frontend container has no health status
   (`docker inspect -f "{{.State.Health}}"` gives `<nil>`).
@@ -116,14 +120,14 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
   5. The steps of both workflows run locally in Git Bash and pass. The backend job started without the two keys fails at "Check health".
      Remove both containers. Port 8000 must be free, so stop the Compose services first.
   6. `make`, `make start` and `make stop` work from PowerShell and Git Bash; `make build-backend` is an unknown target.
-  7. `git grep -n -E "HEALTHCHECK|build-(backend|frontend)"` finds only `plans/` and `specs/dockerization/`.
+  7. `git grep -n -E "HEALTHCHECK|build-(backend|frontend)"` finds only `docs/plans/` and `docs/specs/dockerization/`.
 - Out of scope: `frontend/Dockerfile`, `frontend/nginx.conf`, Compose in CI, application code.
 - Commit: `refactor(docker): move health checks to compose and simplify commands`
 - [x] Done
 - [x] Approved
 
 ### Session 6: End-to-end tests without Python
-- Goal: `specs/resume-screening-prototype/ui.md` §11.11. A prototype of it passed all three scenarios on Windows on 2026-12-30.
+- Goal: `docs/specs/resume-screening-prototype/ui.md` §11.11. A prototype of it passed all three scenarios on Windows on 2026-12-30.
 - Files to touch:
   - `frontend/e2e/fake-llm.ts`, `frontend/e2e/teardown.ts` (new); `frontend/e2e/fake_backend.py` (deleted).
   - `frontend/playwright.config.ts`: three servers and `globalTeardown`; `frontend/package.json`: `pree2e`.
@@ -137,7 +141,7 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
   2. With a container of that name left running on port 8010, `npm run e2e` still passes.
   3. A test can fail: with the rating rule of the fake changed for a moment, `main-path.spec.ts` fails. Undo it.
   4. `make test-ui-e2e` works from PowerShell and Git Bash.
-  5. `git grep -n -E "fake_backend|data/e2e"` finds only `plans/`.
+  5. `git grep -n -E "fake_backend|data/e2e"` finds only `docs/plans/`.
   6. `npm run check` and `npm run build`, pre-commit, unit and integration tests.
 - The old `data/e2e/` is not tracked by git: ask the user before deleting it.
 - Only CI can prove the way from the container to the host on Linux; check this job first in the pull request.
@@ -147,7 +151,7 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 - [x] Approved
 
 ### Session 7: `openapi.json` as the contract
-- Goal: `specs/resume-screening-prototype/ui.md` §11.2, SPEC §4.1, §4.3 and §6.1 (`api-schema`).
+- Goal: `docs/specs/resume-screening-prototype/ui.md` §11.2, SPEC §4.1, §4.3 and §6.1 (`api-schema`).
 - Test to write first, in `tests/unit/scripts/export_openapi_test.py`: `test_committed_schema_is_up_to_date` runs `export_openapi.main` into `tmp_path`
   and compares the text with `openapi.json` in the root (path from `__file__`); the assertion message says to run `make api-schema`. Red: there is no file.
 - Files to touch, backend and repository:
@@ -182,7 +186,7 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 - [x] Approved
 
 ### Session 8: Faster and safer CI
-- Goal: `specs/resume-screening-prototype/testing.md` §13.1 "When they run", "Time limits", "Caches"; `ui.md` §11.11; SPEC §8.
+- Goal: `docs/specs/resume-screening-prototype/testing.md` §13.1 "When they run", "Time limits", "Caches"; `ui.md` §11.11; SPEC §8.
 - Files to touch, all in `.github/workflows/`:
   - `concurrency` before `jobs` in the eight workflows with the `pull_request` trigger; not in `backend-coverage-check.yaml` and `frontend-coverage-check.yaml`.
   - `timeout-minutes` after `runs-on` in all eleven jobs, with the values of the table.

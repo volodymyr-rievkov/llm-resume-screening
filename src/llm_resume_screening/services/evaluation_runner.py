@@ -1,4 +1,4 @@
-"""Background evaluation of a session's resumes; see specs/resume-screening-prototype/SPEC.md section 8.5."""
+"""Background evaluation of a session's resumes; see docs/specs/resume-screening-prototype/SPEC.md section 8.5."""
 
 import asyncio
 import contextlib

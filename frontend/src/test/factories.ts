@@ -1,7 +1,7 @@
 import type * as Api from "@/api/types";
 import type { VacancyDraft } from "@/session/vacancy-draft-storage";
 
-/** A builder per API type; see specs/resume-screening-prototype/ui.md section 11.10. */
+/** A builder per API type; see docs/specs/resume-screening-prototype/ui.md section 11.10. */
 function builder<T>(defaults: () => T) {
   return (overrides: Partial<T> = {}): T => ({ ...defaults(), ...overrides });
 }

@@ -18,8 +18,7 @@ repair requests. An `LlmError` during the extraction request (step 1) propagates
 1. **Extraction:** send the extraction request until a structurally valid response arrives, each try consuming an
    attempt. None within the attempts → `ExtractionFailedError`. A response with zero items in total (all three
    arrays empty) counts as structurally invalid: it consumes the attempt like a schema error. One or two empty
-   arrays are fine (zero critical requirements is allowed). The
-   response is **flattened** into one list: the `critical` items, then `must_have`, then `nice_to_have`, each array
+   arrays are fine (zero critical requirements is allowed). The response is **flattened** into one list: the `critical` items, then `must_have`, then `nice_to_have`, each array
    in its own order, every item getting the category of its array; ids `R1…Rn` follow this list.
 2. **Classify** each item (text and quote are stripped first; an item may have several problems):
    `text_invalid` (text empty or `len > allowed(MAX_REQUIREMENT_CHARS)`), `quote_too_long`
@@ -93,6 +92,7 @@ has a rating (9.2).
 ```python
 class AddResumeResult(BaseModel, frozen): resume: Resume; duplicate: bool
 async def add_resume(repo, session, filename: str, text: str, settings, *, shortened: bool = False) -> AddResumeResult
+async def get_resume(repo, session, resume_id: int) -> Resume        # unknown id -> 404 resume_not_found
 async def delete_resume(repo, session, resume_id: int) -> None
 ```
 - `add_resume`: requires a vacancy (`no_vacancy`). `clean_text`, then the checks in section 6 in this order:
@@ -273,7 +273,7 @@ class ExtractionRegistry:
 ### 8.10 Vacancy name
 
 Optional. Stored as given, surrounding whitespace stripped; the empty string is allowed and nothing is invented in its
-place. `MAX_VACANCY_NAME_CHARS: Final = 100` is in `domain/rules.py`. The UI fills it from a loaded file's name (11.5) and shows a
+place. The limit is `MAX_VACANCY_NAME_CHARS` (4.2). The UI fills it from a loaded file's name (11.5) and shows a
 neutral title when it is empty (11.9).
 
 ## 9. Storage
@@ -283,24 +283,13 @@ neutral title when it is empty (11.9).
 `async def connect(path: Path) -> aiosqlite.Connection` creates the parent dir, opens the connection, runs
 `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, and `CREATE TABLE IF NOT EXISTS` for the tables below.
 If any step after opening raises (e.g. the file is not an SQLite database), it closes the connection (errors of the
-close are suppressed) and re-raises the original exception, so no connection thread keeps the process alive:
+close are suppressed) and re-raises the original exception, so no connection thread keeps the process alive.
 
-```sql
-sessions(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, last_activity_at TEXT NOT NULL,
-         vacancy_name TEXT, vacancy_text TEXT)
-requirements(id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-             position INTEGER NOT NULL, category TEXT NOT NULL, text TEXT NOT NULL, quote TEXT,
-             quote_confirmed INTEGER, source TEXT NOT NULL, included INTEGER NOT NULL)
-resumes(id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-        position INTEGER NOT NULL, filename TEXT NOT NULL, text TEXT NOT NULL, text_hash TEXT NOT NULL, status TEXT NOT NULL, error TEXT, model TEXT, shortened INTEGER NOT NULL, created_at TEXT NOT NULL,
-        UNIQUE(session_id, text_hash))
-ratings(resume_id INTEGER NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
-        requirement_id INTEGER NOT NULL REFERENCES requirements(id) ON DELETE CASCADE,
-        rating INTEGER NOT NULL, explanation TEXT NOT NULL, quote TEXT, evidence_confirmed INTEGER NOT NULL,
-        PRIMARY KEY(resume_id, requirement_id))
-```
-Datetimes are ISO 8601 UTC strings. No migrations in the prototype: after a schema change the old `data/app.db` is
-deleted by hand (sessions live one day). `vacancy_name` and `vacancy_text` are both NULL or both set.
+Tables: `sessions`, `requirements`, `resumes`, `ratings`, with the fields of 4.1 (the exact schema is `SCHEMA` in the
+module). Deleting a session cascades to its requirements and resumes, and deleting either of those to its ratings. A
+resume text is unique per session (`UNIQUE(session_id, text_hash)`); a rating is keyed by resume and requirement.
+Datetimes are ISO 8601 UTC strings. There are no migrations: after a schema change the old `data/app.db` is deleted by
+hand (sessions are short-lived). `vacancy_name` and `vacancy_text` are both NULL or both set.
 
 ### 9.2 Repository (`storage/repository.py`)
 
@@ -353,23 +342,13 @@ read_results_inputs(session_id) -> ResultsInputs          # resumes, requirement
 - `update_requirement_text`: also deletes the ratings of this requirement. The caller has checked that the text differs.
 - `reorder_requirements`: writes the category and the positions `1..n` in the given order.
 - **Included refresh:** `replace_requirements`, `add_requirement`, `reorder_requirements` and `delete_requirement` run a
-  private `_refresh_included(session_id)` in the same transaction. For each `category, limit` in `CATEGORY_LIMITS`:
-  ```sql
-  UPDATE requirements SET included = (SELECT COUNT(*) FROM requirements q WHERE q.session_id = requirements.session_id
-      AND q.category = requirements.category AND q.position <= requirements.position) <= :limit
-  WHERE session_id = :session_id AND category = :category
-  ```
-  The methods that return requirements read them after it.
+  private `_refresh_included(session_id)` in the same transaction. It includes the first
+  requirements of each category, by position, up to its limit (8.2). The methods that return requirements read them after it.
 - **Status refresh:** `add_requirement`, `update_requirement_text`, `reorder_requirements` and `delete_requirement` end
   with a private `_refresh_resume_statuses(session_id)` in the same transaction, after the included refresh. A resume is *complete* when the session has at least
   one included requirement and the resume has a rating for each included one. PENDING or FAILED and complete → DONE
   with `error` None; DONE and not complete → PENDING. PROCESSING is never touched; a FAILED resume that is not
-  complete keeps its error. The condition, used in both statements:
-  ```sql
-  EXISTS (SELECT 1 FROM requirements q WHERE q.session_id = resumes.session_id AND q.included = 1)
-  AND NOT EXISTS (SELECT 1 FROM requirements q WHERE q.session_id = resumes.session_id AND q.included = 1
-      AND NOT EXISTS (SELECT 1 FROM ratings t WHERE t.resume_id = resumes.id AND t.requirement_id = q.id))
-  ```
+  complete keeps its error.
 
 `NewRequirement` and `NewResume` are frozen pydantic models in `storage/repository.py` with the entity fields minus
 `id`, `session_id`, `position`, `created_at`, and without `included` (position = max + 1 in the session). Positions are not compacted on
@@ -406,8 +385,8 @@ Base path `/api`. Every router sets its path in `APIRouter(prefix=...)` (`/sessi
   limit, a category or a subject). No raise site contains an HTTP status.
 - `api/errors.py`: `HTTP_STATUS: Final[Mapping[ErrorCode, HTTPStatus]]`, one entry for every `ErrorCode` member;
   `app_error_handler` returns `HTTP_STATUS[error.code]` with `{"detail": {"code": error.code, "message":
-  error.message}}` and `headers` set on the response. `llm_error_to_app_error` and `llm_error_handler` as before
-  (now `AppError(ErrorCode.LLM_RATE_LIMITED, str(error), headers)` / `AppError(ErrorCode.LLM_FAILED, str(error))`).
+  error.message}}` and `headers` set on the response. `llm_error_to_app_error` turns an
+  `LlmRateLimitError` into `llm_rate_limited` and the other `LLM_ERROR_TYPES` into `llm_failed`, both with `str(error)`.
   `EXTRACTION_ERROR_TYPES = (FileTooLargeError, UnsupportedFormatError, UnreadableFileError)` (5.1) and
   `extraction_error_handler` → `AppError(ErrorCode(error.code), str(error))`; `create_app` registers it for each
   type, so `/files/text` has no `try`/`except`.
@@ -443,11 +422,11 @@ evaluation_client: LlmProviderClient | None = None, now=..., sleep=asyncio.sleep
 waits through `sleep`.
 The lifespan opens the DB and builds `Repository`, the two clients (`OpenAiCompatibleClient(settings.extraction_llm)`
 and `OpenAiCompatibleClient(settings.evaluation_llm)`, each unless given) and `EvaluationRunner` (with the evaluation
-client), stored on `app.state`, plus `SessionLocks` (8.8). `run_extraction` gets the extraction client. `api/dependencies.py` exposes them and `get_active_session`.
+client), stored on `app.state` with `SessionLocks` (8.8) and `ExtractionRegistry` (8.9). `run_extraction` gets the extraction client. `api/dependencies.py` exposes them and `get_active_session`.
 
 | Method & path | Body | Response | Notes |
 |---|---|---|---|
-| POST `/files/text` | multipart `file` | `{text, char_count}` | 5.1, 5.2; reads at most `MAX_FILE_BYTES + 1` bytes of the upload, runs `extract_text` **and** `clean_text` in one `asyncio.to_thread` call (cleaning megabytes on the event loop froze every other request); text_too_short check; not session-bound; saves nothing. Module `routes/files.py`, response model `FileTextOut` |
+| POST `/files/text` | multipart `file` | `{text, char_count}` | 5.1, 5.2; reads at most `MAX_FILE_BYTES + 1` bytes of the upload, runs `extract_text` **and** `clean_text` in one `asyncio.to_thread` call (cleaning megabytes on the event loop would freeze every other request); text_too_short check; not session-bound; saves nothing. Module `routes/files.py`, response model `FileTextOut` |
 | GET `/config` | – | `ConfigOut` | below; not session-bound. Module `routes/config.py` |
 | GET `/health` | – | `{status: "ok"}` | for the start of the services; [`dockerization`](../dockerization/SPEC.md) section 2. Module `routes/health.py` |
 | POST `/sessions` | – | `{session_id}` 201 | |

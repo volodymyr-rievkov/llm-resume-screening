@@ -7,7 +7,7 @@ export const STEPS = [
   { path: "results", label: "Results" },
 ] as const;
 
-/** Whether the session has what the step needs; see specs/resume-screening-prototype/ui.md section 11.4. */
+/** Whether the session has what the step needs; see docs/specs/resume-screening-prototype/ui.md section 11.4. */
 export function isReachable(step: string, session: Session): boolean {
   if (step === "vacancy") return true;
   if (session.extracting || session.requirement_count === 0) return false;

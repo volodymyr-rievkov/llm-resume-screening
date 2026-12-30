@@ -1,4 +1,4 @@
-"""SQLite repository over domain models; see specs/resume-screening-prototype/SPEC.md section 9.2."""
+"""SQLite repository over domain models; see docs/specs/resume-screening-prototype/SPEC.md section 9.2."""
 
 import asyncio
 import uuid

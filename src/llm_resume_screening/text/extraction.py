@@ -1,4 +1,4 @@
-"""Raw text extraction from uploaded files; see specs/resume-screening-prototype/SPEC.md §5.1."""
+"""Raw text extraction from uploaded files; see docs/specs/resume-screening-prototype/SPEC.md §5.1."""
 
 import codecs
 import zipfile

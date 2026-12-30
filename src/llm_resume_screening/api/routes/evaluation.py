@@ -1,4 +1,4 @@
-"""Evaluation routes; see specs/resume-screening-prototype/SPEC.md sections 8.5 and 10."""
+"""Evaluation routes; see docs/specs/resume-screening-prototype/SPEC.md sections 8.5 and 10."""
 
 from collections import Counter
 from http import HTTPStatus

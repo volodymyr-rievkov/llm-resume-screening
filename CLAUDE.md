@@ -57,8 +57,12 @@ opened and on GitHub (CI) after.
 
 # Plans and specs
 
-- **Plans** live in `plans/<feature-name>/PLAN.md`.
-- **Specs** live in `specs/<feature-name>/SPEC.md`.
+- **Plans** live in `docs/plans/<feature-name>/PLAN.md`.
+- **Specs** live in `docs/specs/<feature-name>/SPEC.md`. They describe the current state: change them together with the code,
+  without history ("now", "removed", "as before") and without copies of code or config files.
+- **A completed plan is history,** not a source of truth. Don't update it and read it only to learn why something was done.
+- **Anything left for later goes to `docs/specs/backlog/SPEC.md`** (deferred features, debt, known limitations, open questions),
+  not into another spec or plan. Remove the item there when it is delivered.
 - `<feature-name>` is a short kebab-case name, the same for a feature's plan and spec.
 - Don't put plans or specs elsewhere (no loose `plan.md`/`spec.md`).
 - **Discuss before writing a spec or plan.** First list the open architectural and crucial questions, discuss
@@ -106,7 +110,7 @@ Use uv exclusively for all Python actions in this project.
 
 - Comments/docstrings: brief, ~3 lines max — orientation, not rationale. Never
   hardcode volatile specifics (table/schema names, PRD decision numbers,
-  config values) in them; point to the relevant `specs/<feature-name>/SPEC.md` instead.
+  config values) in them; point to the relevant `docs/specs/<feature-name>/SPEC.md` instead.
   Those values change, and hunting down every comment that quoted them is
   wasted churn.
 - Names: prefer generic, role-based function/variable names over ones that encode

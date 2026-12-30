@@ -1,4 +1,4 @@
-"""Resume evaluation; see specs/resume-screening-prototype/SPEC.md section 8.4."""
+"""Resume evaluation; see docs/specs/resume-screening-prototype/SPEC.md section 8.4."""
 
 import asyncio
 import json

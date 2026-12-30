@@ -1,5 +1,9 @@
 # PLAN: Resume screening prototype, block `ui`
 
+> **Completed: every session is done and approved.** This file is history, not a source of truth. The current state is in
+> [the spec](../../specs/resume-screening-prototype/SPEC.md); sections, texts and names cited here are those of the time of the work and may have changed since.
+> What was suggested or deferred along the way is in the [backlog](../../specs/backlog/SPEC.md).
+
 Read [`PLAN.md`](PLAN.md) first: execution rules, session report format and the index of blocks.
 
 ## ui
@@ -18,7 +22,7 @@ Rules for every session of this block:
   thresholds of SPEC §13.1.
 - Look up the current documentation of a library before using its API (Context7 when connected, else the official
   site). Versions are fixed in SPEC §11.1; no other dependency without stopping first.
-- Texts shown to the user are exact: SPEC first, then the mockup `specs/resume-screening-prototype/ui-mockup.html`.
+- Texts shown to the user are exact: SPEC first, then the mockup `specs/resume-screening-prototype/ui-mockup.html` (deleted later, only in git history).
 - **Browser check with Playwright MCP, from session 5 on.** The implementer opens the screens of the session before the commit, compares them with
   the mockup and goes through its main states; the report says what was checked. The orchestrator then does its own check of the
   commit and in the browser. Neither replaces a test.

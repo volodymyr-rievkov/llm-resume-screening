@@ -1,4 +1,4 @@
-"""GET /config; see specs/resume-screening-prototype/SPEC.md section 10."""
+"""GET /config; see docs/specs/resume-screening-prototype/SPEC.md section 10."""
 
 from typing import Annotated
 

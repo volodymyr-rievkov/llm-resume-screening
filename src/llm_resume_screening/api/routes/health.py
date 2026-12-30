@@ -1,4 +1,4 @@
-"""GET /health; see specs/dockerization/SPEC.md section 2."""
+"""GET /health; see docs/specs/dockerization/SPEC.md section 2."""
 
 from fastapi import APIRouter
 

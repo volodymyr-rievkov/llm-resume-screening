@@ -2,7 +2,7 @@ import { useId } from "react";
 import type { Candidate, Group } from "@/api/types";
 import { CandidateCard } from "./CandidateCard";
 
-/** The groups in the order of their columns; see specs/resume-screening-prototype/ui.md section 11.9. */
+/** The groups in the order of their columns; see docs/specs/resume-screening-prototype/ui.md section 11.9. */
 export const GROUPS: Record<Group, { title: string; explain: string; border: string; head: string }> = {
   all_critical_met: {
     title: "All critical met",

@@ -7,14 +7,14 @@ Testing (section 13). Read [`SPEC.md`](SPEC.md) first: it holds the scope and th
 - Unit tests mirror `src/` under `tests/unit/` (e.g. `tests/unit/llm_resume_screening/domain/scoring_test.py`);
   coverage of `src` must stay at the CI thresholds (13.1).
 - `FakeLlmClient` in `tests/shared/fake_llm.py`: constructed with a list of responses (`str` or `LlmError`
-  instances), returns them in order, records every `LlmRequest`, `model` = `"fake-model"`. It is shared because
+  instances), returns them in order, records every `LlmRequest`, `model` = `"fake-model"`. `GatedLlmClient` beside it holds
+  every call until the test releases it. It is shared because
   both unit and integration tests need it; this is a deliberate exception to "tests/shared holds factories and
   constants only". The same exception covers `tests/shared/llm_responses.py` (builders of scripted extraction,
   repair and ratings JSON) and the `sleep`/`sleeps` recording fixtures in `tests/conftest.py`.
-- Factories (polyfactory) in `tests/shared/factories/` for `Session`, `Requirement`, `Resume`, `Rating`,
-  `RatingDraft`, `Settings` (with a dummy key), plus `pdf_bytes(text)` (minimal hand-written PDF with Helvetica,
-  ASCII text) and `docx_bytes(paragraphs, table_cells)` (via python-docx into `BytesIO`),
-  `structured_docx_bytes()` (content controls, nested table, merged cells, text box) and `encrypted_pdf_bytes(...)`.
+- Factories (polyfactory) in `tests/shared/factories/` build the domain and storage models, `EvaluationOutcome`, `LlmRequest`,
+  `LlmProfile` and `Settings` (with a dummy key). File factories there build the bytes of real PDF, DOCX and ZIP files, among
+  them structured, encrypted and highly compressed ones.
 - No real network, clock or sleep in unit tests: `now` and `sleep` are injected; `OpenAiCompatibleClient` unit tests
   patch the SDK with `mocker.patch.object`; its integration test uses `httpx2.MockTransport`.
 - Frontend tests (Vitest, MSW, Playwright): 11.10.
@@ -61,51 +61,16 @@ a workflow and its jobs begins with the part. What concerns the whole repository
 | `backend-coverage-check.yaml`, `frontend-coverage-check.yaml` | `backend`; `frontend` | only called by the test workflow of the part |
 
 **When they run:** only on pull requests to `master`, whose required checks are the gate before a merge. No run after the merge: a pull request is
-already tested merged with `master`. A new push to a pull request cancels the runs of the push before it; every workflow with the
-`pull_request` trigger has
-
-```yaml
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-```
-
-The two coverage workflows have none: a called workflow would get the group of its caller and cancel it.
+already tested merged with `master`. A new push to a pull request cancels the runs of the push before it (`concurrency` with
+`cancel-in-progress` in every workflow with the `pull_request` trigger). The two coverage workflows have none: a called workflow would get the group of its caller and cancel it.
 
 **Time limits:** every job has `timeout-minutes`, about three times its longest successful run, rounded up to a minute and at least 2, because
-GitHub itself is sometimes slow. Measured on 2026-12-30 over 62 runs:
+GitHub itself is sometimes slow: 2 minutes for most jobs, 3 for the unit tests, the end-to-end tests and the Docker builds. The slowest job is
+`frontend-unit-tests` with 78 s (2026-12-30, 62 runs).
 
-| Job | Runs | Median | Longest | Limit |
-|---|---|---|---|---|
-| `backend-unit-tests` | 5 | 35 s | 41 s | 3 min |
-| `backend-integration-tests` | 5 | 20 s | 24 s | 2 min |
-| `backend` (coverage) | 5 | 12 s | 14 s | 2 min |
-| `frontend` (coverage) | 5 | 5 s | 9 s | 2 min |
-| `pre-commit-checks` | 15 | 31 s | 37 s | 2 min |
-| `commit-msg-checks` | 15 | 24 s | 31 s | 2 min |
-| `frontend-lint` | 5 | 18 s | 20 s | 2 min |
-| `e2e-playwright` | 4 | 38 s | 48 s | 3 min |
-| `backend-docker-build` | 1 | 27 s | 27 s | 3 min |
-| `frontend-docker-build` | 1 | 21 s | 21 s | 3 min |
-| `frontend-unit-tests` | 5 | 68 s | 78 s | 3 min |
-
-The Docker builds have only one run, so they get more room. `frontend-unit-tests` keeps the 3 minutes it had, more than twice its longest run.
-
-**Caches:** `uv` and npm packages through their setup actions. `commit-msg-checks` also caches the environment of its hook, in a step before the hook runs:
-
-```yaml
-      - name: Cache the hook environments
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pre-commit
-          key: ${{ github.job }}-${{ env.pythonLocation }}-${{ hashFiles('.pre-commit-config.yaml') }}
-```
-
-Measured on 2026-12-30, whole job: 26 s without the cache, then 17, 15 and 17 s with it. `pre-commit-checks` has no cache: 25 s without it, then
-25, 19 and 25 s.
-
-The Python location is in the key because the environment depends on it. Docker layers are not cached:
-the images build in 15–20 s without it.
+**Caches:** `uv` and npm packages through their setup actions. `commit-msg-checks` also caches the environment of its hook, which
+makes the job about 10 s shorter; the Python location is in the key because the environment depends on it. `pre-commit-checks` has no such cache:
+it gained nothing there. Docker layers are not cached: the images build in 15–20 s without it.
 
 **Coverage:** the thresholds are only in the two coverage workflows; their values are read there and not repeated in the documents. Each is a reusable workflow
 called by the tests of its part, because reports are shared only within one run. They are two files, not one with a job for each part: a call would show the job

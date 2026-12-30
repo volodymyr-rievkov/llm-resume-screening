@@ -1,4 +1,4 @@
-"""Shared text length checks; see specs/resume-screening-prototype/SPEC.md section 6."""
+"""Shared text length checks; see docs/specs/resume-screening-prototype/SPEC.md section 6."""
 
 from llm_resume_screening.config import Settings
 from llm_resume_screening.services.errors import AppError, ErrorCode
