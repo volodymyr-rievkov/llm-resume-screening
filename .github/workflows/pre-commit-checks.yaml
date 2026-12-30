@@ -37,12 +37,6 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
-      - name: Cache the hook environments
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pre-commit
-          key: ${{ github.job }}-${{ env.pythonLocation }}-${{ hashFiles('.pre-commit-config.yaml') }}
-
       - name: Run all pre-commit checks
         run: |
           # The SHA of the commit at the tip of the base branch (master) when the pull request was opened or last synchronized
