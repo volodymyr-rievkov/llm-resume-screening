@@ -131,7 +131,7 @@ server only (11.1):
 - `.env.example`: two sections, each opened by its own comment line, in this order: `# === Backend ===` with every variable from
   3.1, `# === Frontend ===` with every variable from 3.2. Each variable has its default and a one-line note; both API keys are empty
   (`EXTRACTION_LLM_API_KEY=`, `EVALUATION_LLM_API_KEY=`). `Settings` ignores the frontend section (`extra="ignore"`).
-- `data/` (the database) and `samples/` (local test data) are not in git.
+- `data/` (the database) is not in git.
 
 ## 4. Domain
 
