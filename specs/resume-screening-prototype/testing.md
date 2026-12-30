@@ -91,8 +91,7 @@ GitHub itself is sometimes slow. Measured on 2026-12-30 over 62 runs:
 
 The Docker builds have only one run, so they get more room. `frontend-unit-tests` keeps the 3 minutes it had, more than twice its longest run.
 
-**Caches:** `uv` and npm packages through their setup actions. `pre-commit-checks` and `commit-msg-checks` also cache the hook environments, in a step before
-the hooks run:
+**Caches:** `uv` and npm packages through their setup actions. `commit-msg-checks` also caches the environment of its hook, in a step before the hook runs:
 
 ```yaml
       - name: Cache the hook environments
@@ -102,7 +101,10 @@ the hooks run:
           key: ${{ github.job }}-${{ env.pythonLocation }}-${{ hashFiles('.pre-commit-config.yaml') }}
 ```
 
-The job is in the key because each installs other hooks, the Python location because the environments depend on it. Docker layers are not cached:
+Measured on 2026-12-30, whole job: 26 s without the cache, then 17, 15 and 17 s with it. `pre-commit-checks` has no cache: 25 s without it, then
+25, 19 and 25 s.
+
+The Python location is in the key because the environment depends on it. Docker layers are not cached:
 the images build in 15–20 s without it.
 
 **Coverage:** the thresholds are only in the two coverage workflows; their values are read there and not repeated in the documents. Each is a reusable workflow

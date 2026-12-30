@@ -179,14 +179,14 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 - `frontend-api-types` may be a required check of `master`: look with `gh api`, and ask the user before removing it there, else the pull request can never be merged.
 - Commit: `refactor(api): make a committed openapi.json the contract with the frontend`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 8: Faster and safer CI
 - Goal: `specs/resume-screening-prototype/testing.md` §13.1 "When they run", "Time limits", "Caches"; `ui.md` §11.11; SPEC §8.
 - Files to touch, all in `.github/workflows/`:
   - `concurrency` before `jobs` in the eight workflows with the `pull_request` trigger; not in `backend-coverage-check.yaml` and `frontend-coverage-check.yaml`.
   - `timeout-minutes` after `runs-on` in all eleven jobs, with the values of the table.
-  - The cache step in `pre-commit-checks.yaml` and `commit-msg-checks.yaml`, before the step that runs the hooks.
+  - The cache step in `commit-msg-checks.yaml`, before the step that runs the hook. `pre-commit-checks.yaml` had it too; it was removed after the measurement.
 - Before the change, from the run of commit `140f617`: "Run all pre-commit checks" 14 s, "Check commit messages" 10 s.
 - Checks:
   1. `actionlint` (its Docker image) reports nothing for the workflows.
@@ -196,8 +196,8 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
   4. Cancelling: the push of the "Done" mark comes while the runs of an earlier push still go; those end as `cancelled`, the new ones are green.
 - Out of scope: runs on `master`, path filters, Docker layer caches, the speed of Vitest.
 - Commit: `ci(workflows): cancel old runs, limit every job and cache the hooks`
-- [ ] Done
-- [ ] Approved
+- [x] Done
+- [x] Approved
 
 ## Pull request
 
