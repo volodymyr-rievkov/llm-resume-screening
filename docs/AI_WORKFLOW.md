@@ -82,7 +82,7 @@ Once the block's sessions are written in `PLAN.md`, a fresh Opus session can run
 - Execute the cleanup sessions with tests green throughout; commit each. Skipped if Stage 7 was skipped.
 
 ### 9. History Cleanup, PR & Merge (Executor → Human)
-1. **Squash before the first push:** `git reset --soft <base>`, then re-commit as conventional commits. Use *up to* 5–7, scaled to block size (a 2-session block does not need 5). If already pushed, rewrite only your own branch with `--force-with-lease`; never rewrite shared history.
+1. **Clean up the history, without squashing the block:** docs commit(s) first, then one conventional commit per session (fold later fixes into the commit they belong to), last a commit with the Done/Approved ticks. If already pushed, rewrite only your own branch with `--force-with-lease`; never rewrite shared history.
 2. **Gates, in order:** `uv run pre-commit run --all-files` → `uv run pytest -m unit` → `uv run pytest -m integration`. Also verify `.env.example` matches settings fields and specs are in sync.
 3. Push, open PR with the body built from `.github/pull_request_template.md` (headings kept, boxes unticked, summary under "Technical implementation details").
 4. After every push: `gh pr checks <number> --watch` until green; fix and re-push on failure. Never report "pending".
@@ -203,8 +203,8 @@ docs/plans/<feature>/PLAN.md. Output a short summary.
 
 ### Stage 9 — History Cleanup, Gates & PR
 ```
-Before the first push: `git reset --soft <base>` and re-commit as up to 5–7
-logical conventional commits, scaled to block size. Then run in order:
+Clean up the history without squashing the block: docs commit(s) first, one
+conventional commit per session, last the Done/Approved ticks. Then run in order:
 `uv run pre-commit run --all-files`, `uv run pytest -m unit`,
 `uv run pytest -m integration`; fix any failure first. Verify .env.example and
 SPEC.md match the code. Push, open the PR with the body built from
