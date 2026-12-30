@@ -460,7 +460,8 @@ failed"; else "All resumes evaluated".
 
 ### 11.11 End-to-end tests
 
-Playwright (Chromium only) against the real backend with a fake LLM and the built frontend; no provider is called. They cover **only what
+Playwright (Chromium only) against the backend's Docker image, a fake LLM provider and the built frontend; no real provider is called. They need
+Node and Docker, not Python. They cover **only what
 no other test can see**: the frontend and the backend together, real layout and scrolling, a real download, a connection cut by a reload.
 Everything else stays in Vitest and in the backend tests; a new scenario needs such a reason.
 
@@ -470,18 +471,37 @@ Everything else stays in Vitest and in the backend tests; a new scenario needs s
 | `drag.spec.ts` | A card dragged to another column by mouse, another one by keyboard, then a reload | the real drag; both cards are in their new columns after the reload. The session is prepared through the API |
 | `reload.spec.ts` | Text typed and the page reloaded at once; then an extraction started and the page reloaded while it runs | the text is still there; the server finishes the extraction although the request was cut, and the page goes to Requirements |
 
-**Fake LLM** (`e2e/fake_backend.py`, committed): `RuleBasedLlm` passed to `create_app` as both clients. It follows the text, so the tests alone
-hold the data:
-- Extraction: a vacancy line `Critical: X`, `Must have: X` or `Nice to have: X` gives a requirement of that category with text `X` and the whole
-  line as the quote; other lines give nothing.
-- Evaluation: the first resume line that contains the requirement's text (case matters) → rating 2 with that line as the quote; no such
-  line → rating 0 without a quote.
+**Fake LLM** (`e2e/fake-llm.ts`): an HTTP server on `node:http` without new dependencies, started as `node e2e/fake-llm.ts <port> <host>` (Node runs
+TypeScript itself). The backend reaches it through its own provider client, only the base URL differs. The answers follow the text, so the tests
+alone hold the data:
+- `GET` on any path: 200 with an empty body, for Playwright's start check.
+- `POST` on any path (the backend calls `/chat/completions`): the prompt is the content of the last message. The answer is a `chat.completion` with `id`, `object`,
+  `created`, the `model` of the request and one choice: `finish_reason: "stop"` and the JSON below as the message's `content`.
+- Extraction, when the prompt has no `<resume>` block: `{critical, must_have, nice_to_have}`, each a list of `{quote, text}`. A line of the `<vacancy>` block
+  `Critical: X`, `Must have: X` or `Nice to have: X` gives a requirement of that category with text `X` and the whole line as the quote; other
+  lines give nothing.
+- Evaluation, when it has one: `{ratings: [{requirement_id, quote, explanation, rating}]}` for the JSON list in the line after `Requirements:`. The first
+  resume line that contains the requirement's text (case matters) → rating 2, that line as the quote, "Stated directly."; no such line → rating
+  0, quote `null`, "Not mentioned.".
 - It answers at once. Only a vacancy with `[slow]` is extracted after 2 s, so that a reload can fall into it.
-- The database is `data/e2e/app.db`, deleted at every start. Settings come from defaults and the arguments, never from `.env`.
 
-**Servers:** Playwright starts and stops both, on own ports, so a running app and its database are never touched: the backend on 8010; the
-frontend on 5183 as a build served by `vite preview` with `BACKEND_URL=http://127.0.0.1:8010` (Vite refuses a second dev server of the
-project, a preview it does not). The ports are constants of `playwright.config.ts`, not settings; the backend gets its own as an argument. `reuseExistingServer: false`: a taken port is an error, not a test of an old build.
+The integration tests of the backend keep `FakeLlmClient`: it runs in the same process, and a test scripts each answer, error and delay.
+
+**Servers:** Playwright starts three, on own ports, so a running app and its database are never touched. The ports are constants of
+`playwright.config.ts`, not settings. `reuseExistingServer: false`: a taken port is an error, not a test of an old build.
+
+| Server | Port | Command |
+|---|---|---|
+| Fake LLM | 8011 | `node e2e/fake-llm.ts 8011 <host>`; host `0.0.0.0` on Linux, where the container comes in through Docker's bridge, else `127.0.0.1` |
+| Backend | 8010 | `docker run --rm --name resume-screening-e2e --add-host host.docker.internal:host-gateway -p 127.0.0.1:8010:8000 -e … resume-screening-e2e` |
+| Frontend | 5183 | `npx vite build && npx vite preview --port 5183` with `BACKEND_URL=http://127.0.0.1:8010` (Vite refuses a second dev server of the project, a preview it does not) |
+
+- The `-e` flags are both `*_LLM_BASE_URL=http://host.docker.internal:8011` and both `*_LLM_API_KEY=unused`; all else has its default. `.env` is never read.
+- There is no volume: the database is in the container and goes with it.
+- `package.json`: `"pree2e": "docker rm -f resume-screening-e2e && docker build -t resume-screening-e2e .."`; npm runs it before `e2e`. It is not part of
+  Playwright's command, so the build counts towards none of its time limits, and a container left by a killed run cannot block the port.
+- `globalTeardown: "./e2e/teardown.ts"`: its default export runs `docker rm -f resume-screening-e2e` with `execSync`. Without it the container
+  outlives the run on Windows, where Playwright ends only the Docker client.
 
 **Speed and stability:**
 - Tests run in parallel; each has its own browser context and session and depends on no other test.
@@ -489,7 +509,7 @@ project, a preview it does not). The ports are constants of `playwright.config.t
 - Elements are found by role, label and text, as in 11.10.
 - No retries, so that an unstable test is seen. A trace is kept only for a failed test.
 
-**CI:** a separate workflow `.github/workflows/e2e-playwright.yaml` on pull requests to `master`. The test run stops after 2 minutes
+**CI:** a separate workflow `.github/workflows/e2e-playwright.yaml` on pull requests to `master`: Node, `npm ci`, the browser, `npm run e2e`; no Python and no uv. The test run stops after 2 minutes
 (`globalTimeout`, so that the report is still written), the job after 5. Only on failure it uploads the HTML report, which holds the traces, for 3 days.
 
 ## 12. Running the services

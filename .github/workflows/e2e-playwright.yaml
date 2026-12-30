@@ -26,15 +26,6 @@ jobs:
           cache: npm
           cache-dependency-path: "frontend/package-lock.json"
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          cache-dependency-glob: "pyproject.toml"
-
-      - name: Install Python dependencies
-        run: uv sync --locked
-
       - name: Install Node dependencies
         run: npm ci
 

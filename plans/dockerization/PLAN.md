@@ -9,7 +9,7 @@ silent, stop and report.
 - Follow CLAUDE.md. Docker files have no unit tests: their "red" is the named command failing before the change, with its output in the report.
 - Gate before every commit: `uv run pre-commit run --all-files`, `uv run pytest -m unit`, `uv run pytest -m integration`; after a change under
   `frontend/` also `npm run check` and `npm run build` there.
-- Sessions 2–5 need a running Docker Desktop. If `docker info` fails, stop and report.
+- Sessions 2–6 need a running Docker Desktop. If `docker info` fails, stop and report.
 - Compose reads the user's `.env`. Never open or print it, never run `docker compose config` without `--quiet`, and make no request that calls the LLM.
 - Stop only containers of this project. Run `docker compose down -v` only on a volume this work created, never after the user has begun to use the application in it.
 - Commit headers follow `commitlint.config.js` (types `ci`, `docs`, `feature`, `fix`, `refactor`, `revert`, `test`; a scope and a body are required).
@@ -41,7 +41,7 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 - Out of scope: Docker files.
 - Commit: `feature(api): add a health endpoint for service startup`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 2: Backend image
 - Goal: SPEC §3, the `backend` service and the volume of §5, the backend workflow of §8.
@@ -56,7 +56,7 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 - Out of scope: the frontend service, Makefile, README.
 - Commit: `feature(docker): add the backend image and its compose service`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 3: Frontend image
 - Goal: SPEC §4, the `frontend` service of §5, the frontend workflow of §8.
@@ -73,7 +73,7 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
 - Out of scope: Makefile, README.
 - Commit: `feature(docker): serve the frontend build with nginx`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 4: Commands, README, removal of the service script
 - Goal: SPEC §6 and §7.
@@ -91,7 +91,7 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
   4. `tests/unit/scripts/export_openapi_test.py` and `tests/integration/settings_env_example_test.py` pass.
 - Commit: `refactor(tooling): replace the service script with docker compose`
 - [x] Done
-- [ ] Approved
+- [x] Approved
 
 ### Session 5: Changes after the review
 - Goal: bring the files to the current SPEC §3.1, §5, §6.1, §6.2 and §8. The frontend image (§4) does not change.
@@ -119,6 +119,30 @@ Sessions 1–4 describe the work as it was done on 2026-12-29. Where they differ
   7. `git grep -n -E "HEALTHCHECK|build-(backend|frontend)"` finds only `plans/` and `specs/dockerization/`.
 - Out of scope: `frontend/Dockerfile`, `frontend/nginx.conf`, Compose in CI, application code.
 - Commit: `refactor(docker): move health checks to compose and simplify commands`
+- [x] Done
+- [x] Approved
+
+### Session 6: End-to-end tests without Python
+- Goal: `specs/resume-screening-prototype/ui.md` §11.11. A prototype of it passed all three scenarios on Windows on 2026-12-30.
+- Files to touch:
+  - `frontend/e2e/fake-llm.ts`, `frontend/e2e/teardown.ts` (new); `frontend/e2e/fake_backend.py` (deleted).
+  - `frontend/playwright.config.ts`: three servers and `globalTeardown`; `frontend/package.json`: `pree2e`.
+  - `.github/workflows/e2e-playwright.yaml`: remove "Install uv" and "Install Python dependencies".
+  - `pyproject.toml`: remove the ruff entry for `frontend/e2e/*`.
+  - `README.md`: the end-to-end tests need Docker running.
+- The scenarios (`*.spec.ts`), `test-data.ts`, the integration tests and the application code do not change.
+- Red first: delete `fake_backend.py` and point the config at the new servers; `npm run e2e` fails because `e2e/fake-llm.ts` does not exist.
+- Checks:
+  1. `npm run e2e` passes; afterwards no container `resume-screening-e2e` exists and ports 8010, 8011 and 5183 are free.
+  2. With a container of that name left running on port 8010, `npm run e2e` still passes.
+  3. A test can fail: with the rating rule of the fake changed for a moment, `main-path.spec.ts` fails. Undo it.
+  4. `make test-ui-e2e` works from PowerShell and Git Bash.
+  5. `git grep -n -E "fake_backend|data/e2e"` finds only `plans/`.
+  6. `npm run check` and `npm run build`, pre-commit, unit and integration tests.
+- The old `data/e2e/` is not tracked by git: ask the user before deleting it.
+- Only CI can prove the way from the container to the host on Linux; check this job first in the pull request.
+- Out of scope: `npm run api:types`, which still uses uv because it reads the backend's schema.
+- Commit: `test(e2e): replace the python backend script with a fake llm provider`
 - [x] Done
 - [ ] Approved
 

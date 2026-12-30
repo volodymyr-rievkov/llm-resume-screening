@@ -16,6 +16,7 @@
     "test:unit": "vitest run",
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm run test",
+    "pree2e": "docker rm -f resume-screening-e2e && docker build -t resume-screening-e2e ..",
     "e2e": "playwright test",
     "e2e:install": "playwright install --only-shell chromium",
     "api:types": "uv run ../scripts/export_openapi.py openapi.json && openapi-typescript openapi.json -o src/api/schema.d.ts"

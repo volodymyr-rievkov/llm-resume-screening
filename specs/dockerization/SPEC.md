@@ -10,8 +10,9 @@ In scope:
 2. `Dockerfile` (backend), `frontend/Dockerfile` (static build served by nginx), `docker-compose.yml`.
 3. Removal of `scripts/services.py` and of `make status`; `make start` and `make stop` now run Docker Compose.
 4. New Makefile targets, README, two CI workflows.
+5. End-to-end tests against the backend's image instead of a Python script: the prototype's [`ui.md`](../resume-screening-prototype/ui.md) 11.11.
 
-Out of scope: publishing images, deployment, TLS, authentication, hot reload in containers, end-to-end tests against containers, Compose in CI.
+Out of scope: publishing images, deployment, TLS, authentication, hot reload in containers, end-to-end tests against the frontend's container, Compose in CI.
 
 Decisions agreed with the user on 2026-12-29 and, after the review, on 2026-12-30:
 
@@ -24,6 +25,8 @@ Decisions agreed with the user on 2026-12-29 and, after the review, on 2026-12-3
 | The checks use `curl`, which is installed in the backend image | readable; costs 19 MB (298 → 317 MB) |
 | `make start` and `make stop` act on both services, `start-*` and `stop-*` on one; no `build-*` | starting already builds |
 | CI has one workflow per image; each builds, starts and checks its own image, without Compose | Compose is a local tool |
+| End-to-end tests replace the LLM provider (a Node server), not the backend | the frontend's tests need no Python; the real image and the real provider client are tested too |
+| Integration tests keep `FakeLlmClient` | same process and language; each test scripts its answers |
 
 ## 2. Health endpoint
 
@@ -232,7 +235,7 @@ Each `start-*` and `stop-*` target acts on its own service only: `--no-deps` kee
 
 ### 6.2 README
 
-- **Requirements:** Docker with Compose (Docker Engine 25 or newer) to run the application; uv, Node.js and `make` for development.
+- **Requirements:** Docker with Compose (Docker Engine 25 or newer) to run the application; uv, Node.js and `make` for development; the end-to-end tests also need Docker.
 - **Order:** copy `.env.example` to `.env` and set the keys; run with Docker; local development; tests and checks.
 - **Run with Docker:** a table of the commands for both services and for one, with and without `make`, `docker compose ps`,
   `docker compose logs -f backend`, the addresses, where the data is and how to delete it (6.1, 5).
@@ -316,4 +319,5 @@ CI does not check `docker-compose.yml` or the proxy of nginx. Section 9 does, on
 7. The backend process does not run as root; neither `.env` nor `data/` is in an image.
 8. The Makefile targets work from PowerShell and Git Bash; nothing refers to the removed script, except the history in the prototype's plans.
 9. No Dockerfile has a `HEALTHCHECK`. `up --wait` fails within 30 s when the backend process hangs.
-10. All local gates and all checks of the pull request are green.
+10. `npm run e2e` passes without Python and uv, and leaves no container behind; after a killed run the next one passes.
+11. All local gates and all checks of the pull request are green.
