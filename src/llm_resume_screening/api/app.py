@@ -1,4 +1,4 @@
-"""App factory and lifespan; see specs/resume-screening-prototype/SPEC.md sections 9.3 and 10."""
+"""App factory and lifespan; see docs/specs/resume-screening-prototype/SPEC.md sections 9.3 and 10."""
 
 import asyncio
 import contextlib

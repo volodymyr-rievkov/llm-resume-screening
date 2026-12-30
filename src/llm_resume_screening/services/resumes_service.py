@@ -1,4 +1,4 @@
-"""Resumes service; see specs/resume-screening-prototype/SPEC.md section 8.3."""
+"""Resumes service; see docs/specs/resume-screening-prototype/SPEC.md section 8.3."""
 
 import hashlib
 

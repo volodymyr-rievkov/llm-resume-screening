@@ -1,4 +1,4 @@
-"""Running extractions, one per session; see specs/resume-screening-prototype/SPEC.md section 8.9."""
+"""Running extractions, one per session; see docs/specs/resume-screening-prototype/SPEC.md section 8.9."""
 
 import asyncio
 from collections.abc import Coroutine

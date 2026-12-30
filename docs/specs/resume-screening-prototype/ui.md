@@ -2,10 +2,6 @@
 
 React frontend and the commands that run both services (sections 11–12). Read [`SPEC.md`](SPEC.md) first: it holds the scope and the index of parts; section numbers are global.
 
-**Visual reference:** [`ui-mockup.html`](ui-mockup.html), approved by the user. Open it in a browser. Layout, colours,
-spacing, wording and states follow it exactly; where this file and the mockup differ, this file wins. The yellow bar
-at the bottom belongs to the mockup only. Its code is not a model for the implementation.
-
 ## 11. Frontend (React)
 
 ### 11.1 Stack and layout
@@ -40,19 +36,15 @@ frontend/
     api/errors.ts               ApiError, toApiError
     api/types.ts                short names for generated types
     api/queries.ts              query keys and useQuery hooks
-    session/                    HomePage, SessionLayout, Header, Stepper, InfoStrip, ExpiredDialog,
-                                activity.ts, stored-session.ts, drafts.tsx, vacancy-draft-storage.ts, useStartOver.ts
-    vacancy/                    VacancyPage, useExtraction.ts
-    requirements/               RequirementsPage, Column, RequirementCard, RequirementDialog, VacancyPanel, board.ts,
-                                useRequirementChange.ts
-    resumes/                    ResumesPage, DropZone, FileRow, useUpload.ts
-    results/                    ResultsPage, GroupColumn, CandidateCard, CandidatePanel, results-file.ts,
-                                useEvaluation.ts
-    components/                 ConfirmProvider, ScoreRing, RatingBars, Tag, Notice, SidePanel, QuoteText, MarkedText,
-                                useQuoteMark.ts
+    session/                    start page, SessionLayout, header, info strip, expiry, browser-only drafts (11.4)
+    vacancy/                    vacancy step: editor, loading a file, extraction (11.5)
+    requirements/               requirements step: board.ts (pure logic), drag, dialog, changes, vacancy panel (11.6)
+    resumes/                    resumes step: drop zone, upload queue, rows, buttons (11.7)
+    results/                    results step, candidate panel, evaluation, CSV download (11.8, 11.9)
+    components/                 shared components (11.3)
     components/ui/              shadcn/ui output, not edited except for token classes
-    lib/format.ts  lib/text.ts  lib/attempt.ts  lib/next-focus.ts
-    test/setup.ts  test/server.ts  test/factories.ts  test/render.tsx
+    lib/                        shared helpers without a feature of their own (11.3)
+    test/                       setup, MSW server, builders, renderApp and helpers per page (11.10)
 ```
 Tests sit next to the file they test (`board.ts` → `board.test.ts`). Path alias `@/` → `src/`. No comments in
 `tsconfig*.json` (the `check-json` hook reads them). `strict` and `noUncheckedIndexedAccess` are on.
@@ -142,7 +134,7 @@ Animations (card landing, ring) are off under `prefers-reduced-motion`.
   "Download CSV" (11.9) when at least one candidate is evaluated; it downloads and leaves the dialog open. Escape = cancel.
   **One question at a time:** a question asked while another is on the screen waits in a queue (in memory) and is shown after the answer; every
   promise is resolved. Option `endsSession = false`: confirming such a question ("Start a new screening?") answers all waiting ones with `false`,
-  because they are about a session that goes away.
+  because they are about a session that goes away. While the expired dialog (11.4) is open, no question is shown.
 - **Enter in a question:** the focus starts on the confirm button, so Enter confirms; with `confirmOnEnter: false` it starts
   on the cancel button. It never starts on "Download CSV". `false` only where one Enter would lose much or cost money: "Start a new
   screening?", "Evaluation is running…" and "Evaluate everyone again?". A held key (`event.repeat`) presses nothing in a dialog, so the Enter
@@ -164,6 +156,8 @@ Animations (card landing, ring) are off under `prefers-reduced-motion`.
 - Toasts are at the bottom left, so they never cover the side panel on a wide screen, nor its Close button on a narrow one.
 - `lib/text.ts`: `charCount(text)` = code points (`[...text].length`, as Python counts, unlike `.length`);
   `meaningfulCharCount(text)` = code points that are not whitespace; `shorten(text, max)` = the first `max` code points.
+- `lib/read-file.ts`: `readFileText(file, limits)` checks the extension and the size, then asks `POST /files/text`; it throws a `FileProblem` with the
+  text for the user. Both upload steps use it. `lib/use-file-drop.ts`: `useFileDrop` for an area that takes files, `useIgnoreStrayFiles` (11.4).
 - `lib/attempt.ts`: `attempt<T>(call: () => T): T | null` runs a call of the browser's storage; `null` when it throws (blocked or full).
 - `lib/next-focus.ts`: `nextFocus(from: Element): () => void`, for an action that removes its own button. Called before the action, it picks where the focus goes:
   the first enabled `button` of the following `li` elements of the list, else of the preceding ones (nearest first), else the
@@ -267,7 +261,7 @@ Draft = `drafts.vacancy ?? {name, text}` of the stored vacancy `?? ` empty. Any 
 - **Reload during an extraction:** `useSession` reports `extracting`, the page shows the same running state and polls. When it
   turns false: `extraction_failed` or no requirements → the failure notice with "The requirements could not be extracted."; otherwise → go to
   Requirements. The notice is also there when the page is opened with `extraction_failed` and nothing is running (it failed during the reload).
-  The message of an extraction this page started comes first. Known limit: a backend restarted during the re-extraction of an unchanged vacancy looks like a success.
+  The message of an extraction this page started comes first.
 
 ### 11.6 Requirements step
 
@@ -449,16 +443,7 @@ failed"; else "All resumes evaluated".
 - Tests act like a user: find elements by role and visible text, use `user-event`. Time: fake timers for the countdown and polling.
 - **Drag and drop:** jsdom has no layout, so `board.ts` is tested fully as pure logic, and the page test replaces `DndContext`
   with a stub that exposes its handlers and calls them. The real drag, by mouse and keyboard, is covered by 11.11.
-- **CI**, on pull requests to `master`, one workflow per kind of check:
-
-  | Workflow in `.github/workflows/` | Job | Runs |
-  |---|---|---|
-  | `frontend-lint.yaml` | `frontend-lint` | `npm run lint`, `npm run typecheck` |
-  | `frontend-tests.yaml` | `frontend-unit-tests` | `npm run test`; uploads the coverage report, kept for 1 day |
-  | | `frontend-coverage` | `frontend-coverage-check.yaml` |
-  | `e2e-playwright.yaml` | `e2e-playwright` | 11.11; it also builds the frontend, so there is no separate build |
-
-  All workflows of the project and the coverage thresholds: 13.1.
+- CI workflows and the coverage thresholds: 13.1.
 - Biome ignores `src/api/schema.d.ts` and `src/components/ui`.
 
 ### 11.11 End-to-end tests
@@ -512,8 +497,9 @@ The integration tests of the backend keep `FakeLlmClient`: it runs in the same p
 - Elements are found by role, label and text, as in 11.10.
 - No retries, so that an unstable test is seen. A trace is kept only for a failed test.
 
-**CI:** a separate workflow `.github/workflows/e2e-playwright.yaml` on pull requests to `master`: Node, `npm ci`, the browser, `npm run e2e`; no Python and no uv. The test run stops after 2 minutes
-(`globalTimeout`, so that the report is still written), the job after 3 (13.1). Only on failure it uploads the HTML report, which holds the traces, for 3 days.
+**CI** (13.1): the workflow needs no Python and no uv. It also builds the frontend, so there is no separate build check. The test run stops after 2
+minutes (`globalTimeout`, so that the report is still written), before the time limit of the job. Only on failure it uploads the HTML report, which
+holds the traces.
 
 ## 12. Running the services
 
@@ -525,7 +511,7 @@ The containers, the local commands and the health endpoint: [`dockerization`](..
 |---|---|
 | `help` (also without a target) | the list of targets |
 | `install` | `uv sync`; `uv run pre-commit install` for the two hook types; `npm --prefix frontend ci`; `npm --prefix frontend run e2e:install` |
-| `start`, `stop` for both services; `start-*`, `stop-*`, `dev-*` for one | `dockerization` 6.1 |
+| `start`, `stop` for both services; `start-*`, `stop-*`, `dev-*` for one | [`dockerization`](../dockerization/SPEC.md) 6.1 |
 | `test-unit`, `test-integration` | `uv run pytest -m unit`, `-m integration` |
 | `test-unit-cov`, `test-integration-cov` | the same with `--cov` |
 | `test-ui`, `test-ui-cov` | `npm --prefix frontend run test:unit`; `npm --prefix frontend run test` |
@@ -534,5 +520,4 @@ The containers, the local commands and the health endpoint: [`dockerization`](..
 | `lint-ui` | `npm --prefix frontend run lint`; `npm --prefix frontend run typecheck` |
 | `api-schema` | `uv run python scripts/export_openapi.py openapi.json` |
 
-`README.md`: what the application does, requirements, `.env` with the two keys, run with Docker, local development, tests and checks, the
-test-data-only warning. Every `make` target is also given as a plain command.
+`README.md` is the guide for people: requirements, `.env`, both ways to run, tests and checks. It gives every `make` target also as a plain command.

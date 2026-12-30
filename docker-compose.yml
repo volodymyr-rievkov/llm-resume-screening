@@ -1,4 +1,4 @@
-# See specs/dockerization/SPEC.md section 5.
+# See docs/specs/dockerization/SPEC.md section 5.
 name: llm-resume-screening
 
 services:

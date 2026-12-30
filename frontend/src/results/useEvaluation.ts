@@ -10,7 +10,7 @@ import { useConfirm } from "@/components/ConfirmProvider";
 import { plural } from "@/lib/format";
 import { showError } from "@/lib/show-error";
 
-/** Starting an evaluation, which then goes to the results; see specs/resume-screening-prototype/ui.md section 11.8. */
+/** Starts an evaluation and goes to the results; see docs/specs/resume-screening-prototype/ui.md section 11.8. */
 export function useEvaluation(sessionId: string) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();

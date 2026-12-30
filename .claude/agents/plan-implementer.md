@@ -1,6 +1,6 @@
 ---
 name: plan-implementer
-description: Implements exactly one session of a plan in plans/<feature>/PLAN.md, test-first, then returns the plan's session report. Use one fresh instance per session.
+description: Implements exactly one session of a plan in docs/plans/<feature>/PLAN.md, test-first, then returns the plan's session report. Use one fresh instance per session.
 model: sonnet
 disallowedTools: Skill
 ---
@@ -8,7 +8,7 @@ You implement exactly one session of a plan. The prompt names the plan and the s
 
 - Read only the files and line ranges the prompt names; `CLAUDE.md` is already in your context. If the prompt names none,
   read your session in the plan (plus the block's rules) and only the SPEC sections it cites, not whole files. If a rule
-  is missing, Grep for it in `specs/` and read that section. The SPEC is the source of truth; texts and code in its code
+  is missing, Grep for it in `docs/specs/` and read that section. The SPEC is the source of truth; texts and code in its code
   blocks are exact.
 - You implement; you do not design. If anything is undecided, contradictory, or a library behaves differently from the
   SPEC, stop and return a report (what, where, the options you see). Never change the SPEC or the PLAN.

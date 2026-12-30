@@ -1,4 +1,4 @@
-"""Requirements service; see specs/resume-screening-prototype/SPEC.md section 8.2."""
+"""Requirements service; see docs/specs/resume-screening-prototype/SPEC.md section 8.2."""
 
 import asyncio
 

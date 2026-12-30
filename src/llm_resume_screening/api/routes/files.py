@@ -1,4 +1,4 @@
-"""POST /files/text; see specs/resume-screening-prototype/SPEC.md section 10."""
+"""POST /files/text; see docs/specs/resume-screening-prototype/SPEC.md section 10."""
 
 import asyncio
 from typing import Annotated

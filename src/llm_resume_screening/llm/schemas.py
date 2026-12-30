@@ -1,4 +1,4 @@
-"""Strict JSON schemas and response models; see specs/resume-screening-prototype/SPEC.md section 7.2."""
+"""Strict JSON schemas and response models; see docs/specs/resume-screening-prototype/SPEC.md section 7.2."""
 
 from collections.abc import Sequence
 from typing import Any, Literal

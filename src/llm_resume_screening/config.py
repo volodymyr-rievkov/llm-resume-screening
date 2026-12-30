@@ -1,4 +1,4 @@
-"""Backend settings; fields and defaults are specified in specs/resume-screening-prototype/SPEC.md."""
+"""Backend settings; fields and defaults are specified in docs/specs/resume-screening-prototype/SPEC.md."""
 
 from functools import cache
 from pathlib import Path

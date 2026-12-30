@@ -16,7 +16,7 @@ interface SidePanelProps extends Pick<ComponentProps<typeof SheetContent>, "init
   children: ReactNode;
 }
 
-/** The sheet on the right with its header; see specs/resume-screening-prototype/ui.md section 11.3. */
+/** The sheet on the right with its header; see docs/specs/resume-screening-prototype/ui.md section 11.3. */
 export function SidePanel({ title, before, details, initialFocus, finalFocus, onClose, children }: SidePanelProps) {
   return (
     <Sheet open onOpenChange={onClose}>

@@ -1,4 +1,4 @@
-"""Text cleaning; see specs/resume-screening-prototype/SPEC.md section 5.2."""
+"""Text cleaning; see docs/specs/resume-screening-prototype/SPEC.md section 5.2."""
 
 import re
 import unicodedata

@@ -1,4 +1,4 @@
-# See specs/dockerization/SPEC.md section 4.
+# See docs/specs/dockerization/SPEC.md section 4.
 FROM node:24-slim AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./

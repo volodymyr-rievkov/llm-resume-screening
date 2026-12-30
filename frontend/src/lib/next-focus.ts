@@ -11,7 +11,7 @@ function neighbours(item: Element): Element[] {
 
 /**
  * For an action that removes its own button: call it before the action, and what it returns after it.
- * See specs/resume-screening-prototype/ui.md section 11.3.
+ * See docs/specs/resume-screening-prototype/ui.md section 11.3.
  */
 export function nextFocus(from: Element): () => void {
   const item = from.closest("li");

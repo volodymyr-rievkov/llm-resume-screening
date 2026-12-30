@@ -1,4 +1,4 @@
-"""Category limits and weights, and length limits; see specs/resume-screening-prototype/SPEC.md section 4.2."""
+"""Category limits and weights, and length limits; see docs/specs/resume-screening-prototype/SPEC.md section 4.2."""
 
 from collections.abc import Mapping
 from typing import Final

@@ -1,4 +1,4 @@
-"""Wait-and-retry on provider 429s and transient errors; see specs/resume-screening-prototype/SPEC.md section 7.1."""
+"""Wait-and-retry on provider errors; see docs/specs/resume-screening-prototype/SPEC.md section 7.1."""
 
 import asyncio
 from collections.abc import Awaitable, Callable

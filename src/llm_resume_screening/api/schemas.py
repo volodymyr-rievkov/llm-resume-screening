@@ -1,4 +1,4 @@
-"""Request and response models; see specs/resume-screening-prototype/SPEC.md section 10."""
+"""Request and response models; see docs/specs/resume-screening-prototype/SPEC.md section 10."""
 
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet

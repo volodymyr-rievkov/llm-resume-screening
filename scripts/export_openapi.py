@@ -1,4 +1,4 @@
-"""Write the OpenAPI document of the backend; see specs/resume-screening-prototype/ui.md section 11.2."""
+"""Write the OpenAPI document of the backend; see docs/specs/resume-screening-prototype/ui.md section 11.2."""
 
 import json
 import sys

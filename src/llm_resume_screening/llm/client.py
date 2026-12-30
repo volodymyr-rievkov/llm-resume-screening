@@ -1,4 +1,4 @@
-"""LLM client protocol and errors; see specs/resume-screening-prototype/SPEC.md section 7.1."""
+"""LLM client protocol and errors; see docs/specs/resume-screening-prototype/SPEC.md section 7.1."""
 
 import math
 from collections.abc import Mapping

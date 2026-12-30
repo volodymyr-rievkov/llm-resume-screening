@@ -1,5 +1,9 @@
 # PLAN: Resume screening prototype, block `backend-fixes`
 
+> **Completed: every session is done and approved.** This file is history, not a source of truth. The current state is in
+> [the spec](../../specs/resume-screening-prototype/SPEC.md); sections, texts and names cited here are those of the time of the work and may have changed since.
+> What was suggested or deferred along the way is in the [backlog](../../specs/backlog/SPEC.md).
+
 Read [`PLAN.md`](PLAN.md) first: execution rules, session report format and the index of blocks.
 
 ## backend-fixes

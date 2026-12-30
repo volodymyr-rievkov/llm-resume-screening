@@ -1,4 +1,4 @@
-"""Domain enums and entities; see specs/resume-screening-prototype/SPEC.md section 4."""
+"""Domain enums and entities; see docs/specs/resume-screening-prototype/SPEC.md section 4."""
 
 from datetime import datetime
 from enum import StrEnum

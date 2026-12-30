@@ -1,4 +1,4 @@
-"""Request-scoped accessors; see specs/resume-screening-prototype/SPEC.md sections 9.3 and 10."""
+"""Request-scoped accessors; see docs/specs/resume-screening-prototype/SPEC.md sections 9.3 and 10."""
 
 from collections.abc import Callable
 from datetime import datetime, timedelta

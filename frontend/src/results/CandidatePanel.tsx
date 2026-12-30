@@ -20,7 +20,7 @@ interface CandidatePanelProps {
   onClose: () => void;
 }
 
-/** The side panel of a resume; see specs/resume-screening-prototype/ui.md section 11.9. */
+/** The side panel of a resume; see docs/specs/resume-screening-prototype/ui.md section 11.9. */
 export function CandidatePanel({ sessionId, resume, initialTab, onClose }: CandidatePanelProps) {
   const results = useResults(sessionId);
   const candidate = results.data?.evaluated.find((one) => one.resume_id === resume.id);

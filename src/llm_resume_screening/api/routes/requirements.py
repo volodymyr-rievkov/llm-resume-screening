@@ -1,4 +1,4 @@
-"""Requirements routes; see specs/resume-screening-prototype/SPEC.md sections 8.2 and 10."""
+"""Requirements routes; see docs/specs/resume-screening-prototype/SPEC.md sections 8.2 and 10."""
 
 from http import HTTPStatus
 from typing import Annotated

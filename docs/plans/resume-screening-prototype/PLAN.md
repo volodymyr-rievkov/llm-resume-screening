@@ -1,6 +1,10 @@
 # PLAN: Resume screening prototype
 
-Spec: `specs/resume-screening-prototype/SPEC.md` and the part files its index lists (cited as "SPEC §N"; section
+> **Completed: every session is done and approved.** This file is history, not a source of truth. The current state is in
+> [the spec](../../specs/resume-screening-prototype/SPEC.md); sections, texts and names cited here are those of the time of the work and may have changed since.
+> What was suggested or deferred along the way is in the [backlog](../../specs/backlog/SPEC.md).
+
+Spec: `docs/specs/resume-screening-prototype/SPEC.md` and the part files its index lists (cited as "SPEC §N"; section
 numbers are global). The SPEC is the source of truth for every
 name, signature, text and rule; this plan only orders the work. If the SPEC is wrong or silent, stop and report.
 

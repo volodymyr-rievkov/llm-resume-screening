@@ -1,4 +1,4 @@
-"""HTTP status per error code and exception handlers; see specs/resume-screening-prototype/SPEC.md section 10."""
+"""HTTP status per error code and exception handlers; see docs/specs/resume-screening-prototype/SPEC.md section 10."""
 
 import math
 from collections.abc import Mapping

@@ -1,4 +1,4 @@
-"""OpenAI-compatible provider adapter; see specs/resume-screening-prototype/SPEC.md section 7.1."""
+"""OpenAI-compatible provider adapter; see docs/specs/resume-screening-prototype/SPEC.md section 7.1."""
 
 import math
 

@@ -1,4 +1,4 @@
-"""SQLite connection and schema; see specs/resume-screening-prototype/SPEC.md section 9.1."""
+"""SQLite connection and schema; see docs/specs/resume-screening-prototype/SPEC.md section 9.1."""
 
 import contextlib
 from pathlib import Path
