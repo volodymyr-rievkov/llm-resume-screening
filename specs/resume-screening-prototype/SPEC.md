@@ -64,6 +64,12 @@ Each item needs its own spec later.
     although the prompt (7.3) asks to list each once; nothing in the code checks it. A duplicate takes a category slot
     and counts twice in the score; in the prototype the recruiter excludes or deletes it. Decided: the full system
     detects duplicates with a semantic check. Open there: whether to merge the items or only flag them.
+17. Rating quality, found in the real calls of 7.4:
+    - The extraction shortens lists: "SQL, NoSQL, search engines, …" became "various data storage technologies", and
+      the evaluation, which sees only that text, gave 2 for SQL databases alone. Open: keep the list in the requirement
+      text (preferred: the recruiter sees and edits exactly what is rated) or send the vacancy quote to the evaluation too.
+    - Years of experience are summed inaccurately from dates (about 2.6 years accepted as "3+").
+    - Ratings vary between runs (2 of 32 in a repeat). Open: whether `temperature=0` reduces it.
 
 Dropped: flags for results from mixed models (§9); recruiter-added masks (§6); a page limit for files (§4).
 
