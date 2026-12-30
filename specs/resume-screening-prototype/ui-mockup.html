@@ -211,7 +211,7 @@ html[data-rings="1"] .cand .score,.bigring{position:relative;width:52px;height:5
 
 <script>
 // In the real app these values come from GET /api/config.
-const CFG={maxMb:5,maxChars:10000,minChars:50,maxResumes:50,maxReq:100,ttl:24,limits:{critical:5,must:10,nice:5},weights:{critical:50,must:35,nice:15},formats:"DOCX, MD, PDF, TXT"};
+const CFG={maxMb:5,maxChars:10000,minChars:50,maxResumes:10,maxReq:100,ttl:24,limits:{critical:5,must:10,nice:5},weights:{critical:50,must:35,nice:15},formats:"DOCX, MD, PDF, TXT"};
 const MODEL="openai/gpt-oss-120b";
 const CATS={critical:["Critical",`Decides the candidate's group and makes up ${CFG.weights.critical}% of the score.`],must:["Must have",`Expected skills, ${CFG.weights.must}% of the score.`],nice:["Nice to have",`A bonus, ${CFG.weights.nice}% of the score.`]};
 const SAMPLE=`Senior Python Developer

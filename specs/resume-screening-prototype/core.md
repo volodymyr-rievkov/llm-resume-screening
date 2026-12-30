@@ -87,20 +87,20 @@ names are the lower-cased env vars (e.g. `extraction_llm_model`).
 | `<T>_LLM_BASE_URL` | str | `https://api.groq.com/openai/v1` | OpenAI-compatible endpoint |
 | `<T>_LLM_API_KEY` | SecretStr | required | provider key |
 | `<T>_LLM_MODEL` | str | `openai/gpt-oss-120b` | model id |
-| `<T>_LLM_REASONING_EFFORT` | Literal `low`/`medium`/`high` | `low` | passed as `reasoning_effort` |
-| `<T>_LLM_MAX_OUTPUT_TOKENS` | int ≥ 256 | `4096` extraction, `8192` evaluation | `max_completion_tokens`; start values, tune on real calls (1.2 item 12) |
-| `<T>_LLM_TIMEOUT_SECONDS` | float > 0 | `30` | per request; not retried (7.1); value from real calls (7.4) |
+| `<T>_LLM_REASONING_EFFORT` | Literal `low`/`medium`/`high` | `medium` extraction, `low` evaluation | passed as `reasoning_effort` |
+| `<T>_LLM_MAX_OUTPUT_TOKENS` | int ≥ 256 | `4096` | `max_completion_tokens`; value from real calls (7.4) |
+| `<T>_LLM_TIMEOUT_SECONDS` | float > 0 | `15` | per request; not retried (7.1); value from real calls (7.4) |
 | `<T>_LLM_VALIDATION_RETRIES` | int ≥ 0 | `2` | extra attempts after an invalid response |
-| `<T>_LLM_MAX_RETRIES` | int ≥ 0 | `2` | provider retries per call: 429s and transient errors share them (7.1) |
-| `<T>_LLM_RETRY_WAIT_SECONDS` | float > 0 | `5` | longest wait before a retry, and the wait when the provider gives none (7.1) |
+| `<T>_LLM_MAX_RETRIES` | int ≥ 0 | `2` extraction, `3` evaluation | provider retries per call: 429s and transient errors share them (7.1) |
+| `<T>_LLM_RETRY_WAIT_SECONDS` | float > 0 | `5` extraction, `30` evaluation | longest wait before a retry, and the wait when the provider gives none (7.1) |
 
 | Env var | Type | Default | Note |
 |---|---|---|---|
-| `EVALUATION_LLM_MAX_CONCURRENCY` | int ≥ 1 | `2` | parallel resume evaluations |
+| `EVALUATION_LLM_MAX_CONCURRENCY` | int ≥ 1 | `1` | parallel resume evaluations |
 | `MAX_FILE_BYTES` | int > 0 | `5242880` | 5 MB, vacancy and resume files |
 | `MAX_TEXT_CHARS` | int > 0 | `10000` | vacancy and resume text |
 | `MIN_TEXT_CHARS` | int ≥ 1 | `50` | fewer non-whitespace chars = empty/scan |
-| `MAX_RESUMES_PER_SESSION` | int ≥ 1 | `50` | |
+| `MAX_RESUMES_PER_SESSION` | int ≥ 1 | `10` | |
 | `MAX_REQUIREMENT_CHARS` | int ≥ 10 | `100` | requirement text |
 | `MAX_QUOTE_CHARS` | int ≥ 10 | `150` | vacancy and resume quotes |
 | `MAX_EXPLANATION_CHARS` | int ≥ 10 | `200` | rating explanation |

@@ -51,9 +51,7 @@ Each item needs its own spec later.
 9. Rate-limit pause in the UI and a resumable queue (§8).
 10. A message when a resume exceeds the model's context window (§8).
 11. A separate list of not-analyzed candidates ordered by preliminary score (§7); depends on 1 and 3.
-12. Tune the per-task LLM values on real provider calls before the defense: `<T>_LLM_MAX_OUTPUT_TOKENS` (start
-    values in 3.1), the retry settings and the reasoning effort; record the chosen values and why in 7.4 (the
-    timeout and prompt texts are recorded there already).
+12. Tuning the per-task LLM values on real provider calls: delivered, values in 3.1, measurements in 7.4.
 13. Logging: the project has no logging yet. At least log the raw provider error (7.1 keeps it as `__cause__` of
     the `LlmProviderError`) for operators, since the user only sees a fixed message.
 14. Upload size before parsing: the multipart parser writes the whole request body to a temporary file before

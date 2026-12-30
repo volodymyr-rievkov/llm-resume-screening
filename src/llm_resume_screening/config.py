@@ -30,9 +30,9 @@ class Settings(BaseSettings):
     extraction_llm_base_url: str = "https://api.groq.com/openai/v1"
     extraction_llm_api_key: SecretStr
     extraction_llm_model: str = "openai/gpt-oss-120b"
-    extraction_llm_reasoning_effort: Literal["low", "medium", "high"] = "low"
+    extraction_llm_reasoning_effort: Literal["low", "medium", "high"] = "medium"
     extraction_llm_max_output_tokens: int = Field(4096, ge=256)
-    extraction_llm_timeout_seconds: float = Field(30, gt=0)
+    extraction_llm_timeout_seconds: float = Field(15, gt=0)
     extraction_llm_validation_retries: int = Field(2, ge=0)
     extraction_llm_max_retries: int = Field(2, ge=0)
     extraction_llm_retry_wait_seconds: float = Field(5, gt=0)
@@ -40,16 +40,16 @@ class Settings(BaseSettings):
     evaluation_llm_api_key: SecretStr
     evaluation_llm_model: str = "openai/gpt-oss-120b"
     evaluation_llm_reasoning_effort: Literal["low", "medium", "high"] = "low"
-    evaluation_llm_max_output_tokens: int = Field(8192, ge=256)
-    evaluation_llm_timeout_seconds: float = Field(30, gt=0)
+    evaluation_llm_max_output_tokens: int = Field(4096, ge=256)
+    evaluation_llm_timeout_seconds: float = Field(15, gt=0)
     evaluation_llm_validation_retries: int = Field(2, ge=0)
-    evaluation_llm_max_retries: int = Field(2, ge=0)
-    evaluation_llm_retry_wait_seconds: float = Field(5, gt=0)
-    evaluation_llm_max_concurrency: int = Field(2, ge=1)
+    evaluation_llm_max_retries: int = Field(3, ge=0)
+    evaluation_llm_retry_wait_seconds: float = Field(30, gt=0)
+    evaluation_llm_max_concurrency: int = Field(1, ge=1)
     max_file_bytes: int = Field(5242880, gt=0)
     max_text_chars: int = Field(10000, gt=0)
     min_text_chars: int = Field(50, ge=1)
-    max_resumes_per_session: int = Field(50, ge=1)
+    max_resumes_per_session: int = Field(10, ge=1)
     max_requirement_chars: int = Field(100, ge=10)
     max_quote_chars: int = Field(150, ge=10)
     max_explanation_chars: int = Field(200, ge=10)

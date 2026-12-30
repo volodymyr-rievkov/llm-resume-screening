@@ -80,7 +80,7 @@ Calls `client.complete_json(request)`; on an error, decides by this table (`W` =
 
 A retry happens only while fewer than `profile.max_retries` retries were made for this call; otherwise the error of
 the last attempt is re-raised. 429s and transient errors share that budget, so one call sends at most
-`1 + max_retries` requests. Fixed waits: no exponential backoff (with two retries it changes nothing) and no jitter
+`1 + max_retries` requests. Fixed waits: no exponential backoff (with so few retries it changes nothing) and no jitter
 (at most `EVALUATION_LLM_MAX_CONCURRENCY` workers in one process). The SDK's own retries stay off (`max_retries=0`):
 they cannot fail fast on a long `Retry-After`.
 
@@ -246,12 +246,11 @@ requirements ordered by category CRITICAL, MUST_HAVE, NICE_TO_HAVE, then `positi
 
 ### 7.4 Real-call measurements
 
-Basis for the 7.3 texts and the 3.1 timeout; part of 1.2 item 12. Groq free tier, `openai/gpt-oss-120b`,
+Basis for the 7.3 texts. The 3.1 values come from the second set below. Groq free tier, `openai/gpt-oss-120b`,
 `reasoning_effort=low`, Djinni sample data (2 vacancies of 2.3–3k chars; per vacancy 3 CVs of 1.3–2.5k chars:
 same keyword with more experience, same keyword with little, another field), 20 calls on 2026-12-22.
 - **Limits** (response headers): 100 requests/day, 8,000 tokens/minute. One call uses 1.2–1.9k tokens.
-- **Latency**: 0.65–1.7 s per call, extraction and evaluation alike. The timeout of 30 s leaves room for inputs up
-  to `MAX_TEXT_CHARS` with 20 requirements (several times the tested size) and for provider queueing.
+- **Latency**: 0.65–1.7 s per call, extraction and evaluation alike.
 - **Extraction**: without "maximums, not targets" the limits were read as targets (12 items instead of 6, padded
   with duties and an invented requirement). Without the "marks it as mandatory" rule, plain items under a
   requirements heading became critical. The kept text gave 6–7 items per vacancy, none invented.
@@ -260,3 +259,16 @@ same keyword with more experience, same keyword with little, another field), 20 
   not 2), drops generous inferences, shortens explanations (max 116 vs 155 chars) and sends ~8% fewer input
   tokens. Quote misses: 1 in 6 calls for both texts.
 
+Second set, 2026-12-30, basis for the 3.1 values: same provider and model, one vacancy (3.1k chars, 8 requirements).
+Extraction with `medium` (1 call); evaluation of 10 resumes with `low`, one at a time: 9 of 1.3–3.4k chars, and a
+composed largest case (10,000 chars, 20 requirements).
+- **Result**: all 10 evaluated in 113 s; 15 successful requests (5 of them follow-ups) and 10 429s; every quote confirmed.
+- **Limit**: 8,000 tokens/minute is the bottleneck, not the request count; the batch used about 24k tokens. Two parallel
+  requests (measured with `medium`) only compete for the same tokens: 6 of 12 got a 429. Hence concurrency 1.
+- **Retry wait**: evaluation 429s asked for 1–25 s, the longest for the largest case. Hence 30 s in the background
+  evaluation. Extraction keeps 5 s, because the recruiter waits for it on the screen.
+- **Timeout and output**: slowest call 3.0 s, longest output 2,014 tokens (both `medium`); the largest case took 1.8 s
+  and 1,238 tokens. Hence 15 s and 4,096.
+- **Effort**: `medium` for extraction, one call that every rating depends on; `low` for evaluation. The same 10
+  resumes with `medium`: 193 s and 34k tokens, against 113 s and 24k. Checked by hand (92 ratings, one reviewer), 7
+  ratings were off with `low` and 8 with `medium`, all by one step: no visible gain for the extra tokens.

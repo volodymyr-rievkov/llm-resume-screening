@@ -21,12 +21,18 @@ PROFILE_FIELDS = (
 )
 DEFAULTS = {
     "extraction_llm_max_output_tokens": 4096,
-    "evaluation_llm_max_output_tokens": 8192,
-    "evaluation_llm_max_concurrency": 2,
+    "evaluation_llm_max_output_tokens": 4096,
+    "extraction_llm_reasoning_effort": "medium",
+    "evaluation_llm_reasoning_effort": "low",
+    "extraction_llm_max_retries": 2,
+    "evaluation_llm_max_retries": 3,
+    "extraction_llm_retry_wait_seconds": 5,
+    "evaluation_llm_retry_wait_seconds": 30,
+    "evaluation_llm_max_concurrency": 1,
     "max_file_bytes": 5242880,
     "max_text_chars": 10000,
     "min_text_chars": 50,
-    "max_resumes_per_session": 50,
+    "max_resumes_per_session": 10,
     "max_requirement_chars": 100,
     "max_quote_chars": 150,
     "max_explanation_chars": 200,
@@ -39,11 +45,8 @@ DEFAULTS = {
 PROFILE_DEFAULTS = {
     "base_url": "https://api.groq.com/openai/v1",
     "model": "openai/gpt-oss-120b",
-    "reasoning_effort": "low",
-    "timeout_seconds": 30,
+    "timeout_seconds": 15,
     "validation_retries": 2,
-    "max_retries": 2,
-    "retry_wait_seconds": 5,
 }
 
 
@@ -147,7 +150,7 @@ def test_old_rate_limit_env_vars_are_ignored(api_key_env, prefix):
     settings = Settings(_env_file=None)
 
     assert not hasattr(settings, f"{prefix}_llm_rate_limit_max_waits")
-    assert getattr(settings, f"{prefix}_llm_max_retries") == PROFILE_DEFAULTS["max_retries"]
+    assert getattr(settings, f"{prefix}_llm_max_retries") == DEFAULTS[f"{prefix}_llm_max_retries"]
 
 
 def test_settings_factory_builds_valid_settings():
