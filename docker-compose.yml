@@ -1,0 +1,38 @@
+# See specs/dockerization/SPEC.md section 5.
+name: llm-resume-screening
+
+services:
+  backend:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_PATH: data/app.db
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - backend-data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 10s
+      start_interval: 500ms
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 10s
+      start_interval: 500ms
+
+volumes:
+  backend-data:

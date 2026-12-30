@@ -15,44 +15,68 @@ calculated by code, and the decision stays with the recruiter.
 
 ## Requirements
 
-- [uv](https://docs.astral.sh/uv/) (it installs Python itself)
-- [Node.js](https://nodejs.org/) 24 or newer
+- To run the application: [Docker](https://docs.docker.com/get-started/get-docker/) with Compose (Docker Engine 25 or newer)
+- To develop and test it: [uv](https://docs.astral.sh/uv/) (it installs Python itself) and [Node.js](https://nodejs.org/) 24 or newer
 - `make`, optional: every command below is also given without it
-
-## Installation
 
 Run all commands in the root of the repository.
 
-| With make | Without make |
-|---|---|
-| `make install` | `uv sync`<br>`uv run pre-commit install --hook-type pre-commit --hook-type commit-msg`<br>`npm --prefix frontend ci`<br>`npm --prefix frontend run e2e:install` |
+## Settings
 
-The last command downloads the browser for the end-to-end tests. On Linux it may also need system packages: `npx playwright install-deps chromium` in `frontend/`.
-
-Then copy `.env.example` to `.env` and set the two provider keys (they may be the same):
+Copy `.env.example` to `.env` and set the two provider keys (they may be the same):
 
 ```
 EXTRACTION_LLM_API_KEY=...
 EVALUATION_LLM_API_KEY=...
 ```
 
-## Start and stop
+## Run with Docker
 
-| Action | With make (in the background) | Without make (in the foreground) |
+```
+make start
+```
+
+This builds and starts both services: the frontend waits until the backend is healthy. Open <http://127.0.0.1:5173>. The backend is on
+<http://127.0.0.1:8000>, its API documentation on <http://127.0.0.1:8000/docs>.
+
+| Action | With make | Without make |
 |---|---|---|
-| Start the backend | `make start-backend` | `uv run uvicorn llm_resume_screening.api.app:create_app --factory --port 8000` |
-| Stop the backend | `make stop-backend` | Ctrl+C |
-| Start the frontend | `make start-frontend` | `npm --prefix frontend run dev` |
-| Stop the frontend | `make stop-frontend` | Ctrl+C |
-| Both at once | `make start`, `make stop` | two terminals |
-| What is running | `make status` | – |
+| Build and start both | `make start` | `docker compose up -d --build --wait` |
+| Stop both (the data stays) | `make stop` | `docker compose down` |
+| Build and start the backend | `make start-backend` | `docker compose up -d --build --wait backend` |
+| Stop the backend | `make stop-backend` | `docker compose stop backend` |
+| Build and start the frontend | `make start-frontend` | `docker compose up -d --build --wait --no-deps frontend` |
+| Stop the frontend | `make stop-frontend` | `docker compose stop frontend` |
 
-Open <http://127.0.0.1:5173>. The backend is on <http://127.0.0.1:8000>, its API documentation on <http://127.0.0.1:8000/docs>.
+`docker compose ps` shows what is running, `docker compose logs -f backend` (or `frontend`) the logs.
 
-- To run in the background without make: `uv run python scripts/services.py start` (also `stop` and `status`, with `backend` or `frontend` for only one).
-- The logs of the background services are in `data/run/`.
-- Other addresses: `BACKEND_URL` and `FRONTEND_PORT` in `.env`. Started by hand, the backend needs the same port in `--port`.
-- After an update that changes the database schema, stop the backend and delete `data/app.db`. This deletes all sessions.
+- The frontend can run alone, but needs the backend to do anything.
+- The sessions are in a Docker volume. `docker compose down -v` deletes them all; do this after an update that changes the database schema.
+- Another port for the frontend: `FRONTEND_PORT` in `.env`.
+- `docker compose config` prints the provider keys; use `docker compose config --quiet` to check the file.
+
+## Local development
+
+Install the dependencies, the git hooks and the browser for the end-to-end tests:
+
+| With make | Without make |
+|---|---|
+| `make install` | `uv sync`<br>`uv run pre-commit install --hook-type pre-commit --hook-type commit-msg`<br>`npm --prefix frontend ci`<br>`npm --prefix frontend run e2e:install` |
+
+On Linux the browser may also need system packages: `npx playwright install-deps chromium` in `frontend/`.
+
+Run each service in its own terminal. Both reload after a change of the code; Ctrl+C stops them (on Windows npm
+may ask "Terminate batch job": answer Y).
+
+| Service | With make | Without make |
+|---|---|---|
+| Backend | `make dev-backend` | `uv run uvicorn llm_resume_screening.api.app:create_app --factory --reload --reload-dir src --port 8000` |
+| Frontend | `make dev-frontend` | `npm --prefix frontend run dev` |
+
+- The addresses are the same as with Docker, so stop the containers first.
+- Other addresses: `BACKEND_URL` (used only here) and `FRONTEND_PORT` in `.env`. The backend needs the same port in `--port`.
+- The sessions are in `data/app.db`, apart from those in Docker. After an update that changes the database schema, stop the backend and
+  delete this file. This deletes all local sessions.
 
 ## Tests and checks
 
@@ -66,10 +90,10 @@ No test calls the LLM provider or needs the keys.
 | … with coverage | `make test-integration-cov` | `uv run pytest -m integration --cov` |
 | Frontend unit tests | `make test-ui` | `npm --prefix frontend run test:unit` |
 | … with coverage | `make test-ui-cov` | `npm --prefix frontend run test` |
-| End-to-end tests | `make test-ui-e2e` | `npm --prefix frontend run e2e` |
+| End-to-end tests (Docker must be running) | `make test-ui-e2e` | `npm --prefix frontend run e2e` |
 | All pre-commit checks | `make pre-commit` | `uv run pre-commit run --all-files` |
 | Frontend lint and types | `make lint-ui` | `npm --prefix frontend run lint`<br>`npm --prefix frontend run typecheck` |
-| Regenerate the API types | `make api-types` | `npm --prefix frontend run api:types` |
+| Regenerate the API schema | `make api-schema` | `uv run python scripts/export_openapi.py openapi.json` |
 
 `make` without a target lists all commands.
 

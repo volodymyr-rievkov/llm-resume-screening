@@ -29,13 +29,11 @@ dev = [
     "mypy",
     "polyfactory>=3.5.0",
     "pre-commit",
-    "psutil>=7.2.2",
     "pytest",
     "pytest-asyncio>=1.5.0",
     "pytest-cov",
     "pytest-mock",
     "ruff",
-    "types-psutil>=7.2.2.20261223",
 ]
 
 [tool.pytest.ini_options]
@@ -151,9 +149,6 @@ ignore = [
 "scripts/*" = [
     "INP001",  # standalone scripts are not modules
     "T201",    # scripts print to the console
-]
-"frontend/e2e/*" = [
-    "INP001",  # standalone scripts are not modules
 ]
 
 [tool.ruff.lint.mccabe]

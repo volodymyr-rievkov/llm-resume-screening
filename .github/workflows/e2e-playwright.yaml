@@ -6,12 +6,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   e2e-playwright:
     name: e2e-playwright
     if: ${{ !github.event.repository.is_template }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     defaults:
       run:
         working-directory: frontend
@@ -25,15 +29,6 @@ jobs:
           node-version-file: "frontend/.nvmrc"
           cache: npm
           cache-dependency-path: "frontend/package-lock.json"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          cache-dependency-glob: "pyproject.toml"
-
-      - name: Install Python dependencies
-        run: uv sync --locked
 
       - name: Install Node dependencies
         run: npm ci

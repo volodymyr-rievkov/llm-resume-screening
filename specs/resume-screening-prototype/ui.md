@@ -35,7 +35,7 @@ frontend/
     index.css                   Tailwind import and design tokens (11.3)
     app/App.tsx                 routes (11.4)
     app/query-client.ts         createQueryClient()
-    api/schema.d.ts             generated, never edited
+    api/schema.d.ts             generated, never edited, not in git
     api/client.ts               openapi-fetch client, request()
     api/errors.ts               ApiError, toApiError
     api/types.ts                short names for generated types
@@ -59,7 +59,7 @@ Tests sit next to the file they test (`board.ts` → `board.test.ts`). Path alia
 
 `npm run` scripts: `dev` (`vite`), `build` (`tsc -b && vite build`), `lint` (`biome check .`), `format` (`biome check
 --write .`), `typecheck` (`tsc -b --noEmit`), `test` (`vitest run --coverage`), `test:unit` (`vitest run`), `test:watch` (`vitest`), `check` (lint,
-typecheck, test), `api:types` (11.2), `e2e` (`playwright test`), `e2e:install` (its browser).
+typecheck, test), `api:types` (11.2; also run by `predev`, `pretypecheck`, `prebuild`), `e2e` (`playwright test`), `e2e:install` (its browser).
 
 `dev-server.ts`: `devServer(env: Record<string, string>)` returns Vite's `server` options `{host: "127.0.0.1", port, strictPort: true, proxy:
 {"/api": backend}}` from `FRONTEND_PORT` and `BACKEND_URL` with the defaults of 3.2 (`||`, so an empty value counts as missing).
@@ -71,11 +71,15 @@ white document with a check mark in `#5b2bd9`. Drawn by hand, no dependency.
 
 ### 11.2 API access
 
-- **Generated types.** `scripts/export_openapi.py <output path>` builds `create_app(Settings(_env_file=None,
+- **The contract** between the two parts is `openapi.json` in the root of the repository, committed. The backend writes it, the frontend only reads
+  it; neither writes into the other's folder or runs the other's tools.
+- **Backend side.** `scripts/export_openapi.py <output path>` builds `create_app(Settings(_env_file=None,
   extraction_llm_api_key="unused", evaluation_llm_api_key="unused"))` and writes `app.openapi()` as JSON (indent 2,
-  UTF-8). It starts nothing and reads no `.env`. `npm run api:types` = `uv run ../scripts/export_openapi.py openapi.json
-  && openapi-typescript openapi.json -o src/api/schema.d.ts`; `frontend/openapi.json` is gitignored. CI regenerates the
-  file and fails when it differs from the committed one.
+  UTF-8). It starts nothing and reads no `.env`. The pre-commit hook `api-schema` runs it with `openapi.json` when a commit changes a Python file in
+  `api/` or `domain/`; if the schema changed, the commit stops, and the file has to be added. By hand: `make api-schema`. A unit test compares the
+  committed file with the app's schema, for a change from elsewhere or a skipped hook.
+- **Frontend side.** `npm run api:types` = `openapi-typescript ../openapi.json -o src/api/schema.d.ts`. `predev`, `pretypecheck` and `prebuild` run it, so
+  nobody has to remember it. `schema.d.ts` is gitignored. An API change that breaks the frontend fails its type check.
 - `api/client.ts`: `createClient<paths>({baseUrl: window.location.origin})` (an absolute base: `fetch` in the tests
   rejects relative URLs). A middleware calls `markActivity()` (11.4) for every response to a path with
   `/sessions/{session_id}` whose status is neither 404 nor 5xx: the proxy itself answers 5xx while the backend is down, and then nothing
@@ -450,7 +454,6 @@ failed"; else "All resumes evaluated".
   | Workflow in `.github/workflows/` | Job | Runs |
   |---|---|---|
   | `frontend-lint.yaml` | `frontend-lint` | `npm run lint`, `npm run typecheck` |
-  | | `frontend-api-types` | `npm run api:types`, `git diff --exit-code src/api/schema.d.ts` (needs Python) |
   | `frontend-tests.yaml` | `frontend-unit-tests` | `npm run test`; uploads the coverage report, kept for 1 day |
   | | `frontend-coverage` | `frontend-coverage-check.yaml` |
   | `e2e-playwright.yaml` | `e2e-playwright` | 11.11; it also builds the frontend, so there is no separate build |
@@ -460,7 +463,8 @@ failed"; else "All resumes evaluated".
 
 ### 11.11 End-to-end tests
 
-Playwright (Chromium only) against the real backend with a fake LLM and the built frontend; no provider is called. They cover **only what
+Playwright (Chromium only) against the backend's Docker image, a fake LLM provider and the built frontend; no real provider is called. They need
+Node and Docker, not Python. They cover **only what
 no other test can see**: the frontend and the backend together, real layout and scrolling, a real download, a connection cut by a reload.
 Everything else stays in Vitest and in the backend tests; a new scenario needs such a reason.
 
@@ -470,18 +474,37 @@ Everything else stays in Vitest and in the backend tests; a new scenario needs s
 | `drag.spec.ts` | A card dragged to another column by mouse, another one by keyboard, then a reload | the real drag; both cards are in their new columns after the reload. The session is prepared through the API |
 | `reload.spec.ts` | Text typed and the page reloaded at once; then an extraction started and the page reloaded while it runs | the text is still there; the server finishes the extraction although the request was cut, and the page goes to Requirements |
 
-**Fake LLM** (`e2e/fake_backend.py`, committed): `RuleBasedLlm` passed to `create_app` as both clients. It follows the text, so the tests alone
-hold the data:
-- Extraction: a vacancy line `Critical: X`, `Must have: X` or `Nice to have: X` gives a requirement of that category with text `X` and the whole
-  line as the quote; other lines give nothing.
-- Evaluation: the first resume line that contains the requirement's text (case matters) → rating 2 with that line as the quote; no such
-  line → rating 0 without a quote.
+**Fake LLM** (`e2e/fake-llm.ts`): an HTTP server on `node:http` without new dependencies, started as `node e2e/fake-llm.ts <port> <host>` (Node runs
+TypeScript itself). The backend reaches it through its own provider client, only the base URL differs. The answers follow the text, so the tests
+alone hold the data:
+- `GET` on any path: 200 with an empty body, for Playwright's start check.
+- `POST` on any path (the backend calls `/chat/completions`): the prompt is the content of the last message. The answer is a `chat.completion` with `id`, `object`,
+  `created`, the `model` of the request and one choice: `finish_reason: "stop"` and the JSON below as the message's `content`.
+- Extraction, when the prompt has no `<resume>` block: `{critical, must_have, nice_to_have}`, each a list of `{quote, text}`. A line of the `<vacancy>` block
+  `Critical: X`, `Must have: X` or `Nice to have: X` gives a requirement of that category with text `X` and the whole line as the quote; other
+  lines give nothing.
+- Evaluation, when it has one: `{ratings: [{requirement_id, quote, explanation, rating}]}` for the JSON list in the line after `Requirements:`. The first
+  resume line that contains the requirement's text (case matters) → rating 2, that line as the quote, "Stated directly."; no such line → rating
+  0, quote `null`, "Not mentioned.".
 - It answers at once. Only a vacancy with `[slow]` is extracted after 2 s, so that a reload can fall into it.
-- The database is `data/e2e/app.db`, deleted at every start. Settings come from defaults and the arguments, never from `.env`.
 
-**Servers:** Playwright starts and stops both, on own ports, so a running app and its database are never touched: the backend on 8010; the
-frontend on 5183 as a build served by `vite preview` with `BACKEND_URL=http://127.0.0.1:8010` (Vite refuses a second dev server of the
-project, a preview it does not). The ports are constants of `playwright.config.ts`, not settings; the backend gets its own as an argument. `reuseExistingServer: false`: a taken port is an error, not a test of an old build.
+The integration tests of the backend keep `FakeLlmClient`: it runs in the same process, and a test scripts each answer, error and delay.
+
+**Servers:** Playwright starts three, on own ports, so a running app and its database are never touched. The ports are constants of
+`playwright.config.ts`, not settings. `reuseExistingServer: false`: a taken port is an error, not a test of an old build.
+
+| Server | Port | Command |
+|---|---|---|
+| Fake LLM | 8011 | `node e2e/fake-llm.ts 8011 <host>`; host `0.0.0.0` on Linux, where the container comes in through Docker's bridge, else `127.0.0.1` |
+| Backend | 8010 | `docker run --rm --name resume-screening-e2e --add-host host.docker.internal:host-gateway -p 127.0.0.1:8010:8000 -e … resume-screening-e2e` |
+| Frontend | 5183 | `npx vite build && npx vite preview --port 5183` with `BACKEND_URL=http://127.0.0.1:8010` (Vite refuses a second dev server of the project, a preview it does not) |
+
+- The `-e` flags are both `*_LLM_BASE_URL=http://host.docker.internal:8011` and both `*_LLM_API_KEY=unused`; all else has its default. `.env` is never read.
+- There is no volume: the database is in the container and goes with it.
+- `package.json`: `"pree2e": "docker rm -f resume-screening-e2e && docker build -t resume-screening-e2e .."`; npm runs it before `e2e`. It is not part of
+  Playwright's command, so the build counts towards none of its time limits, and a container left by a killed run cannot block the port.
+- `globalTeardown: "./e2e/teardown.ts"`: its default export runs `docker rm -f resume-screening-e2e` with `execSync`. Without it the container
+  outlives the run on Windows, where Playwright ends only the Docker client.
 
 **Speed and stability:**
 - Tests run in parallel; each has its own browser context and session and depends on no other test.
@@ -489,25 +512,12 @@ project, a preview it does not). The ports are constants of `playwright.config.t
 - Elements are found by role, label and text, as in 11.10.
 - No retries, so that an unstable test is seen. A trace is kept only for a failed test.
 
-**CI:** a separate workflow `.github/workflows/e2e-playwright.yaml` on pull requests to `master`. The test run stops after 2 minutes
-(`globalTimeout`, so that the report is still written), the job after 5. Only on failure it uploads the HTML report, which holds the traces, for 3 days.
+**CI:** a separate workflow `.github/workflows/e2e-playwright.yaml` on pull requests to `master`: Node, `npm ci`, the browser, `npm run e2e`; no Python and no uv. The test run stops after 2 minutes
+(`globalTimeout`, so that the report is still written), the job after 3 (13.1). Only on failure it uploads the HTML report, which holds the traces, for 3 days.
 
 ## 12. Running the services
 
-`scripts/services.py` (standard library, `psutil`, `python-dotenv`, which `pydantic-settings` already brings):
-`uv run python scripts/services.py {start|stop|status} [backend|frontend]`, without a name both.
-
-- Addresses: from `BACKEND_URL` and `FRONTEND_PORT` with the defaults of 3.2, the shell before `.env`. The backend is started on the host and port of `BACKEND_URL`.
-- Commands: backend `{python of the environment} -m uvicorn llm_resume_screening.api.app:create_app --factory --host {host} --port {port}` in the
-  repository root; frontend `npm run dev` in `frontend/` (`npm` found with `shutil.which`, on Windows it is `npm.cmd`).
-- `start`: runs the service in the background, detached from the terminal, with its output in `data/run/{name}.log`, and writes
-  `data/run/{name}.json` `{pid, create_time}`. It then polls the service (`/api/config`; `/`) for up to 30 s: ready → prints the
-  address, exit 0; the process ended or no answer → stops it, prints the last 20 log lines, exit 1. Already running → says so, exit 0. The port is taken by
-  another program → says so, exit 1, and starts nothing: that program would otherwise answer the poll.
-- `stop`: stops the recorded process and its children (`psutil`: terminate, 5 s, kill), removes the file. It acts only when a process
-  with this pid **and** `create_time` exists: a reused pid or another program on the port is never touched. Nothing recorded → "not
-  running", exit 0.
-- `status`: "running" with the address, or "stopped", per service.
+The containers, the local commands and the health endpoint: [`dockerization`](../dockerization/SPEC.md), sections 2 to 6.
 
 `Makefile` (every line is one command that works in `cmd` and in `sh`):
 
@@ -515,15 +525,14 @@ project, a preview it does not). The ports are constants of `playwright.config.t
 |---|---|
 | `help` (also without a target) | the list of targets |
 | `install` | `uv sync`; `uv run pre-commit install` for the two hook types; `npm --prefix frontend ci`; `npm --prefix frontend run e2e:install` |
-| `start`, `stop`, `status` | `services.py` for both |
-| `start-backend`, `stop-backend`, `start-frontend`, `stop-frontend` | `services.py` for one |
+| `start`, `stop` for both services; `start-*`, `stop-*`, `dev-*` for one | `dockerization` 6.1 |
 | `test-unit`, `test-integration` | `uv run pytest -m unit`, `-m integration` |
 | `test-unit-cov`, `test-integration-cov` | the same with `--cov` |
 | `test-ui`, `test-ui-cov` | `npm --prefix frontend run test:unit`; `npm --prefix frontend run test` |
 | `test-ui-e2e` | `npm --prefix frontend run e2e` |
 | `pre-commit` | `uv run pre-commit run --all-files` |
 | `lint-ui` | `npm --prefix frontend run lint`; `npm --prefix frontend run typecheck` |
-| `api-types` | `npm --prefix frontend run api:types` |
+| `api-schema` | `uv run python scripts/export_openapi.py openapi.json` |
 
-`README.md`: what the application does, requirements, installation, `.env` with the two keys, start and stop, the addresses and logs, tests and checks, the
-test-data-only warning. Every action is given with `make` **and** as a plain command; without `make` the services run in the foreground, each in its own terminal.
+`README.md`: what the application does, requirements, `.env` with the two keys, run with Docker, local development, tests and checks, the
+test-data-only warning. Every `make` target is also given as a plain command.

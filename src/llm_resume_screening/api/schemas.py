@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, StringConstraints
 
@@ -20,6 +20,10 @@ from llm_resume_screening.text.quotes import find_quote
 
 SafeText = Annotated[str, AfterValidator(replace_lone_surrogates)]
 VacancyName = Annotated[SafeText, StringConstraints(strip_whitespace=True, max_length=MAX_VACANCY_NAME_CHARS)]
+
+
+class HealthOut(BaseModel):
+    status: Literal["ok"]
 
 
 class FileTextOut(BaseModel):

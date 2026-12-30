@@ -5,6 +5,7 @@ on:
 jobs:
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     env:
       FRONTEND_UNIT_COVERAGE_THRESHOLD: 100
 

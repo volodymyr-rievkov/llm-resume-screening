@@ -449,6 +449,7 @@ client), stored on `app.state`, plus `SessionLocks` (8.8). `run_extraction` gets
 |---|---|---|---|
 | POST `/files/text` | multipart `file` | `{text, char_count}` | 5.1, 5.2; reads at most `MAX_FILE_BYTES + 1` bytes of the upload, runs `extract_text` **and** `clean_text` in one `asyncio.to_thread` call (cleaning megabytes on the event loop froze every other request); text_too_short check; not session-bound; saves nothing. Module `routes/files.py`, response model `FileTextOut` |
 | GET `/config` | – | `ConfigOut` | below; not session-bound. Module `routes/config.py` |
+| GET `/health` | – | `{status: "ok"}` | for the start of the services; [`dockerization`](../dockerization/SPEC.md) section 2. Module `routes/health.py` |
 | POST `/sessions` | – | `{session_id}` 201 | |
 | DELETE `/sessions/{id}` | – | 204 | |
 | GET `/sessions/{id}` | – | `{session_id, has_vacancy, requirement_count, resume_count, extracting, extraction_failed}` | `extracting`, `extraction_failed`: 8.9 |
